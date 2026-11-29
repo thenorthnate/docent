@@ -127,11 +127,14 @@ fn key(pull: &PullSummary) -> (String, String, u64) {
     )
 }
 
-/// Submitted reviews only: a pending draft has no `submittedAt`. The author's
-/// replies in review threads arrive as their own reviews.
-const QUERY: &str = "query($ids: [ID!]!) { nodes(ids: $ids) { ... on PullRequest { \
+/// Submitted reviews only: a pending draft has no `submittedAt`. `mine` is
+/// your latest review however busy the PR; `reviews` is the latest 100 from
+/// anyone, which holds the author's replies in review threads, since each
+/// arrives as a review of its own.
+const QUERY: &str = "query($ids: [ID!]!, $login: String!) { nodes(ids: $ids) { ... on PullRequest { \
     id headRefOid author { login } \
-    reviews(last: 100, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) { nodes { author { login } submittedAt commit { oid } } } \
+    mine: reviews(author: $login, last: 1, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) { nodes { submittedAt commit { oid } } } \
+    reviews(last: 100, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) { nodes { author { login } submittedAt } } \
     comments(last: 100) { nodes { author { login } createdAt } } } } }";
 
 #[derive(serde::Deserialize)]
@@ -141,6 +144,8 @@ struct PullNode {
     head_ref_oid: String,
     /// `null` for a deleted account.
     author: Option<Login>,
+    /// Your latest review.
+    mine: Nodes<ReviewNode>,
     reviews: Nodes<ReviewNode>,
     comments: Nodes<CommentNode>,
 }
@@ -153,8 +158,12 @@ struct Login {
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ReviewNode {
+    /// Not asked for in `mine`, whose reviews are all yours.
+    #[serde(default)]
     author: Option<Login>,
     submitted_at: Option<String>,
+    /// Asked for only in `mine`. `null` when the commit is gone.
+    #[serde(default)]
     commit: Option<Oid>,
 }
 
@@ -175,19 +184,13 @@ fn authored_by(author: Option<&Login>, login: &str) -> bool {
 }
 
 impl PullNode {
-    fn activity(&self, you: &str) -> Activity {
-        let your_review = self
-            .reviews
-            .nodes
-            .iter()
-            .filter(|review| authored_by(review.author.as_ref(), you))
-            .filter_map(|review| {
-                Some(YourReview {
-                    commit: review.commit.as_ref().map(|commit| commit.oid.clone()),
-                    submitted_at: review.submitted_at.clone()?,
-                })
+    fn activity(&self) -> Activity {
+        let your_review = self.mine.nodes.last().and_then(|review| {
+            Some(YourReview {
+                commit: review.commit.as_ref().map(|commit| commit.oid.clone()),
+                submitted_at: review.submitted_at.clone()?,
             })
-            .max_by(|a, b| a.submitted_at.cmp(&b.submitted_at));
+        });
         // Without an author there is nobody whose activity could count.
         let author_last_spoke = self.author.as_ref().and_then(|author| {
             let reviews = self
@@ -222,10 +225,10 @@ async fn fetch(
     ids: &[&str],
     deadline: Instant,
 ) -> HashMap<String, Activity> {
-    nodes::pulls::<PullNode>(host, api_base, token, QUERY, ids, None, deadline)
+    nodes::pulls::<PullNode>(host, api_base, token, QUERY, ids, Some(login), deadline)
         .await
         .into_iter()
-        .map(|pull| (pull.id.clone(), pull.activity(login)))
+        .map(|pull| (pull.id.clone(), pull.activity()))
         .collect()
 }
 

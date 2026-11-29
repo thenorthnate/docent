@@ -46,12 +46,21 @@ fn comment(login: &str, at: &str) -> Value {
     json!({ "author": { "login": login }, "createdAt": at })
 }
 
-/// A PR node by mona with head `head`, `reviews` and `comments`.
+/// A PR node by mona with head `head`, `reviews` and `comments`. Like
+/// GitHub, it answers `mine` with octocat's latest review.
 fn node(number: u64, head: &str, reviews: Vec<Value>, comments: Vec<Value>) -> Value {
+    let mine: Vec<Value> = reviews
+        .iter()
+        .rev()
+        .find(|review| review["author"]["login"] == "octocat")
+        .cloned()
+        .into_iter()
+        .collect();
     json!({
         "id": format!("PR_{number}"),
         "headRefOid": head,
         "author": { "login": "mona" },
+        "mine": { "nodes": mine },
         "reviews": { "nodes": reviews },
         "comments": { "nodes": comments },
     })
@@ -62,7 +71,9 @@ async fn activity_answers(server: &MockServer, ids: &[&str], nodes: Vec<Value>) 
     Mock::given(method("POST"))
         .and(path("/graphql"))
         .and(body_string_contains("headRefOid"))
-        .and(body_partial_json(json!({ "variables": { "ids": ids } })))
+        .and(body_partial_json(
+            json!({ "variables": { "ids": ids, "login": "octocat" } }),
+        ))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "data": { "nodes": nodes }
         })))
@@ -276,4 +287,23 @@ async fn a_latest_review_on_a_commit_that_is_gone_counts_as_new_commits() {
     let requested = accounts.search(Section::ReviewRequested).await;
 
     assert_eq!(rows(&requested), vec![(10, true)]);
+}
+
+#[tokio::test]
+async fn your_review_is_found_even_behind_a_hundred_others() {
+    let api = github_for(TOKEN, "octocat").await;
+    search_answers(&api, REQUESTED, &[]).await;
+    search_answers(&api, REVIEWED, &[10]).await;
+    // The last 100 reviews are all someone else's.
+    let others: Vec<Value> = (0..100)
+        .map(|_| review("hubot", "COMMENTED", "c10", AFTER))
+        .collect();
+    let mut pr = node(10, "c10", others, vec![]);
+    pr["mine"] = json!({ "nodes": [review("octocat", "APPROVED", "c10", REVIEWED_AT)] });
+    activity_answers(&api, &["PR_10"], vec![pr]).await;
+    let accounts = connected(&api).await;
+
+    let waiting = accounts.search(Section::WaitingOnAuthor).await;
+
+    assert_eq!(rows(&waiting), vec![(10, false)]);
 }
