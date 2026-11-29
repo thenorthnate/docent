@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use docent_git::{
-    ChangedFile, FileDiff, FileStatus, Git, GitError, Hunk, LineCounts, PrWorktreePath,
-    WorktreesRoot,
+    ChangedFile, DiffOptions, FileDiff, FileStatus, Git, GitError, Hunk, LineCounts,
+    PrWorktreePath, WorktreesRoot,
 };
 
 fn git() -> Git {
@@ -115,8 +115,18 @@ impl Fixture {
     }
 
     async fn diff(&self, file: &ChangedFile) -> Result<FileDiff, GitError> {
+        self.diff_with(file, DiffOptions::default()).await
+    }
+
+    async fn diff_with(
+        &self,
+        file: &ChangedFile,
+        options: DiffOptions,
+    ) -> Result<FileDiff, GitError> {
         let (old, new) = (file.old_blob.as_deref(), file.new_blob.as_deref());
-        git().file_diff(&self.clone, &self.dest(), old, new).await
+        git()
+            .file_diff(&self.clone, &self.dest(), old, new, options)
+            .await
     }
 }
 
@@ -340,7 +350,14 @@ async fn a_folder_that_is_not_the_prs_worktree_is_refused() {
 /// Git's own `-U0` hunks for `paths` between two commits, from the test
 /// machine's `git diff`.
 fn git_hunks(dir: &Path, base: &str, head: &str, paths: &[&str]) -> Vec<Hunk> {
-    let mut args = vec!["diff", "-U0", "-M", base, head, "--"];
+    git_hunks_with(dir, &[], base, head, paths)
+}
+
+/// [`git_hunks`], with `flags` added to the `git diff`.
+fn git_hunks_with(dir: &Path, flags: &[&str], base: &str, head: &str, paths: &[&str]) -> Vec<Hunk> {
+    let mut args = vec!["diff", "-U0", "-M"];
+    args.extend(flags);
+    args.extend([base, head, "--"]);
     args.extend(paths);
     let count = |part: &str| -> (u64, u64) {
         let (start, lines) = part.split_once(',').unwrap_or((part, "1"));
@@ -418,6 +435,44 @@ async fn each_files_diff_has_its_contents_and_gits_exact_hunks() {
         assert_eq!((old.as_str(), new.as_str()), (want_old, want_new));
         assert_eq!(hunks, git_hunks(&f.clone, &base, &head, paths), "{paths:?}");
     }
+}
+
+#[tokio::test]
+async fn ignoring_whitespace_gives_the_hunks_of_git_diff_w() {
+    let f = Fixture::new(&[
+        ("spaces.txt", b"fn a() {\n  one();\n}\n"),
+        ("mixed.txt", b"a\nb c\nd\ne\n"),
+    ]);
+    f.write("spaces.txt", b"fn a() {\n    one();\n}\n");
+    f.write("mixed.txt", b"a\nb  c\nD\ne \n");
+    let head = f.open_pr().await;
+    let base = f.main();
+    let files = f.listed(&base, &head).await.expect("lists");
+    let ignoring = DiffOptions {
+        ignore_whitespace: true,
+    };
+
+    let mut seen = Vec::new();
+    for file in &files {
+        let shown = text(f.diff(file).await.expect("diffs")).2;
+        let ignored = text(f.diff_with(file, ignoring).await.expect("diffs")).2;
+        seen.push((file.path.as_str(), shown, ignored));
+    }
+
+    for (path, shown, ignored) in seen {
+        let paths = &[path];
+        assert_eq!(shown, git_hunks(&f.clone, &base, &head, paths), "{path}");
+        let wanted = git_hunks_with(&f.clone, &["-w"], &base, &head, paths);
+        assert_eq!(ignored, wanted, "{path}");
+        assert_ne!(shown, ignored, "{path}");
+    }
+    let spaces = files.iter().position(|file| file.path == "spaces.txt");
+    let spaces = text(
+        f.diff_with(&files[spaces.unwrap()], ignoring)
+            .await
+            .unwrap(),
+    );
+    assert_eq!(spaces.2, [], "a whitespace-only change has no hunks");
 }
 
 #[tokio::test]
@@ -518,7 +573,7 @@ async fn a_diff_of_anything_but_full_shas_is_refused() {
     for bad in ["", "HEAD:a.txt", "--output=x", &blob[..12]] {
         for (old, new) in [(Some(bad), Some(blob.as_str())), (None, Some(bad))] {
             let err = git()
-                .file_diff(&f.clone, &f.dest(), old, new)
+                .file_diff(&f.clone, &f.dest(), old, new, DiffOptions::default())
                 .await
                 .unwrap_err();
             assert_eq!(err, GitError::InvalidSha(bad.to_string()));
@@ -564,7 +619,13 @@ async fn a_diff_in_a_worktree_that_is_gone_says_so() {
     let blob = sh_git(&f.clone, &["rev-parse", "HEAD:a.txt"]);
 
     let err = git()
-        .file_diff(&f.clone, &f.dest(), None, Some(&blob))
+        .file_diff(
+            &f.clone,
+            &f.dest(),
+            None,
+            Some(&blob),
+            DiffOptions::default(),
+        )
         .await
         .unwrap_err();
 
