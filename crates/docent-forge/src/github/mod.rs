@@ -1,6 +1,7 @@
 //! GitHub: its naming rules and the REST calls Docent makes.
 
 mod details;
+mod lifecycle;
 mod overview;
 mod repo_name;
 mod states;
