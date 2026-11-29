@@ -2,6 +2,7 @@
 
 mod details;
 mod lifecycle;
+mod nodes;
 mod overview;
 mod repo_name;
 mod states;
@@ -14,7 +15,6 @@ use octocrab::{Octocrab, Page};
 use tokio::time::Instant;
 
 use crate::{CiStatus, ConnectError, Host, PullSummary, Section, Token};
-use lifecycle::Group;
 
 #[derive(serde::Deserialize)]
 struct User {
@@ -237,21 +237,19 @@ pub(crate) struct Found {
     pub(crate) incomplete: bool,
 }
 
-/// The open PRs in `section` on `host`, then their details, until
-/// `deadline`.
+/// The open PRs in `section` on `host` for the user `login`, then their
+/// details, until `deadline`.
 pub(crate) async fn search(
     host: &Host,
     api_base: &str,
     token: &Token,
+    login: &str,
     section: Section,
     deadline: Instant,
 ) -> Result<HostPulls, ConnectError> {
     let Found { rows, incomplete } = match section {
-        Section::ReviewRequested => {
-            lifecycle::search(host, api_base, token, Group::Requested, deadline).await?
-        }
-        Section::WaitingOnAuthor => {
-            lifecycle::search(host, api_base, token, Group::Waiting, deadline).await?
+        Section::ReviewRequested | Section::WaitingOnAuthor => {
+            lifecycle::search(host, api_base, token, login, section, deadline).await?
         }
         Section::Assigned => search_pages(host, api_base, token, ASSIGNED, deadline).await?,
         Section::Authored => search_pages(host, api_base, token, AUTHORED, deadline).await?,

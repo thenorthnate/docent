@@ -57,14 +57,14 @@ fn node(number: u64, head: &str, reviews: Vec<Value>, comments: Vec<Value>) -> V
     })
 }
 
-/// The lifecycle query for `ids` answers with `nodes`, for viewer octocat.
+/// The lifecycle query for `ids` answers with `nodes`.
 async fn activity_answers(server: &MockServer, ids: &[&str], nodes: Vec<Value>) {
     Mock::given(method("POST"))
         .and(path("/graphql"))
         .and(body_string_contains("headRefOid"))
         .and(body_partial_json(json!({ "variables": { "ids": ids } })))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "data": { "viewer": { "login": "octocat" }, "nodes": nodes }
+            "data": { "nodes": nodes }
         })))
         .mount(server)
         .await;

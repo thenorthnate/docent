@@ -239,23 +239,26 @@ impl Forge for Accounts {
     async fn search(&self, section: Section) -> SectionPulls {
         let mut found = SectionPulls::default();
         // Copy what each host needs, so no lock is held across an API call.
-        let hosts: Vec<(Host, Result<Arc<Token>, ConnectError>)> = self
+        type Login = (String, Arc<Token>);
+        let hosts: Vec<(Host, Result<Login, ConnectError>)> = self
             .lock()
             .iter()
             .map(|(host, connection)| {
-                let token = match connection {
-                    Connection::Connected(account) => Ok(Arc::clone(&account.token)),
+                let account = match connection {
+                    Connection::Connected(account) => {
+                        Ok((account.login.clone(), Arc::clone(&account.token)))
+                    }
                     Connection::Failed { error, .. } => Err(error.clone()),
                 };
-                (host.clone(), token)
+                (host.clone(), account)
             })
             .collect();
-        for (host, token) in hosts {
-            let result = match token {
-                Ok(token) => {
+        for (host, account) in hosts {
+            let result = match account {
+                Ok((login, token)) => {
                     let api_base = (self.api_base)(&host);
                     let deadline = tokio::time::Instant::now() + self.request_timeout;
-                    github::search(&host, &api_base, &token, section, deadline).await
+                    github::search(&host, &api_base, &token, &login, section, deadline).await
                 }
                 Err(error) => Err(error),
             };

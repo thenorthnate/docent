@@ -3,49 +3,15 @@
 
 use std::collections::HashMap;
 
-use serde::de::IgnoredAny;
 use tokio::time::Instant;
 
-use super::{ci_status, client, graphql_base};
+use super::ci_status;
+use super::nodes::{self, Nodes};
 use crate::{Host, PullDetails, ReviewState, Token};
-
-/// GraphQL's `nodes` takes at most 100 IDs.
-const MAX_NODE_IDS: usize = 100;
 
 const QUERY: &str = "query($ids: [ID!]!) { nodes(ids: $ids) { ... on PullRequest { \
     id additions deletions changedFiles reviewDecision reviews(first: 0, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) { totalCount } \
     commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } } }";
-
-#[derive(serde::Serialize)]
-struct Request<'a> {
-    query: &'static str,
-    variables: Variables<'a>,
-}
-
-#[derive(serde::Serialize)]
-struct Variables<'a> {
-    ids: &'a [&'a str],
-}
-
-#[derive(serde::Deserialize)]
-struct Response {
-    /// `null` when the whole query failed.
-    data: Option<Data>,
-}
-
-#[derive(serde::Deserialize)]
-struct Data {
-    /// `null` for an ID GitHub couldn't resolve.
-    nodes: Vec<Option<Node>>,
-}
-
-/// A node that is a PR, or anything else, which is skipped.
-#[derive(serde::Deserialize)]
-#[serde(untagged)]
-enum Node {
-    Pull(Box<PullNode>),
-    Other(IgnoredAny),
-}
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -64,11 +30,6 @@ struct PullNode {
 #[serde(rename_all = "camelCase")]
 struct Count {
     total_count: u64,
-}
-
-#[derive(serde::Deserialize)]
-struct Nodes<T> {
-    nodes: Vec<T>,
 }
 
 #[derive(serde::Deserialize)]
@@ -114,9 +75,8 @@ impl PullNode {
 }
 
 /// The details of the PRs with node IDs `ids`, keyed by ID, until
-/// `deadline`. They're extras, so failures aren't reported: the first batch
-/// that fails ends the fetch, since later ones would most likely fail the
-/// same way, and the rows left show without details.
+/// `deadline`. They're extras, so failures aren't reported: the rows left
+/// show without details.
 pub(crate) async fn fetch(
     host: &Host,
     api_base: &str,
@@ -124,30 +84,11 @@ pub(crate) async fn fetch(
     ids: &[&str],
     deadline: Instant,
 ) -> HashMap<String, PullDetails> {
-    let mut found = HashMap::new();
-    let Ok(client) = client(host, graphql_base(api_base), token) else {
-        return found;
-    };
-    for batch in ids.chunks(MAX_NODE_IDS) {
-        let request = Request {
-            query: QUERY,
-            variables: Variables { ids: batch },
-        };
-        let answer = tokio::time::timeout_at(
-            deadline,
-            client.post::<_, Response>("/graphql", Some(&request)),
-        )
-        .await;
-        let Ok(Ok(Response { data: Some(data) })) = answer else {
-            break;
-        };
-        // Rows look their details up by their own ID, so a node Docent
-        // didn't ask for is never shown.
-        for node in data.nodes.into_iter().flatten() {
-            if let Node::Pull(pull) = node {
-                found.insert(pull.id.clone(), pull.details());
-            }
-        }
-    }
-    found
+    // Rows look their details up by their own ID, so a node Docent didn't
+    // ask for is never shown.
+    nodes::pulls::<PullNode>(host, api_base, token, QUERY, ids, None, deadline)
+        .await
+        .into_iter()
+        .map(|pull| (pull.id.clone(), pull.details()))
+        .collect()
 }
