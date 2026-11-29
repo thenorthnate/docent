@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use clone::CloneUpdate;
 use command_error::CommandError;
-use data_folder::DataFolder;
+use data_folder::{DataAndStorage, DataFolder, SystemDirs};
 use docent_forge::{AccountSummary, Accounts, GhCli, PullOverview, Section, SectionPulls};
 use docent_git::{ChangedFile, FileDiff, Git};
 use docent_store::{RepoId, Store, WatchedRepo};
@@ -270,6 +270,41 @@ fn data_folder(app: &AppHandle) -> Result<DataFolder, CommandError> {
     Ok(DataFolder::new(path))
 }
 
+/// Docent's data folder and the webview folders it leaves out, for
+/// Settings → Data and Storage.
+#[tauri::command]
+fn data_and_storage(app: AppHandle) -> Result<DataAndStorage, CommandError> {
+    let folder = data_folder(&app)?;
+    let paths = app.path();
+    let unresolved = |err: tauri::Error| CommandError {
+        kind: "invalid_path",
+        message: format!("Docent couldn't find the webview's folders: {err}"),
+    };
+    let dirs = SystemDirs {
+        home: paths.home_dir().map_err(unresolved)?,
+        local_data: paths.app_local_data_dir().map_err(unresolved)?,
+        cache: paths.app_cache_dir().map_err(unresolved)?,
+        identifier: app.config().identifier.clone(),
+    };
+    let platform = std::env::consts::OS;
+    Ok(DataAndStorage {
+        webview_folders: folder.webview_folders(platform, &dirs),
+        path: folder.path().to_path_buf(),
+        platform,
+    })
+}
+
+/// Shows Docent's data folder in Finder, Explorer or the file manager. It
+/// takes no path: the webview can reveal this folder and nothing else.
+#[tauri::command]
+fn reveal_data_folder(app: AppHandle) -> Result<(), CommandError> {
+    let folder = data_folder(&app)?;
+    tauri_plugin_opener::reveal_item_in_dir(folder.path()).map_err(|err| CommandError {
+        kind: "reveal_failed",
+        message: format!("Docent couldn't show {}: {err}", folder.path().display()),
+    })
+}
+
 /// Removes the worktrees and pins of PRs that closed or merged. The inbox
 /// runs it on each refresh.
 #[tauri::command]
@@ -355,6 +390,7 @@ pub fn run() {
             changed_files,
             clone_repo,
             connect_host,
+            data_and_storage,
             file_diff,
             list_accounts,
             list_section,
@@ -362,6 +398,7 @@ pub fn run() {
             open_pr_worktree,
             pull_overview,
             remove_closed_worktrees,
+            reveal_data_folder,
             unwatch_repo,
             watch_repo
         ])
@@ -379,6 +416,25 @@ mod tests {
             .expect("tauri.conf.json is valid JSON");
 
         assert_eq!(Some(app_version()), conf["version"].as_str());
+    }
+
+    /// `reveal_data_folder` calls the opener from Rust on the core's own
+    /// path. The plugin isn't registered and the webview is granted none of
+    /// its permissions, so a page can't open or reveal a path it chooses.
+    #[test]
+    fn the_webview_cannot_open_or_reveal_paths_itself() {
+        let capability: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/default.json"))
+                .expect("the capability is valid JSON");
+        let permissions = capability["permissions"]
+            .as_array()
+            .expect("the capability lists permissions");
+
+        assert!(
+            permissions.iter().all(|p| !p.to_string().contains("opener")),
+            "{permissions:?}"
+        );
+        assert!(!include_str!("lib.rs").contains(concat!("tauri_plugin_", "opener::init")));
     }
 
     /// One CSP directive's sources from `tauri.conf.json`'s `key` (`csp` or

@@ -50,6 +50,16 @@ impl DataFolder {
     }
 }
 
+/// What Settings → Data and Storage shows.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DataAndStorage {
+    pub path: PathBuf,
+    /// `std::env::consts::OS`, for the reveal button's label.
+    pub platform: &'static str,
+    pub webview_folders: Vec<PathBuf>,
+}
+
 /// The per-user folders Tauri resolves for the app, besides the data folder.
 pub struct SystemDirs {
     pub home: PathBuf,
