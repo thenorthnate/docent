@@ -476,6 +476,27 @@ async fn ignoring_whitespace_gives_the_hunks_of_git_diff_w() {
 }
 
 #[tokio::test]
+async fn ignoring_whitespace_still_shows_a_whole_added_file() {
+    let f = Fixture::new(&[]);
+    f.write("added.txt", b"  \n\t\nx\n");
+    let head = f.open_pr().await;
+    let files = f.listed(&f.main(), &head).await.expect("lists");
+    let ignoring = DiffOptions {
+        ignore_whitespace: true,
+    };
+
+    let (_, _, hunks) = text(f.diff_with(&files[0], ignoring).await.expect("diffs"));
+
+    let whole = Hunk {
+        old_start: 0,
+        old_lines: 0,
+        new_start: 1,
+        new_lines: 3,
+    };
+    assert_eq!(hunks, [whole]);
+}
+
+#[tokio::test]
 async fn the_listing_names_each_sides_blob() {
     let f = Fixture::new(&[("a.txt", b"a\n"), ("gone.txt", b"g\n")]);
     f.write("a.txt", b"b\n");

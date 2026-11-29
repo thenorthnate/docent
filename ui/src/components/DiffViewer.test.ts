@@ -6,6 +6,7 @@ import { createMemoryHistory } from "vue-router";
 import App from "@/App.vue";
 import { createAppRouter } from "@/router";
 import type { ChangedFile, FileDiff } from "@/lib/review";
+import { DIFF_LAYOUT_KEY, IGNORE_WHITESPACE_KEY } from "@/stores/diffView";
 import { useReviewStore } from "@/stores/review";
 
 const BASE = "b".repeat(40);
@@ -211,7 +212,7 @@ describe("DiffViewer", () => {
   });
 
   it("says when ignoring whitespace leaves nothing to show", async () => {
-    localStorage.setItem("docent.diff.ignoreWhitespace", "true");
+    localStorage.setItem(IGNORE_WHITESPACE_KEY, "true");
     const { select, viewer } = await mountApp(() => ({ kind: "text", old: "a  b\n", new: "a b\n", hunks: [] }));
 
     await select(0);
@@ -221,8 +222,8 @@ describe("DiffViewer", () => {
   });
 
   it("falls back to the unified view, showing whitespace, when the saved choices are unreadable", async () => {
-    localStorage.setItem("docent.diff.layout", "sideways");
-    localStorage.setItem("docent.diff.ignoreWhitespace", "yes");
+    localStorage.setItem(DIFF_LAYOUT_KEY, "sideways");
+    localStorage.setItem(IGNORE_WHITESPACE_KEY, "yes");
     const { asked, select, viewer } = await mountApp(() => TEXT);
 
     await select(0);
