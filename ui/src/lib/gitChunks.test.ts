@@ -1,23 +1,39 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { getChunks } from "@codemirror/merge";
-import { EditorState } from "@codemirror/state";
+import { getChunks, type Chunk } from "@codemirror/merge";
+import { EditorState, type Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { gitDiffView } from "@/lib/gitChunks";
+import { gitDiffView, gitSplitView } from "@/lib/gitChunks";
 import type { Hunk } from "@/lib/review";
 
-/** The hunks CodeMirror shows for `old` → `now`, given git's `hunks`, in git's own terms. */
-function shownHunks(old: string, now: string, hunks: Hunk[]): Hunk[] {
-  const state = EditorState.create({ doc: now, extensions: gitDiffView(old, hunks) });
-  const a = EditorState.create({ doc: old, extensions: EditorState.lineSeparator.of("\n") }).doc;
-  const side = (doc: typeof a, from: number, to: number) => {
+/** `chunks` between `a` and `b` in git's own terms. */
+function asHunks(a: Text, b: Text, chunks: readonly Chunk[]): Hunk[] {
+  const side = (doc: Text, from: number, to: number) => {
     const start = doc.lineAt(from).number;
     return to === from ? [start - 1, 0] : [start, doc.lineAt(to - 1).number - start + 1];
   };
-  return getChunks(state)!.chunks.map((chunk) => {
+  return chunks.map((chunk) => {
     const [old_start, old_lines] = side(a, chunk.fromA, chunk.toA);
-    const [new_start, new_lines] = side(state.doc, chunk.fromB, chunk.toB);
+    const [new_start, new_lines] = side(b, chunk.fromB, chunk.toB);
     return { old_start, old_lines, new_start, new_lines };
   });
+}
+
+/** The hunks the unified view shows for `old` → `now`, given git's `hunks`. */
+function unifiedHunks(old: string, now: string, hunks: Hunk[]): Hunk[] {
+  const state = EditorState.create({ doc: now, extensions: gitDiffView(old, hunks) });
+  const a = EditorState.create({ doc: old, extensions: EditorState.lineSeparator.of("\n") }).doc;
+  return asHunks(a, state.doc, getChunks(state)!.chunks);
+}
+
+/** The hunks the split view lines its two sides up on, given git's `hunks`. */
+function splitHunks(old: string, now: string, hunks: Hunk[]): Hunk[] {
+  const view = gitSplitView({ old, new: now, hunks });
+  try {
+    expect([view.a.state.doc.toString(), view.b.state.doc.toString()]).toEqual([old, now]);
+    return asHunks(view.a.state.doc, view.b.state.doc, view.chunks);
+  } finally {
+    view.destroy();
+  }
 }
 
 const hunk = (old_start: number, old_lines: number, new_start: number, new_lines: number): Hunk => ({
@@ -27,7 +43,10 @@ const hunk = (old_start: number, old_lines: number, new_start: number, new_lines
   new_lines,
 });
 
-describe("gitDiffView", () => {
+describe.each([
+  { name: "gitDiffView", shownHunks: unifiedHunks },
+  { name: "gitSplitView", shownHunks: splitHunks },
+])("$name", ({ shownHunks }) => {
   // The M0 spike's cases, with git's own `diff -U0` hunks for them.
   it("keeps a pure deletion next to a blank line where git put it", () => {
     const hunks = [hunk(2, 2, 1, 0), hunk(8, 1, 6, 1), hunk(10, 1, 8, 1)];
@@ -55,7 +74,9 @@ describe("gitDiffView", () => {
 
     expect(shownHunks("a\rb\nc\n", "a\rb\nC\n", hunks)).toEqual(hunks);
   });
+});
 
+describe("gitDiffView", () => {
   describe("look", () => {
     let view: EditorView | null = null;
     afterEach(() => view?.destroy());
@@ -75,5 +96,19 @@ describe("gitDiffView", () => {
 
       expect(view.dom.querySelectorAll(".cm-specialChar")).toHaveLength(2);
     });
+  });
+});
+
+describe("gitSplitView", () => {
+  it("shows the two sides side by side, read-only, with added text filled", () => {
+    const view = gitSplitView({ old: "old text\n", new: "new text\n", hunks: [hunk(1, 1, 1, 1)], parent: document.body });
+    try {
+      expect(view.dom.querySelectorAll(".cm-editor")).toHaveLength(2);
+      expect([view.a.state.readOnly, view.b.state.readOnly]).toEqual([true, true]);
+      const added = getComputedStyle(view.b.dom.querySelector(".cm-changedText")!);
+      expect(added.backgroundImage + added.background).not.toContain("gradient");
+    } finally {
+      view.destroy();
+    }
   });
 });
