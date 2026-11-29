@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use docent_forge::Forge;
-use docent_git::{ChangedFile, FileDiff, Git};
+use docent_git::{ChangedFile, DiffOptions, FileDiff, Git};
 use docent_store::Store;
 use tauri::async_runtime::JoinHandle;
 use tokio::sync::RwLock;
@@ -78,10 +78,12 @@ impl Worktrees {
         &self,
         range: &PullRange,
         blobs: &FileBlobs,
+        options: DiffOptions,
     ) -> (Result<FileDiff, CommandError>, JoinHandle<()>) {
         let diff = {
             let _diffing = self.in_use.read().await;
-            changed_files::file_diff(&self.store, &self.git, &self.root, range, blobs).await
+            changed_files::file_diff(&self.store, &self.git, &self.root, range, blobs, options)
+                .await
         };
         (diff, self.evict_soon())
     }

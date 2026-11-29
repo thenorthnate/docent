@@ -1,5 +1,6 @@
 /**
- * Shows git's hunks in CodeMirror's unified merge view exactly (PLAN §5.4).
+ * Shows git's hunks in CodeMirror's unified and split merge views exactly
+ * (PLAN §5.4).
  *
  * `diffConfig.override` alone can't: CodeMirror's `makePresentable` pass can
  * slide a pure insertion or deletion by a line, and its chunking merges
@@ -8,7 +9,7 @@
  * from git's hunks directly. Upstreaming an option to skip those passes is
  * the long-term fix.
  */
-import { Chunk, presentableDiff, unifiedMergeView, type DiffConfig } from "@codemirror/merge";
+import { Chunk, MergeView, presentableDiff, unifiedMergeView, type DiffConfig } from "@codemirror/merge";
 import { EditorState, Text, type Extension } from "@codemirror/state";
 import { EditorView, highlightSpecialChars } from "@codemirror/view";
 import type { Hunk } from "@/lib/review";
@@ -54,20 +55,49 @@ const addedText = EditorView.theme({
   "&.cm-merge-b .cm-changedText": { background: "#22bb2240" },
 });
 
-/**
- * A read-only unified view of the editor's document against `old`, showing
- * git's `hunks` between them. Lines split on `\n` only, as in git, so the
- * editor must be given its document as is.
- */
-export function gitDiffView(old: string, hunks: readonly Hunk[]): Extension {
+/** A diff config that makes either merge view show `hunks`. */
+function gitConfig(hunks: readonly Hunk[]): DiffConfig {
   const diffConfig: DiffConfig = {};
   gitHunks.set(diffConfig, hunks);
+  return diffConfig;
+}
+
+/**
+ * How each side reads. Lines split on `\n` only, as in git, so a side must be
+ * given its document as is.
+ */
+const sideBasics: Extension = [
+  EditorState.lineSeparator.of("\n"),
+  EditorState.readOnly.of(true),
+  // Control bytes are text to git, so they're shown, not left invisible.
+  highlightSpecialChars(),
+  addedText,
+];
+
+/** A read-only unified view of the editor's document against `old`, showing git's `hunks` between them. */
+export function gitDiffView(old: string, hunks: readonly Hunk[]): Extension {
   return [
-    EditorState.lineSeparator.of("\n"),
-    EditorState.readOnly.of(true),
-    // Control bytes are text to git, so they're shown, not left invisible.
-    highlightSpecialChars(),
-    addedText,
-    unifiedMergeView({ original: Text.of(old.split("\n")), diffConfig, mergeControls: false }),
+    sideBasics,
+    unifiedMergeView({ original: Text.of(old.split("\n")), diffConfig: gitConfig(hunks), mergeControls: false }),
   ];
+}
+
+/**
+ * A read-only side-by-side view of `old` and `new`, lined up on git's
+ * `hunks` between them. `extensions` are added to both sides.
+ */
+export function gitSplitView(diff: {
+  old: string;
+  new: string;
+  hunks: readonly Hunk[];
+  extensions?: Extension;
+  parent?: Element;
+}): MergeView {
+  const side = (doc: string) => ({ doc, extensions: [sideBasics, diff.extensions ?? []] });
+  return new MergeView({
+    a: side(diff.old),
+    b: side(diff.new),
+    parent: diff.parent,
+    diffConfig: gitConfig(diff.hunks),
+  });
 }

@@ -3,7 +3,9 @@
 
 use std::path::Path;
 
-use docent_git::{BoundClone, ChangedFile, FileDiff, Git, PrWorktreePath, WorktreesRoot};
+use docent_git::{
+    BoundClone, ChangedFile, DiffOptions, FileDiff, Git, PrWorktreePath, WorktreesRoot,
+};
 use docent_store::Store;
 
 use crate::command_error::CommandError;
@@ -48,10 +50,11 @@ pub async fn file_diff(
     worktrees: &Path,
     range: &PullRange,
     blobs: &FileBlobs,
+    options: DiffOptions,
 ) -> Result<FileDiff, CommandError> {
     let (clone, dest) = pr_worktree(store, git, worktrees, range).await?;
     let (old, new) = (blobs.old_blob.as_deref(), blobs.new_blob.as_deref());
-    Ok(git.file_diff(&clone.path, &dest, old, new).await?)
+    Ok(git.file_diff(&clone.path, &dest, old, new, options).await?)
 }
 
 /// The clone and worktree of `range`'s PR. Watched and bound repos only; the
@@ -176,9 +179,16 @@ mod tests {
             old_blob: None,
             new_blob: Some(blob),
         };
-        let diff = file_diff(&store, &git, root, &range(&base, &head), &blobs)
-            .await
-            .expect("diffs");
+        let diff = file_diff(
+            &store,
+            &git,
+            root,
+            &range(&base, &head),
+            &blobs,
+            DiffOptions::default(),
+        )
+        .await
+        .expect("diffs");
         assert_eq!(
             serde_json::to_value(diff).unwrap(),
             serde_json::json!({
@@ -203,10 +213,12 @@ mod tests {
         let (git, root) = (git(), data.path());
 
         let unwatched = changed_files(&store, &git, root, &range).await;
-        let unwatched_diff = file_diff(&store, &git, root, &range, &blobs).await;
+        let unwatched_diff =
+            file_diff(&store, &git, root, &range, &blobs, DiffOptions::default()).await;
         watch_hello_world(&store).await;
         let unbound = changed_files(&store, &git, root, &range).await;
-        let unbound_diff = file_diff(&store, &git, root, &range, &blobs).await;
+        let unbound_diff =
+            file_diff(&store, &git, root, &range, &blobs, DiffOptions::default()).await;
 
         assert_eq!(unwatched.unwrap_err().kind, "not_watched");
         assert_eq!(unwatched_diff.unwrap_err().kind, "not_watched");

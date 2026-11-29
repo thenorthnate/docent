@@ -32,6 +32,14 @@ pub enum FileDiff {
     },
 }
 
+/// The viewer's choices that change which hunks git finds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
+pub struct DiffOptions {
+    /// Treat lines that differ only in whitespace as unchanged, as
+    /// `git diff -w` does.
+    pub ignore_whitespace: bool,
+}
+
 /// A hunk as git's `@@ -old_start,old_lines +new_start,new_lines @@` header
 /// gives it. Lines count from 1. A side with no lines starts at the line
 /// before the change, as in git.
@@ -46,13 +54,15 @@ pub struct Hunk {
 impl Git {
     /// The diff between blobs `old_blob` and `new_blob` (`None` for a side the
     /// file doesn't exist on), as listed by [`Git::changed_files`], read in
-    /// `clone`'s open worktree at `dest`.
+    /// `clone`'s open worktree at `dest`. `options` shape the hunks of a
+    /// file on both sides; a file on one side is one hunk whatever they say.
     pub async fn file_diff(
         &self,
         clone: &Path,
         dest: &PrWorktreePath,
         old_blob: Option<&str>,
         new_blob: Option<&str>,
+        options: DiffOptions,
     ) -> Result<FileDiff, GitError> {
         for sha in [old_blob, new_blob].into_iter().flatten() {
             if !is_full_sha(sha) {
@@ -88,7 +98,7 @@ impl Git {
         }
         let hunks = match (old_blob, new_blob) {
             (Some(old_blob), Some(new_blob)) if old_blob != new_blob => {
-                self.hunks(worktree, old_blob, new_blob).await?
+                self.hunks(worktree, old_blob, new_blob, options).await?
             }
             (None, Some(_)) => whole(&new, |lines| Hunk {
                 old_start: 0,
@@ -124,8 +134,14 @@ impl Git {
     /// Git's hunks between two blobs. Blobs have no path, so no attribute can
     /// pick a diff command; every setting that changes the hunks is fixed
     /// here, so the user's `diff.*` config doesn't either.
-    async fn hunks(&self, worktree: &Path, old: &str, new: &str) -> Result<Vec<Hunk>, GitError> {
-        let diff = [
+    async fn hunks(
+        &self,
+        worktree: &Path,
+        old: &str,
+        new: &str,
+        options: DiffOptions,
+    ) -> Result<Vec<Hunk>, GitError> {
+        let mut diff = vec![
             "diff",
             "-U0",
             "--no-color",
@@ -134,10 +150,12 @@ impl Git {
             "--diff-algorithm=myers",
             "--indent-heuristic",
             "--inter-hunk-context=0",
-            "--end-of-options",
-            old,
-            new,
         ];
+        // No config turns whitespace ignoring on, so it's off unless asked.
+        if options.ignore_whitespace {
+            diff.push("--ignore-all-space");
+        }
+        diff.extend(["--end-of-options", old, new]);
         let output = self
             .run_hardened_bytes(worktree, &diff, NETWORK_TIMEOUT)
             .await?;

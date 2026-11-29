@@ -19,7 +19,7 @@ use std::time::Duration;
 use clone::CloneUpdate;
 use command_error::CommandError;
 use docent_forge::{AccountSummary, Accounts, GhCli, PullOverview, Section, SectionPulls};
-use docent_git::{ChangedFile, FileDiff, Git};
+use docent_git::{ChangedFile, DiffOptions, FileDiff, Git};
 use docent_store::{RepoId, Store, WatchedRepo};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
@@ -229,18 +229,20 @@ async fn changed_files(
 }
 
 /// One changed file's contents and git's hunks, read from its PR's open
-/// worktree. `blobs` are the file's, as `changed_files` listed them.
+/// worktree. `blobs` are the file's, as `changed_files` listed them, and
+/// `options` the viewer's whitespace choice.
 #[tauri::command]
 async fn file_diff(
     range: changed_files::PullRange,
     blobs: changed_files::FileBlobs,
+    options: DiffOptions,
     app: AppHandle,
     state: State<'_, AppState>,
     store: State<'_, Store>,
 ) -> Result<FileDiff, CommandError> {
     let worktrees = worktrees(&app, &state, &store).await?;
     // The eviction carries on in the background.
-    let (diff, _evicting) = worktrees.file_diff(&range, &blobs).await;
+    let (diff, _evicting) = worktrees.file_diff(&range, &blobs, options).await;
     diff
 }
 
