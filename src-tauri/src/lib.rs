@@ -3,6 +3,7 @@ mod changed_files;
 mod clone;
 mod closed;
 mod command_error;
+mod data_folder;
 mod evict;
 mod inbox;
 mod remember;
@@ -18,6 +19,7 @@ use std::time::Duration;
 
 use clone::CloneUpdate;
 use command_error::CommandError;
+use data_folder::DataFolder;
 use docent_forge::{AccountSummary, Accounts, GhCli, PullOverview, Section, SectionPulls};
 use docent_git::{ChangedFile, FileDiff, Git};
 use docent_store::{RepoId, Store, WatchedRepo};
@@ -251,16 +253,21 @@ async fn worktrees(
     state: &AppState,
     store: &Store,
 ) -> Result<Worktrees, CommandError> {
-    let data = app.path().app_data_dir().map_err(|err| CommandError {
-        kind: "invalid_path",
-        message: format!("Docent couldn't find its data folder: {err}"),
-    })?;
     Ok(Worktrees {
         in_use: state.worktrees_in_use.clone(),
         store: store.clone(),
         git: state.git().await,
-        root: data.join("worktrees"),
+        root: data_folder(app)?.worktrees(),
     })
+}
+
+/// Docent's data folder, from Tauri's path resolver.
+fn data_folder(app: &AppHandle) -> Result<DataFolder, CommandError> {
+    let path = app.path().app_data_dir().map_err(|err| CommandError {
+        kind: "invalid_path",
+        message: format!("Docent couldn't find its data folder: {err}"),
+    })?;
+    Ok(DataFolder::new(path))
 }
 
 /// Removes the worktrees and pins of PRs that closed or merged. The inbox
@@ -324,7 +331,7 @@ pub fn run() {
         .setup(|app| {
             // Without its database the app has nothing to show, so a failure
             // here stops startup with the reason.
-            let path = app.path().app_data_dir()?.join("docent.sqlite");
+            let path = DataFolder::new(app.path().app_data_dir()?).store_file();
             let store = tauri::async_runtime::block_on(Store::open(&path))?;
             app.manage(store);
             // Reconnect remembered hosts now, off the main thread, so the
