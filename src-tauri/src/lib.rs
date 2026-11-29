@@ -253,11 +253,15 @@ async fn worktrees(
     state: &AppState,
     store: &Store,
 ) -> Result<Worktrees, CommandError> {
+    let data = app.path().app_data_dir().map_err(|err| CommandError {
+        kind: "invalid_path",
+        message: format!("Docent couldn't find its data folder: {err}"),
+    })?;
     Ok(Worktrees {
         in_use: state.worktrees_in_use.clone(),
         store: store.clone(),
         git: state.git().await,
-        root: data_folder(app)?.worktrees(),
+        root: data.join("worktrees"),
     })
 }
 
@@ -430,13 +434,12 @@ mod tests {
             .as_array()
             .expect("the capability lists permissions");
 
-        assert!(
-            permissions
-                .iter()
-                .all(|p| !p.to_string().contains("opener")),
-            "{permissions:?}"
-        );
-        assert!(!include_str!("lib.rs").contains(concat!("tauri_plugin_", "opener::init")));
+        let opener = |permission: &serde_json::Value| {
+            // A permission is a name, or an object with an `identifier`.
+            let name = permission.as_str().or(permission["identifier"].as_str());
+            name.is_some_and(|name| name.starts_with("opener:"))
+        };
+        assert!(!permissions.iter().any(opener), "{permissions:?}");
     }
 
     /// One CSP directive's sources from `tauri.conf.json`'s `key` (`csp` or

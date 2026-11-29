@@ -4,8 +4,8 @@
 use std::path::{Path, PathBuf};
 
 /// Docent's data folder, Tauri's per-app data folder named after the bundle
-/// identifier. Everything Docent keeps there is found through this type, so
-/// the folder Settings shows is the one the store opens.
+/// identifier. Startup opens the store through this type and Settings shows
+/// its path, so the folder Settings shows is the one the store opens.
 pub struct DataFolder(PathBuf);
 
 impl DataFolder {
@@ -20,11 +20,6 @@ impl DataFolder {
     /// The database file.
     pub fn store_file(&self) -> PathBuf {
         self.0.join("docent.sqlite")
-    }
-
-    /// The folder that holds every PR worktree (PLAN §5.7).
-    pub fn worktrees(&self) -> PathBuf {
-        self.0.join("worktrees")
     }
 
     /// The webview's own folders on `os` that lie outside the data folder,
