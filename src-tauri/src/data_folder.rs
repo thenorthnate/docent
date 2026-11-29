@@ -82,7 +82,9 @@ mod tests {
         let shown = dir.path().join("com.thenorthnate.docent");
         let folder = DataFolder::new(shown.clone());
 
-        Store::open(&folder.store_file()).await.expect("store opens");
+        Store::open(&folder.store_file())
+            .await
+            .expect("store opens");
 
         let entries: Vec<_> = std::fs::read_dir(&shown)
             .expect("the store created the shown folder")
@@ -103,7 +105,9 @@ mod tests {
 
     #[test]
     fn on_macos_webkit_keeps_its_data_and_caches_outside_the_data_folder() {
-        let folder = DataFolder::new("/home/mona/Library/Application Support/com.thenorthnate.docent".into());
+        let folder = DataFolder::new(
+            "/home/mona/Library/Application Support/com.thenorthnate.docent".into(),
+        );
         let dirs = dirs(
             "/home/mona/Library/Application Support/com.thenorthnate.docent",
             "/home/mona/Library/Caches/com.thenorthnate.docent",
@@ -120,7 +124,8 @@ mod tests {
 
     #[test]
     fn on_windows_webview2_keeps_its_data_in_the_local_app_data_folder() {
-        let folder = DataFolder::new(r"C:\Users\mona\AppData\Roaming\com.thenorthnate.docent".into());
+        let folder =
+            DataFolder::new(r"C:\Users\mona\AppData\Roaming\com.thenorthnate.docent".into());
         let dirs = dirs(
             r"C:\Users\mona\AppData\Local\com.thenorthnate.docent",
             r"C:\Users\mona\AppData\Local\com.thenorthnate.docent",
@@ -128,7 +133,9 @@ mod tests {
 
         assert_eq!(
             folder.webview_folders("windows", &dirs),
-            [PathBuf::from(r"C:\Users\mona\AppData\Local\com.thenorthnate.docent")]
+            [PathBuf::from(
+                r"C:\Users\mona\AppData\Local\com.thenorthnate.docent"
+            )]
         );
     }
 
@@ -140,6 +147,9 @@ mod tests {
             "/home/mona/.cache/com.thenorthnate.docent",
         );
 
-        assert_eq!(folder.webview_folders("linux", &dirs), Vec::<PathBuf>::new());
+        assert_eq!(
+            folder.webview_folders("linux", &dirs),
+            Vec::<PathBuf>::new()
+        );
     }
 }

@@ -431,7 +431,9 @@ mod tests {
             .expect("the capability lists permissions");
 
         assert!(
-            permissions.iter().all(|p| !p.to_string().contains("opener")),
+            permissions
+                .iter()
+                .all(|p| !p.to_string().contains("opener")),
             "{permissions:?}"
         );
         assert!(!include_str!("lib.rs").contains(concat!("tauri_plugin_", "opener::init")));
