@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
-import { SECTION_LABELS, SECTIONS, type Section } from "@/lib/sections";
+import { QUIET_SECTIONS, SECTION_LABELS, SECTIONS, type Section } from "@/lib/sections";
 import { useInboxStore } from "@/stores/inbox";
 
 const inbox = useInboxStore();
@@ -36,6 +36,7 @@ function countCaveat(section: Section): string | undefined {
           data-testid="inbox-section"
           :aria-current="section === selected"
           class="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left hover:bg-accent aria-[current=true]:bg-accent aria-[current=true]:font-medium"
+          :class="{ 'pl-5 text-muted-foreground aria-[current=true]:text-foreground': QUIET_SECTIONS.has(section) }"
           @click="inbox.select(section)"
         >
           <span class="truncate">{{ SECTION_LABELS[section] }}</span>

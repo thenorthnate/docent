@@ -31,6 +31,7 @@ function pull(title: string, number = 1): PullSummary {
     created_at: "2026-11-10T12:00:00Z",
     body: null,
     details: null,
+    updated_since_review: false,
   };
 }
 
@@ -83,9 +84,10 @@ afterEach(() => {
 });
 
 describe("InboxSections", () => {
-  it("lists the four sections, each with its count, with Review requested selected", async () => {
+  it("lists the sections, each with its count, with Review requested selected", async () => {
     mockCore({
       review_requested: { pulls: [pull("a"), pull("b", 2)] },
+      waiting_on_author: { pulls: [pull("w", 4)] },
       assigned: { pulls: [pull("c")] },
       authored: { pulls: [] },
       mentioned: { pulls: [pull("d"), pull("e", 2), pull("f", 3)] },
@@ -93,7 +95,7 @@ describe("InboxSections", () => {
 
     const { drawer } = await mountInbox();
 
-    expect(sections(drawer)).toEqual(["Review requested 2", "Assigned 1", "Authored by me 0", "Mentioned 3"]);
+    expect(sections(drawer)).toEqual(["Review requested 2", "Waiting on author 1", "Assigned 1", "Authored by me 0", "Mentioned 3"]);
     expect(drawer.get("[aria-current=true]").text()).toContain("Review requested");
   });
 
@@ -114,6 +116,7 @@ describe("InboxSections", () => {
   });
 
   it.each([
+    ["Waiting on author", "No PRs you reviewed are waiting on their author"],
     ["Assigned", "No PRs assigned to you"],
     ["Authored by me", "You have no open PRs"],
     ["Mentioned", "No PRs mention you"],
@@ -164,8 +167,8 @@ describe("InboxSections", () => {
 
     const { drawer } = await mountInbox();
 
-    expect(sections(drawer)).toEqual(["Review requested 0", "Assigned 0", "Authored by me 1+", "Mentioned 0"]);
-    const authored = drawer.findAll("[data-testid=inbox-section]")[2];
+    expect(sections(drawer)).toEqual(["Review requested 0", "Waiting on author 0", "Assigned 0", "Authored by me 1+", "Mentioned 0"]);
+    const authored = drawer.findAll("[data-testid=inbox-section]")[3];
     expect(authored.get("[title]").attributes("title")).toContain("Not every host answered");
   });
 
@@ -174,8 +177,8 @@ describe("InboxSections", () => {
 
     const { drawer } = await mountInbox();
 
-    expect(sections(drawer)).toEqual(["Review requested 0", "Assigned 1+", "Authored by me 0", "Mentioned 0"]);
-    const assigned = drawer.findAll("[data-testid=inbox-section]")[1];
+    expect(sections(drawer)).toEqual(["Review requested 0", "Waiting on author 0", "Assigned 1+", "Authored by me 0", "Mentioned 0"]);
+    const assigned = drawer.findAll("[data-testid=inbox-section]")[2];
     expect(assigned.get("[title]").attributes("title")).toContain("didn't return all its results");
   });
 
@@ -186,7 +189,7 @@ describe("InboxSections", () => {
     });
     const { drawer, list } = await mountInbox();
 
-    expect(sections(drawer)).toEqual(["Review requested 1", "Assigned", "Authored by me 0", "Mentioned 0"]);
+    expect(sections(drawer)).toEqual(["Review requested 1", "Waiting on author 0", "Assigned", "Authored by me 0", "Mentioned 0"]);
     await select(drawer, "Assigned");
     expect(list.get("[role=alert]").text()).toBe("locked");
     expect(list.text()).not.toContain("No PRs assigned to you");
@@ -224,8 +227,8 @@ describe("InboxSections", () => {
     const watched = mount(WatchedRepos, { global: { plugins: [pinia] } });
     await useInboxStore(pinia).load();
     await flushPromises();
-    const watchingCounts = ["Review requested 1", "Assigned 2", "Authored by me 3", "Mentioned 4"];
-    const emptyCounts = ["Review requested 0", "Assigned 0", "Authored by me 0", "Mentioned 0"];
+    const watchingCounts = ["Review requested 1", "Waiting on author 2", "Assigned 3", "Authored by me 4", "Mentioned 5"];
+    const emptyCounts = ["Review requested 0", "Waiting on author 0", "Assigned 0", "Authored by me 0", "Mentioned 0"];
     expect(sections(drawer)).toEqual(action === "watch" ? emptyCounts : watchingCounts);
 
     if (action === "watch") {

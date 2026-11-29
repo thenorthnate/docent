@@ -17,6 +17,7 @@ type Pull = {
   author: string;
   created_at: string;
   details?: Details | null;
+  updated_since_review?: boolean;
 };
 type Details = {
   ci: string;
@@ -113,6 +114,19 @@ describe("InboxList", () => {
     expect(row.text()).toContain("octocat/Hello-World");
     expect(row.text()).toContain("mona");
     expect(row.text()).toContain("3d");
+  });
+
+  it("marks a PR the author updated since your review, and only that one", async () => {
+    mockCore({
+      repos: [watchedRepo],
+      pulls: [pull({ number: 1, updated_since_review: true }), pull({ number: 2, updated_since_review: false })],
+    });
+
+    const wrapper = await mountList();
+
+    const markers = rows(wrapper).map((row) => row.find("[data-testid=row-updated]"));
+    expect(markers[0].text()).toBe("Updated since your review");
+    expect(markers[1].exists()).toBe(false);
   });
 
   it("shows each PR's CI status, review state and size", async () => {

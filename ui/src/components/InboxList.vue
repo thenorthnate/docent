@@ -125,15 +125,21 @@ onMounted(inbox.load);
             {{ pr.title }}
           </p>
           <div
-            v-if="pr.details"
+            v-if="pr.details || pr.updated_since_review"
             class="flex flex-wrap gap-1.5 text-xs"
           >
             <span
+              v-if="pr.updated_since_review"
+              data-testid="row-updated"
+              class="rounded-sm bg-primary/10 px-1.5 font-medium text-primary"
+            >Updated since your review</span>
+            <span
+              v-if="pr.details"
               data-testid="row-review"
               class="rounded-sm border px-1.5"
               :class="REVIEW_TONES[pr.details.review]"
             >{{ REVIEW_LABELS[pr.details.review] }}</span>
-            <Tooltip>
+            <Tooltip v-if="pr.details">
               <TooltipTrigger as-child>
                 <span
                   data-testid="row-size"
