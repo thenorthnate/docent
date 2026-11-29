@@ -22,11 +22,12 @@ const file = (path: string, old_blob: string | null, new_blob: string | null): C
   new_blob,
 });
 
-// Two names that aren't UTF-8 and look the same once their bad bytes are replaced, then a submodule.
+// Two names that aren't UTF-8 and look the same once their bad bytes are replaced, a submodule, then a pure rename.
 const FILES = [
   file("bad\u{fffd}.txt", "1".repeat(40), "2".repeat(40)),
   file("bad\u{fffd}.txt", null, "3".repeat(40)),
   file("vendored-lib", null, null),
+  file("z.txt", "4".repeat(40), "4".repeat(40)),
 ];
 
 const TEXT: FileDiff = {
@@ -70,8 +71,13 @@ async function mountApp(diff: (args: Args) => unknown) {
   return { wrapper, asked, select, store: useReviewStore(pinia), viewer: () => wrapper.get("[data-testid=diff-viewer]") };
 }
 
+const SHOWN = { ignore_whitespace: false };
+
 enableAutoUnmount(afterEach);
-afterEach(() => clearMocks());
+afterEach(() => {
+  clearMocks();
+  localStorage.clear();
+});
 
 describe("DiffViewer", () => {
   it("shows the selected file's diff from git's hunks, read-only", async () => {
@@ -79,7 +85,7 @@ describe("DiffViewer", () => {
 
     await select(0);
 
-    expect(asked).toEqual([{ range: RANGE, blobs: { old_blob: "1".repeat(40), new_blob: "2".repeat(40) } }]);
+    expect(asked).toEqual([{ range: RANGE, blobs: { old_blob: "1".repeat(40), new_blob: "2".repeat(40) }, options: SHOWN }]);
     expect(viewer().get(".cm-content").text()).toContain("new line");
     expect(viewer().get(".cm-deletedChunk").text()).toBe("old line");
     expect(viewer().get(".cm-content").attributes("contenteditable")).toBe("false");
@@ -102,9 +108,9 @@ describe("DiffViewer", () => {
     const { select, viewer } = await mountApp(() => answers.shift());
 
     await select(0);
-    expect(viewer().text()).toBe("Binary file not shown.");
+    expect(viewer().text()).toContain("Binary file not shown.");
     await select(1);
-    expect(viewer().text()).toBe("Too large to show (6.2 MiB).");
+    expect(viewer().text()).toContain("Too large to show (6.2 MiB).");
     expect(viewer().find(".cm-editor").exists()).toBe(false);
   });
 
@@ -150,7 +156,7 @@ describe("DiffViewer", () => {
   it("says when a file's contents didn't change, as in a pure rename", async () => {
     const { select, viewer } = await mountApp(() => ({ kind: "text", old: "same\n", new: "same\n", hunks: [] }));
 
-    await select(0);
+    await select(3);
 
     expect(viewer().get("[data-testid=diff-note]").text()).toBe("Contents unchanged.");
     expect(viewer().get(".cm-content").text()).toBe("same");
@@ -165,5 +171,63 @@ describe("DiffViewer", () => {
 
     expect(store.currentFile).toEqual(FILES[1]);
     expect(viewer().find(".cm-content").exists()).toBe(true);
+  });
+
+  it("switches to a side-by-side view and keeps it across files and restarts", async () => {
+    const first = await mountApp(() => TEXT);
+    await first.select(0);
+    expect(first.viewer().findAll(".cm-editor")).toHaveLength(1);
+
+    await first.viewer().get("input[value=split]").setValue();
+    await flushPromises();
+    expect(first.viewer().findAll(".cm-editor")).toHaveLength(2);
+    expect(first.viewer().get(".cm-merge-a .cm-content").text()).toContain("old line");
+    expect(first.viewer().get(".cm-merge-b .cm-content").text()).toContain("new line");
+    await first.select(1);
+    expect(first.viewer().findAll(".cm-editor")).toHaveLength(2);
+    first.wrapper.unmount();
+
+    const again = await mountApp(() => TEXT);
+    await again.select(0);
+    expect(again.viewer().findAll(".cm-editor")).toHaveLength(2);
+    expect((again.viewer().get("input[value=split]").element as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("asks the core to ignore whitespace and keeps that across files and restarts", async () => {
+    const first = await mountApp(() => TEXT);
+    await first.select(0);
+
+    await first.viewer().get("input[type=checkbox]").setValue(true);
+    await flushPromises();
+    await first.select(1);
+    first.wrapper.unmount();
+    const again = await mountApp(() => TEXT);
+    await again.select(0);
+
+    const ignoring = { ignore_whitespace: true };
+    expect(first.asked.map((args) => args.options)).toEqual([SHOWN, ignoring, ignoring]);
+    expect(again.asked.map((args) => args.options)).toEqual([ignoring]);
+    expect((again.viewer().get("input[type=checkbox]").element as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("says when ignoring whitespace leaves nothing to show", async () => {
+    localStorage.setItem("docent.diff.ignoreWhitespace", "true");
+    const { select, viewer } = await mountApp(() => ({ kind: "text", old: "a  b\n", new: "a b\n", hunks: [] }));
+
+    await select(0);
+    expect(viewer().get("[data-testid=diff-note]").text()).toBe("Whitespace changes only.");
+    await select(3);
+    expect(viewer().get("[data-testid=diff-note]").text()).toBe("Contents unchanged.");
+  });
+
+  it("falls back to the unified view, showing whitespace, when the saved choices are unreadable", async () => {
+    localStorage.setItem("docent.diff.layout", "sideways");
+    localStorage.setItem("docent.diff.ignoreWhitespace", "yes");
+    const { asked, select, viewer } = await mountApp(() => TEXT);
+
+    await select(0);
+
+    expect(viewer().findAll(".cm-editor")).toHaveLength(1);
+    expect(asked.map((args) => args.options)).toEqual([SHOWN]);
   });
 });
