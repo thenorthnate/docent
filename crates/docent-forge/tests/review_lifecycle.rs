@@ -248,3 +248,32 @@ async fn the_reviewed_search_follows_its_next_page() {
 
     assert_eq!(rows(&waiting), vec![(10, false), (11, false)]);
 }
+
+#[tokio::test]
+async fn a_latest_review_on_a_commit_that_is_gone_counts_as_new_commits() {
+    let api = github_for(TOKEN, "octocat").await;
+    search_answers(&api, REQUESTED, &[]).await;
+    search_answers(&api, REVIEWED, &[10]).await;
+    // Your latest review's commit was force-pushed away; an older review was
+    // on the commit that is head again now.
+    let gone = json!({
+        "author": { "login": "octocat" }, "state": "COMMENTED",
+        "submittedAt": REVIEWED_AT, "commit": null,
+    });
+    activity_answers(
+        &api,
+        &["PR_10"],
+        vec![node(
+            10,
+            "c1",
+            vec![review("octocat", "COMMENTED", "c1", BEFORE), gone],
+            vec![],
+        )],
+    )
+    .await;
+    let accounts = connected(&api).await;
+
+    let requested = accounts.search(Section::ReviewRequested).await;
+
+    assert_eq!(rows(&requested), vec![(10, true)]);
+}

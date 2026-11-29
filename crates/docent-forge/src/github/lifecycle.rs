@@ -25,7 +25,8 @@ pub(crate) struct Activity {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct YourReview {
-    pub(crate) commit: String,
+    /// `None` when the commit is gone, say after a force-push.
+    pub(crate) commit: Option<String>,
     pub(crate) submitted_at: String,
 }
 
@@ -46,7 +47,7 @@ pub(crate) fn place(activity: &Activity) -> Placement {
     let Some(review) = &activity.your_review else {
         return Placement::UpdatedSinceReview;
     };
-    let new_commits = activity.head != review.commit;
+    let new_commits = review.commit.as_deref() != Some(activity.head.as_str());
     let author_spoke = activity
         .author_last_spoke
         .as_deref()
@@ -182,7 +183,7 @@ impl PullNode {
             .filter(|review| authored_by(review.author.as_ref(), you))
             .filter_map(|review| {
                 Some(YourReview {
-                    commit: review.commit.as_ref()?.oid.clone(),
+                    commit: review.commit.as_ref().map(|commit| commit.oid.clone()),
                     submitted_at: review.submitted_at.clone()?,
                 })
             })
@@ -237,7 +238,7 @@ mod tests {
     fn reviewed_on(commit: &str, head: &str, author_last_spoke: Option<&str>) -> Activity {
         Activity {
             your_review: Some(YourReview {
-                commit: commit.to_string(),
+                commit: Some(commit.to_string()),
                 submitted_at: REVIEWED_AT.to_string(),
             }),
             head: head.to_string(),
