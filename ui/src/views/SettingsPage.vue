@@ -3,6 +3,7 @@ import { onMounted, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import AccountsSection from "@/components/AccountsSection.vue";
 import AppearanceSection from "@/components/AppearanceSection.vue";
+import DataStorageSection from "@/components/DataStorageSection.vue";
 
 const version = ref<string | null>(null);
 const versionFailed = ref(false);
@@ -32,5 +33,6 @@ onMounted(async () => {
     </p>
     <AppearanceSection />
     <AccountsSection />
+    <DataStorageSection />
   </div>
 </template>

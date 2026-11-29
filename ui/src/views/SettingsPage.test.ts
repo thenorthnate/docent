@@ -25,6 +25,9 @@ describe("SettingsPage", () => {
       if (cmd === "list_accounts") {
         return [];
       }
+      if (cmd === "data_and_storage") {
+        return { path: "/data", platform: "macos", webviewFolders: [] };
+      }
       throw new Error(`unexpected command: ${cmd}`);
     });
 
@@ -45,7 +48,7 @@ describe("SettingsPage", () => {
     await flushPromises();
 
     expect(wrapper.get("h1").text()).toBe("Settings");
-    expect(wrapper.findAll("h2").map((heading) => heading.text())).toEqual(["Appearance", "Accounts"]);
+    expect(wrapper.findAll("h2").map((heading) => heading.text())).toEqual(["Appearance", "Accounts", "Data and Storage"]);
     expect(wrapper.text()).toContain("version unknown");
   });
 });
