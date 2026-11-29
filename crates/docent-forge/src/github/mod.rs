@@ -14,6 +14,7 @@ use octocrab::{Octocrab, Page};
 use tokio::time::Instant;
 
 use crate::{CiStatus, ConnectError, Host, PullSummary, Section, Token};
+use lifecycle::Group;
 
 #[derive(serde::Deserialize)]
 struct User {
@@ -153,27 +154,25 @@ pub(crate) async fn current_login(
         .map_err(|err| err.into_connect(host))
 }
 
-/// The search for a section's open PRs, newest update first. URL-encoded by
-/// hand because each is fixed: `is:pr is:open archived:false` and the
-/// section's qualifier, like `review-requested:@me` (directly or through a
-/// team).
-fn search_path(section: Section) -> &'static str {
-    macro_rules! search {
-        ($qualifier:literal) => {
-            concat!(
-                "/search/issues?q=is%3Apr+is%3Aopen+archived%3Afalse+",
-                $qualifier,
-                "&sort=updated&order=desc&per_page=100"
-            )
-        };
-    }
-    match section {
-        Section::ReviewRequested => search!("review-requested%3A%40me"),
-        Section::Assigned => search!("assignee%3A%40me"),
-        Section::Authored => search!("author%3A%40me"),
-        Section::Mentioned => search!("mentions%3A%40me"),
-    }
+/// The search `is:pr is:open archived:false` plus `$qualifier`, newest
+/// update first. URL-encoded by hand because each is fixed.
+macro_rules! search {
+    ($qualifier:literal) => {
+        concat!(
+            "/search/issues?q=is%3Apr+is%3Aopen+archived%3Afalse+",
+            $qualifier,
+            "&sort=updated&order=desc&per_page=100"
+        )
+    };
 }
+
+/// PRs that request your review, directly or through a team.
+const REQUESTED: &str = search!("review-requested%3A%40me");
+/// PRs you reviewed and didn't open.
+const REVIEWED: &str = search!("reviewed-by%3A%40me+-author%3A%40me");
+const ASSIGNED: &str = search!("assignee%3A%40me");
+const AUTHORED: &str = search!("author%3A%40me");
+const MENTIONED: &str = search!("mentions%3A%40me");
 
 /// The fields of a search result that an inbox row needs.
 #[derive(serde::Deserialize)]
@@ -206,6 +205,7 @@ impl SearchItem {
             created_at: self.created_at,
             body: self.body,
             details: None,
+            updated_since_review: false,
         })
     }
 }
@@ -230,10 +230,15 @@ fn next_search_path(api_base: &str, next: &str) -> Option<String> {
         .then(|| rest.to_string())
 }
 
-/// The open PRs in `section` on `host`, following `next` links up to
-/// GitHub's 1,000-result limit, then fetching their details, until
-/// `deadline`. If the first page fails the
-/// host fails; if a later one does, the pages so far come back as incomplete.
+/// Search results, each row with its node ID, and whether that is all of
+/// them.
+pub(crate) struct Found {
+    pub(crate) rows: Vec<(Option<String>, PullSummary)>,
+    pub(crate) incomplete: bool,
+}
+
+/// The open PRs in `section` on `host`, then their details, until
+/// `deadline`.
 pub(crate) async fn search(
     host: &Host,
     api_base: &str,
@@ -241,11 +246,43 @@ pub(crate) async fn search(
     section: Section,
     deadline: Instant,
 ) -> Result<HostPulls, ConnectError> {
-    // Each row with its node ID, for the details fetched after the search.
-    let mut found: Vec<(Option<String>, PullSummary)> = Vec::new();
+    let Found { rows, incomplete } = match section {
+        Section::ReviewRequested => {
+            lifecycle::search(host, api_base, token, Group::Requested, deadline).await?
+        }
+        Section::WaitingOnAuthor => {
+            lifecycle::search(host, api_base, token, Group::Waiting, deadline).await?
+        }
+        Section::Assigned => search_pages(host, api_base, token, ASSIGNED, deadline).await?,
+        Section::Authored => search_pages(host, api_base, token, AUTHORED, deadline).await?,
+        Section::Mentioned => search_pages(host, api_base, token, MENTIONED, deadline).await?,
+    };
+    let ids: Vec<&str> = rows.iter().filter_map(|(id, _)| id.as_deref()).collect();
+    let mut details = details::fetch(host, api_base, token, &ids, deadline).await;
+    let pulls = rows
+        .into_iter()
+        .map(|(id, mut pull)| {
+            pull.details = id.and_then(|id| details.remove(&id));
+            pull
+        })
+        .collect();
+    Ok(HostPulls { pulls, incomplete })
+}
+
+/// The results of the search at `first_path`, following `next` links up to
+/// GitHub's 1,000-result limit, until `deadline`. If the first page fails the
+/// host fails; if a later one does, the pages so far come back as incomplete.
+pub(crate) async fn search_pages(
+    host: &Host,
+    api_base: &str,
+    token: &Token,
+    first_path: &str,
+    deadline: Instant,
+) -> Result<Found, ConnectError> {
+    let mut rows: Vec<(Option<String>, PullSummary)> = Vec::new();
     let mut fetched: u64 = 0;
     let mut incomplete = false;
-    let mut next = Some(search_path(section).to_string());
+    let mut next = Some(first_path.to_string());
     for page_index in 0..MAX_PAGES {
         let Some(path) = next.take() else { break };
         let page: Page<SearchItem> =
@@ -273,23 +310,14 @@ pub(crate) async fn search(
             // A next page Docent won't ask for is a page missing.
             incomplete |= next.is_none();
         }
-        found.extend(page.items.into_iter().filter_map(|item| {
+        rows.extend(page.items.into_iter().filter_map(|item| {
             let node_id = item.node_id.clone();
             item.into_pull(host).map(|pull| (node_id, pull))
         }));
     }
     // Still a page to go after the last one Docent fetches.
     incomplete |= next.is_some();
-    let ids: Vec<&str> = found.iter().filter_map(|(id, _)| id.as_deref()).collect();
-    let mut details = details::fetch(host, api_base, token, &ids, deadline).await;
-    let pulls = found
-        .into_iter()
-        .map(|(id, mut pull)| {
-            pull.details = id.and_then(|id| details.remove(&id));
-            pull
-        })
-        .collect();
-    Ok(HostPulls { pulls, incomplete })
+    Ok(Found { rows, incomplete })
 }
 
 /// Fetches a repo with `GET /repos/{owner}/{name}`. `RepoName` only holds
