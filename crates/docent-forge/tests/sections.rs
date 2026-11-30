@@ -59,14 +59,16 @@ async fn each_section_sends_its_own_search() {
 
 #[test]
 fn sections_arrive_from_the_ui_by_snake_case_name() {
-    let parsed: Vec<Section> =
-        serde_json::from_str(r#"["review_requested", "assigned", "authored", "mentioned"]"#)
-            .unwrap();
+    let parsed: Vec<Section> = serde_json::from_str(
+        r#"["review_requested", "waiting_on_author", "assigned", "authored", "mentioned"]"#,
+    )
+    .unwrap();
 
     assert_eq!(
         parsed,
         vec![
             Section::ReviewRequested,
+            Section::WaitingOnAuthor,
             Section::Assigned,
             Section::Authored,
             Section::Mentioned,

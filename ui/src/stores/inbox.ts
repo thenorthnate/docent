@@ -20,6 +20,8 @@ export type PullSummary = {
   body: string | null;
   /** CI status, review state and size, or `null` when the forge couldn't say. */
   details: PullDetails | null;
+  /** In Review requested because you reviewed it and the author has acted since, not because of a request. */
+  updated_since_review: boolean;
 };
 
 /** The combined state of the checks on a PR's head commit. */

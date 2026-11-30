@@ -71,6 +71,7 @@ mod tests {
             created_at: created_at.to_string(),
             body: None,
             details: None,
+            updated_since_review: false,
         }
     }
 
@@ -251,6 +252,7 @@ mod tests {
         let store = watching(&[("github.com", "octocat/Hello-World")]).await;
         for asked in [
             Section::ReviewRequested,
+            Section::WaitingOnAuthor,
             Section::Assigned,
             Section::Authored,
             Section::Mentioned,

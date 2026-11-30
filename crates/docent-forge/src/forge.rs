@@ -26,6 +26,9 @@ pub struct PullSummary {
     /// CI status, review state and size, or `None` when the forge couldn't
     /// say. They're extras: a row without them still shows.
     pub details: Option<PullDetails>,
+    /// In Review requested because you reviewed it and the author has acted
+    /// since, not because your review is requested now.
+    pub updated_since_review: bool,
 }
 
 /// What an inbox row shows beyond the search result.
@@ -78,8 +81,11 @@ pub struct HostFailure {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Section {
-    /// Open PRs that request the user's review, directly or through a team.
+    /// Open PRs that request the user's review, directly or through a team,
+    /// and PRs they reviewed whose author has acted since.
     ReviewRequested,
+    /// Open PRs the user reviewed whose author hasn't acted since.
+    WaitingOnAuthor,
     /// Open PRs assigned to the user.
     Assigned,
     /// Open PRs the user opened.
@@ -169,6 +175,7 @@ mod tests {
                 created_at: "2026-11-10T09:00:00Z".to_string(),
                 body: Some("Say hello properly.".to_string()),
                 details: None,
+                updated_since_review: true,
             }],
             failures: vec![HostFailure {
                 host: "ghe.corp.test".to_string(),
@@ -193,6 +200,7 @@ mod tests {
                     "created_at": "2026-11-10T09:00:00Z",
                     "body": "Say hello properly.",
                     "details": null,
+                    "updated_since_review": true,
                 }],
                 "failures": [{
                     "host": "ghe.corp.test",

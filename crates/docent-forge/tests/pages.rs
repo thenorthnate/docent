@@ -6,7 +6,7 @@ mod common;
 
 use common::{FakeGh, github_for};
 use docent_forge::{Accounts, Forge, Section, SectionPulls};
-use wiremock::matchers::{header, method, path, query_param, query_param_is_missing};
+use wiremock::matchers::{header, method, path, path_regex, query_param, query_param_is_missing};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const TOKEN: &str = "gho_secret_a";
@@ -75,7 +75,19 @@ async fn serve_chain(
 }
 
 /// Accounts connected to github.com, whose API is `server` under `prefix`.
+/// Review requested also searches for PRs you reviewed; there are none.
 async fn connected(server: &MockServer, prefix: &str) -> Accounts {
+    Mock::given(method("GET"))
+        .and(path_regex("/search/issues$"))
+        .and(query_param(
+            "q",
+            "is:pr is:open archived:false reviewed-by:@me -author:@me",
+        ))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_raw(r#"{"items":[]}"#, "application/json"),
+        )
+        .mount(server)
+        .await;
     let gh = FakeGh::with_tokens(&[("github.com", TOKEN)]);
     let api_base = format!("{}{prefix}", server.uri());
     let accounts = Accounts::with_api_base(move |_| api_base.clone());
