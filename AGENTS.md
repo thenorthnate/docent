@@ -40,6 +40,7 @@ Docent treats PR content as **hostile** until the user trusts the repo, branch o
 - cloning: the folder a clone goes in, whose name the forge supplies, and deleting that folder after a failed clone
 - verification: running commands and managing the verify worktree
 - removing PR worktrees and deleting folders in Docent's worktrees folder, where a path that escapes the folder would delete the user's files
+- opening or revealing paths in the OS file manager or browser: only paths the core supplies, through Rust commands that take no path from the webview, with no `opener` permission granted to it
 
 A PR touching any of these ticks the template's security box, includes a denial test, and contains nothing else. Add to this list when new code of this kind appears.
 
