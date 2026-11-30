@@ -5,16 +5,7 @@ import ReviewPage from "@/views/ReviewPage.vue";
 import ReviewDrawer from "@/views/ReviewDrawer.vue";
 import SettingsPage from "@/views/SettingsPage.vue";
 import SettingsDrawer from "@/views/SettingsDrawer.vue";
-import AccountsSection from "@/components/AccountsSection.vue";
-import AppearanceSection from "@/components/AppearanceSection.vue";
-import DataStorageSection from "@/components/DataStorageSection.vue";
-
-/** Settings' drawer tabs, in drawer order. Each is a nested route under `/settings`. */
-export const settingsTabs = [
-  { name: "settings-accounts", path: "accounts", label: "Accounts", component: AccountsSection },
-  { name: "settings-appearance", path: "appearance", label: "Appearance", component: AppearanceSection },
-  { name: "settings-data", path: "data", label: "Data & storage", component: DataStorageSection },
-] as const;
+import { settingsTabs } from "@/settingsTabs";
 
 export type Area = "inbox" | "review" | "settings";
 
