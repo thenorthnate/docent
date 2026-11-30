@@ -53,7 +53,7 @@ describe("App shell", () => {
 
   it.each([
     ["Review", "/review"],
-    ["Settings", "/settings"],
+    ["Settings", "/settings/accounts"],
     ["Inbox", "/inbox"],
   ])("clicking %s routes to its page and drawer", async (name, path) => {
     const { wrapper, router } = await mountApp(name === "Inbox" ? "/review" : "/inbox");
@@ -109,7 +109,7 @@ describe("App shell", () => {
     await railButton(wrapper, "Settings").trigger("click");
     await flushPromises();
 
-    expect(router.currentRoute.value.path).toBe("/settings");
+    expect(router.currentRoute.value.path).toBe("/settings/accounts");
     expect(wrapper.get('[data-testid="drawer"] h2').text()).toBe("Settings");
   });
 });

@@ -1,41 +1,107 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { flushPromises, mount } from "@vue/test-utils";
+import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import SettingsPage from "./SettingsPage.vue";
+import { createMemoryHistory } from "vue-router";
+import { createPinia } from "pinia";
+import App from "@/App.vue";
+import { createAppRouter } from "@/router";
 import { themeSettingKey } from "@/theme";
 import { testThemeSetting } from "@/theme.testing";
 
-function mountPage() {
-  return mount(SettingsPage, { global: { provide: { [themeSettingKey]: testThemeSetting() } } });
-}
+enableAutoUnmount(afterEach);
 
 afterEach(() => {
   clearMocks();
   vi.restoreAllMocks();
 });
 
-describe("SettingsPage", () => {
-  it("shows the app version reported by the Rust core", async () => {
-    const calls: string[] = [];
-    mockIPC((cmd) => {
-      calls.push(cmd);
-      if (cmd === "app_version") {
-        return "1.2.3";
-      }
-      if (cmd === "list_accounts") {
-        return [];
-      }
-      if (cmd === "data_and_storage") {
-        return { path: "/data", platform: "macos", webviewFolders: [] };
-      }
-      throw new Error(`unexpected command: ${cmd}`);
-    });
+function fakeCore() {
+  mockIPC((cmd) => {
+    if (cmd === "app_version") return "1.2.3";
+    if (cmd === "list_accounts") return [];
+    if (cmd === "data_and_storage") return { path: "/data", platform: "macos", webviewFolders: [] };
+    throw new Error(`unexpected command: ${cmd}`);
+  });
+}
 
-    const wrapper = mountPage();
+async function mountSettings(path: string) {
+  const router = createAppRouter(createMemoryHistory());
+  await router.push(path);
+  await router.isReady();
+  const wrapper = mount(App, {
+    global: { plugins: [router, createPinia()], provide: { [themeSettingKey]: testThemeSetting() } },
+  });
+  await flushPromises();
+  return { wrapper, router };
+}
+
+type Wrapper = Awaited<ReturnType<typeof mountSettings>>["wrapper"];
+
+function tabs(wrapper: Wrapper) {
+  return wrapper.findAll('[data-testid="drawer"] nav[aria-label="Settings sections"] a');
+}
+
+function tab(wrapper: Wrapper, label: string) {
+  const found = tabs(wrapper).find((link) => link.text() === label);
+  if (!found) throw new Error(`no Settings tab named ${label}`);
+  return found;
+}
+
+function sectionHeadings(wrapper: Wrapper) {
+  return wrapper.findAll("main h2").map((heading) => heading.text());
+}
+
+describe("Settings", () => {
+  it("lists each section as a drawer tab with its own link", async () => {
+    fakeCore();
+    const { wrapper } = await mountSettings("/settings");
+
+    expect(tabs(wrapper).map((link) => [link.text(), link.attributes("href")])).toEqual([
+      ["Accounts", "/settings/accounts"],
+      ["Appearance", "/settings/appearance"],
+      ["Data & storage", "/settings/data"],
+    ]);
+  });
+
+  it("opens on Accounts, showing only that section with its tab highlighted", async () => {
+    fakeCore();
+    const { wrapper } = await mountSettings("/settings");
+
+    expect(sectionHeadings(wrapper)).toEqual(["Accounts"]);
+    expect(tab(wrapper, "Accounts").attributes("aria-current")).toBe("page");
+    expect(tab(wrapper, "Appearance").attributes("aria-current")).toBeUndefined();
+  });
+
+  it.each([
+    ["/settings/appearance", "Appearance", "Appearance"],
+    ["/settings/data", "Data & storage", "Data and Storage"],
+  ])("%s shows only its own section", async (path, label, heading) => {
+    fakeCore();
+    const { wrapper } = await mountSettings(path);
+
+    expect(sectionHeadings(wrapper)).toEqual([heading]);
+    expect(tab(wrapper, label).attributes("aria-current")).toBe("page");
+  });
+
+  it("clicking a tab shows only that section and moves the highlight", async () => {
+    fakeCore();
+    const { wrapper, router } = await mountSettings("/settings/accounts");
+
+    await tab(wrapper, "Appearance").trigger("click");
     await flushPromises();
 
-    expect(calls).toContain("app_version");
-    expect(wrapper.text()).toContain("Docent v1.2.3");
+    expect(router.currentRoute.value.path).toBe("/settings/appearance");
+    expect(sectionHeadings(wrapper)).toEqual(["Appearance"]);
+    expect(tab(wrapper, "Appearance").attributes("aria-current")).toBe("page");
+    expect(tab(wrapper, "Accounts").attributes("aria-current")).toBeUndefined();
+  });
+
+  it("shows the app version reported by the Rust core on every tab", async () => {
+    fakeCore();
+    const { wrapper } = await mountSettings("/settings/appearance");
+
+    expect(wrapper.get("main h1").text()).toBe("Settings");
+    expect(wrapper.get("main").text()).toContain("Docent v1.2.3");
   });
 
   it("still renders when the version can't be read", async () => {
@@ -44,11 +110,10 @@ describe("SettingsPage", () => {
       throw new Error("IPC unavailable");
     });
 
-    const wrapper = mountPage();
-    await flushPromises();
+    const { wrapper } = await mountSettings("/settings/appearance");
 
-    expect(wrapper.get("h1").text()).toBe("Settings");
-    expect(wrapper.findAll("h2").map((heading) => heading.text())).toEqual(["Appearance", "Accounts", "Data and Storage"]);
+    expect(wrapper.get("main h1").text()).toBe("Settings");
+    expect(sectionHeadings(wrapper)).toEqual(["Appearance"]);
     expect(wrapper.text()).toContain("version unknown");
   });
 });
