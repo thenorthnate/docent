@@ -102,7 +102,9 @@ describe("InboxPage", () => {
     expect(shown.text()).toContain("#1347");
     expect(shown.text()).toContain("mona");
     expect(shown.text()).toContain("octocat/Hello-World");
-    expect(shown.get("[data-testid=pr-description]").text()).toContain("Say hello properly.");
+    const description = shown.get("[data-testid=pr-description]");
+    expect(description.text()).toContain("Say hello properly.");
+    expect(description.text()).toContain("Fixes #12.");
   });
 
   it("renders the description as Markdown", async () => {
