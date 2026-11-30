@@ -116,7 +116,8 @@ Splitting the Rust side into small crates keeps the forge, git and agent logic t
 | UI state / routing | Pinia, Vue Router | Vue standard |
 | Components | shadcn-vue on Reka UI | Tailwind-native, copy-in components, accessible |
 | Diff & code view | CodeMirror 6 (`@codemirror/merge`) | Accepts an external diff (`diffConfig.override`), so it shows git's hunks; light and fast on large files. Chosen in M0 |
-| Markdown in panels | `markdown-it` + Shiki for code blocks | Agent output is markdown |
+| Markdown in panels | `markdown-it`, code blocks highlighted with `@lezer/highlight` | Agent output is markdown; the same grammars and colours as the diff |
+| Syntax highlighting | Lezer grammars via `@codemirror/language-data` | Loaded lazily per language; one engine for the diff and Markdown, so one theme |
 | GitHub API | `octocrab` (REST + GraphQL) | Mature Rust client |
 | Git operations | System `git` CLI via `tokio::process` | Worktrees, range-diff and blame are first-class in git |
 | ACP | `agent-client-protocol` crate | Official Rust SDK |
@@ -161,11 +162,12 @@ Apps launched from Finder don't inherit your shell's `PATH`, so Docent reads `PA
 
 ### 5.2 Inbox (M1)
 
-- Layout: mail split. Sections and watched repos in the drawer (see 5.4), the PR list in the middle, and a preview of the selected PR on the right: what changed since your last review, the AI summary, lens results, and trust. **Open review** or a double-click opens it ([UI mockups](spikes/ui-mockups.md)).
+- Layout: mail split. Sections in the drawer (see 5.4), the PR list in the middle, and a preview of the selected PR on the right: what changed since your last review, the AI summary, lens results, and trust. **Open review** or a double-click opens it ([UI mockups](spikes/ui-mockups.md)).
 - Sections: **Review requested**, **Assigned**, **Authored by me**, **Mentioned**, **Pinned**, all limited to watched repos.
 - Two quiet groups sit under Review requested: **Waiting on author** and **Could review**. Together with Review requested they make the **review lifecycle** below, and each PR is in exactly one of the three. The other sections are separate views and may repeat a PR.
 - One quiet line for what's filtered out, e.g. "2 review requests in unwatched repos", with a **Watch** button.
-- A watched repo with no local clone shows **Bind** and **Clone**.
+- Watched repos are managed in **Settings → Repositories** (M1.5): watch and unwatch, and **Bind** and **Clone** for a repo with no local clone. With no watched repos, the inbox shows an empty state linking there.
+- The preview renders the PR description as Markdown (M1.5), as the Overview tab does.
 - Per row: title, repo, author, CI status, review state, size and age, laid out as in the mockup. The first line has a CI icon, then the repo, the author and the age. The title is on the second line. The third line holds chips: the review state, and the size as a bucket with its changed lines (`M · 305 lines`). Buckets, by lines added plus deleted: **XS** under 10, **S** under 100, **M** under 500, **L** 500 and over. The CI icon and the size chip explain themselves in tooltips (the size tooltip gives `+added −deleted · N files`).
 - **M4**: an **"updated since your last review"** badge with counts (`+3 commits · 5 comments`). It needs the review state from 5.3, which arrives in M4.
 - Filters and saved views. Keyboard navigation (j/k, enter).
@@ -212,11 +214,13 @@ For PRs in the second search, Docent fetches your latest review's commit and tim
 - **Poller**: polls REST `/notifications` with conditional requests, obeying `X-Poll-Interval`, as the cheap change signal. GraphQL then runs only for PRs that changed. GraphQL has no ETag support, so it can't be the polling path. CI changes may not appear in notifications, so a slower GraphQL check covers your open PRs.
 - **Tray**: closing the window leaves Docent in the tray, with a setting to quit instead.
 - **OS notifications** with per-event toggles: new review requests, new commits on PRs you've reviewed, comments mentioning or replying to you, CI failed on your PR, your PR approved or changes requested. Clicking one opens the PR.
-- Sync with GitHub's **"Viewed" file checkboxes** (GraphQL `markFileAsViewed`).
+- Sync the local **Viewed** checkboxes (M1.5, see 5.4) with GitHub's (GraphQL `markFileAsViewed`).
 
 ### 5.4 PR review view (M1–M4)
 
 The app shell is an **activity bar** down the far left: Inbox, Review, Explore, Projects, Bookmarks, Steering suggestions, and Settings at the bottom. Each icon opens a **drawer** beside it with options for that area; clicking the active icon closes it. Bookmarks and Steering open over any page. Chosen in the [UI mockups spike](spikes/ui-mockups.md).
+
+Settings' drawer lists its sections as tabs, each with its own route: **Accounts**, **Repositories**, **Appearance**, **Data & storage** (M1.5).
 
 ```
 ┌─┬ Drawer ───────────────┬ Diff ────────────────────────┬ Agent panel ───────────────┐
@@ -230,8 +234,11 @@ The app shell is an **activity bar** down the far left: Inbox, Review, Explore, 
  Bottom: Agent activity drawer · Verify
 ```
 
+- Drawer (M1.5): **Open reviews** lists every PR worktree on disk, most recently opened first, with repo, number and title; clicking one opens it. Removing worktrees stays in Settings → Data & storage. The changed-files tree sits below it.
 - Overview tab: description, checks, timeline, and an AI summary from the explainer lens.
-- Diff modes: unified or split, full PR or since-last-review, ignore-whitespace. Moved code shows as moved (see 5.14).
+- Diff modes: unified or split, full PR or since-last-review, ignore-whitespace, and **collapse unchanged** or full file (M1.5). Collapsed is the default: unchanged runs of 4 lines or more fold into clickable bars, keeping 3 lines of context. Moved code shows as moved (see 5.14).
+- Syntax highlighting (M1.5) with Lezer grammars, picked by file name or extension and loaded lazily, on both sides. Colours follow the light/dark theme. A side over 1 MiB or 20,000 lines shows plain. Cmd+click navigation waits for Explore (M6).
+- **Viewed** (M1.5): a local checkbox per file, in the diff header and the file tree (`v` toggles it). It is stored per PR, path and head-side blob ID, so a file that changes after you view it shows **changed since viewed** and is unticked. Ticking it moves to the next unviewed file. The tree shows "4 / 12 files viewed · 200 / 2,000 lines viewed", counting added + deleted lines; binary files count 0. Syncing with GitHub is M5.
 - The viewer shows git's hunks exactly. CodeMirror's `makePresentable` pass can slide a hunk by a line, and its chunking merges changes one short or blank line apart, whatever `diffConfig.override` returns (2 of 133 files in M0). So Docent replaces `Chunk.build` for its own documents and builds the chunks from git's `-U0` hunks; only highlights inside a hunk are CodeMirror's. Upstreaming an option to skip those passes would retire the shim.
 - Each side of a file is named by its blob ID, not its path, so a name that isn't UTF-8 still finds its diff. Hunks come from `git diff` of the two blobs, with every setting that shapes them fixed on the command line; blobs have no path, so a PR's `.gitattributes` can't mark a text file binary or pick a diff command. Binary means a NUL in the first 8,000 bytes (git's own rule), and a side over 4 MiB shows a placeholder.
 - Findings on deleted lines in unified view: CodeMirror can't mark individual deleted lines there, because it owns their DOM (M0). M3 decides between markers in split view only and a marker on the nearest new-side line.
@@ -327,13 +334,21 @@ ACP gives Docent no way to read an agent's settings; Inherit mode works by not o
 - Check out in detached HEAD, so your branches stay clean.
 - Delete a worktree when its PR closes or merges, checked at startup and on each inbox refresh with one GraphQL query per host for up to 100 PRs, and enforce a disk cap (10 GB by default, configurable) with least-recently-used eviction. Each open, listing of a PR's files and file diff ends with a check in the background, and nothing is evicted during any of them; the worktree opened last is never evicted. Eviction keeps the PR's `refs/docent/*` refs; they go when it closes or merges.
 
-### 5.8 Commenting and submitting reviews (M4)
+### 5.8 Commenting and submitting reviews (M1.5, M4)
 
-- Click a line number or select lines → a new comment box at the top of the agent panel (markdown, preview, GitHub `suggestion` blocks). It has a **kind**: General or one of the review lenses. Comments you write yourself can become steering suggestions after you submit, filed under their kind (see 5.13).
-- **Promote a finding** to a comment in one click. Docent pre-fills the text and you edit it before posting.
+**M1.5** (manual reviews, before agents):
+
+- Existing review threads show inline in the diff under their lines. Threads whose lines aren't in the current diff are listed under **Outdated** in the right-hand panel, with their file, original line and code.
+- Click a line number or select lines within one hunk → a new comment box at the top of the right-hand panel, under **Your review** (markdown, preview, GitHub `suggestion` blocks). GitHub accepts line comments only inside a hunk or its 3 context lines; other lines offer a **file comment** instead. Comments on deleted lines need split view (whether unified view gets them is in `OPEN-QUESTIONS.md`).
+- Pending comments are local drafts in the store until you submit, so they survive restarts and stay private. Each records the head SHA it was written on. When the head moves, drafts whose lines are unchanged re-anchor and the rest are marked **stale**; submit is blocked until each is fixed or dropped. If you already have a pending review on github.com, submitting fails with a clear error and the drafts are kept.
 - Comments collect into a **pending review**, then go out together with **Comment / Approve / Request changes**.
 - Reply to, resolve and unresolve existing threads. Single comments can also post immediately.
-- Optional: "draft with agent". You write the gist and the explainer lens polishes it. The draft appears under your text to use or ignore, and never posts automatically.
+
+**Later**, once agents and steering exist:
+
+- (M4) Each comment has a **kind**: General or one of the review lenses. Comments you write yourself can become steering suggestions after you submit, filed under their kind (see 5.13). M1.5 comments are General.
+- (M4) **Promote a finding** to a comment in one click. Docent pre-fills the text and you edit it before posting.
+- (M2, with the explainer) Optional: "draft with agent". You write the gist and the explainer lens polishes it. The draft appears under your text to use or ignore, and never posts automatically.
 
 ### 5.9 Explore mode (M6, M6b)
 
@@ -414,11 +429,11 @@ Built from the start so this doesn't need a rework: `AgentBackend` takes multipl
 
 **Cost**: rules are part of `lens_hash`, but changing them never re-runs existing results (see 5.5).
 
-### 5.14 Moved code (M4)
+### 5.14 Moved code (M1.5, M3)
 
-- `docent-git` detects moved blocks itself (git-style block matching, as in `--color-moved`), **within and across files**, independent of the viewer.
+- `docent-git` detects moved blocks itself (git-style block matching, as in `--color-moved`), **within and across files**, independent of the viewer (M1.5). A block needs at least 20 alphanumeric characters, as in git, and a re-indented block counts as **moved with changes**. Detection runs in the background when a PR opens, cached by base and head.
 - The diff shows a moved block as **moved from `file:line`** (click to jump) or **moved with changes**, with the small inner diff.
-- Moved, unchanged lines are left out of lens prompts to save tokens.
+- Moved, unchanged lines are left out of lens prompts to save tokens (M3, with the lenses).
 - Moves that need no review stay out of the way: an exact move is **collapsed** behind its header by default, with an arrow to expand it. A move with changes starts expanded.
 - The M0 spike confirmed CodeMirror renders all of this in split view, with both sides aligned. In unified view the viewer draws deleted lines itself, so a collapsed moved-away block is hidden by leaving it out of the original document Docent hands the viewer.
 
@@ -449,7 +464,8 @@ worktrees(repo_id, number, clone_path, remote, last_opened)   -- PR worktrees; t
 settings(key, value)                                          -- worktree_cap_bytes
 trust(id, repo_id, scope, ref NULL, pr_id NULL, head_sha NULL, granted_at)   -- scope: repo | branch | pr
 pull_requests(id, repo_id, number, title, author, state, is_draft, is_fork, head_sha, base_sha, updated_at, raw_json)
-review_state(pr_id, last_reviewed_sha, last_seen_event_at, viewed_files_json)
+review_state(pr_id, last_reviewed_sha, last_seen_event_at)
+viewed_files(pr_id, path, blob_id, viewed_at)                  -- local Viewed (5.4); viewed while blob_id matches the head
 waiting_on_author(pr_id, moved_at, head_sha)                  -- manual "Waiting on author" (5.2); local only
 events(id, pr_id, kind, actor, created_at, seen BOOL)          -- commits, comments, reviews, CI
 agent_profiles(id, name, command, args_json, env_json, mcp_allowlist_json,
@@ -469,7 +485,8 @@ lens_runs(id, lens, lens_hash, profile_id, pr_id NULL, project_id NULL, repo_id,
           started_at, finished_at, transcript_path, transcript_expires_at)
 findings(id, lens_run_id, repo_id, fingerprint, file, line_start, line_end, anchored BOOL, severity, category,
          title, body_md, suggestion, steering_rule_id NULL, test_code NULL, dismissed BOOL, saved BOOL)
-pending_comments(id, pr_id, file, line, side, body_md, from_finding_id NULL)
+pending_comments(id, pr_id, file, line NULL, line_start NULL, side NULL, body_md, head_sha, stale BOOL,
+                 kind NULL, from_finding_id NULL)               -- line NULL = file comment; kind NULL = General (M4)
 bookmarks(id, repo_id, file, line, snippet, origin_sha, label)
 projects(id, name)
 project_repos(project_id, repo_id, ref)
@@ -487,12 +504,13 @@ Each milestone is a set of short-lived branches off `main`.
 | **M0** | **Viewer spike** | Monaco vs CodeMirror 6 on macOS: gutter decorations, hover `?` at the far right, large-file performance, rendering moved blocks (within and across files), plus a one-off WebKitGTK load test. Pick one. **Done: CodeMirror 6** ([write-up](spikes/viewer-choice.md)). |
 | **UI** | **UI mockups** | Throwaway mockups of the shell, inbox, PR view, Explore, Projects and Settings, to fix the layout before M1. **Done: activity bar, mail-split inbox, three-pane review** ([write-up](spikes/ui-mockups.md)). |
 | **M1** | GitHub inbox + read-only PR view | Auth via `gh`, watched repos, Bind/Clone, inbox with review lifecycle, PR overview, diff viewer, worktree lifecycle, CSP. Tracked in [#10](https://github.com/thenorthnate/docent/issues/10) |
+| **M1.5** | Manual reviews and readable diffs | Brought forward from M3, M4 and later: commenting and submitting reviews without agents, existing threads, moved-code detection and display, syntax highlighting, local Viewed checkboxes, collapse unchanged; Settings tabs, watched repos in Settings, Open reviews in the Review drawer, Markdown in the inbox preview. Tracked in [#79](https://github.com/thenorthnate/docent/issues/79) |
 | **M2** | Explain + trust + agent settings | Trust model, profiles and detection, tool policy, Explain, PR summary, Chat, activity drawer |
-| **M3** | Review lenses | Bugs, Style, Modernize & lint; findings in gutter and file tree; fingerprints; caching; lens files; lens management (global library, repo lens sets, custom lenses, tombstones, toggles, Run anyway) |
-| **M4** | Commenting, reviews, since-last-review | Pending review, promote finding, submit, threads, review state, "updated since your last review" inbox badge, interdiff/range-diff, new-comment highlighting, moved-code detection, steering (staging, scope, UI, citations) |
+| **M3** | Review lenses | Bugs, Style, Modernize & lint; findings in gutter and file tree; fingerprints; caching; lens files; lens management (global library, repo lens sets, custom lenses, tombstones, toggles, Run anyway); moved lines left out of lens prompts |
+| **M4** | Since-last-review and steering | Promote finding, comment kinds, review state, "updated since your last review" inbox badge, interdiff/range-diff, new-comment highlighting, steering (staging, scope, UI, citations). Basic commenting, reviews and moved code landed in M1.5 |
 | **M4b** | Verification + permission modes | Docent-managed and Inherit modes, Trust + allow verification, verify worktree, command detection and allowlist, limits |
-| **M5** | Background tracking | Poller, tray, OS notifications, viewed-file sync |
-| **M6** | Explore | Any-ref worktrees, file browser, on-demand lenses, saved findings, self-review, Trace, bookmarks |
+| **M5** | Background tracking | Poller, tray, OS notifications, syncing the local Viewed checkboxes with GitHub |
+| **M6** | Explore | Any-ref worktrees, file browser, code navigation (Cmd+click to a definition), on-demand lenses, saved findings, self-review, Trace, bookmarks |
 | **M6b** | Projects | Multi-repo view and cross-repo Trace |
 | **Jira** | Ticket writes | Create issue and comment via the agent's MCP server |
 | **M8** | Release 0.1 | GitHub issues from findings, device-flow auth, PAT-in-keychain fallback, clearer `gh` failures (tell "not logged in" apart from other errors), login shells beyond bash and zsh (fish), custom app icon, `release-please`, full OS build matrix (Windows needs its own worktree deletion and disk measurement: `docent-git` uses Unix directory handles and block counts), paid signing (macOS notarized, Windows signed, Linux AppImage/deb/rpm), auto-update, OS sandbox decision, docs site, contributor guide |
@@ -500,7 +518,7 @@ Each milestone is a set of short-lived branches off `main`.
 
 **M0.5 gate:** M1 can't start until the Explain answer is useful on real work code and you decide it's worth continuing. If Kiro is blocked, swap the `AgentBackend` implementation or get the waiver first. If Explain isn't useful without ticket text, fix the Jira path before M1.
 
-**MVP cut (personal use at work)**: M0.5–M4b. **First public release**: through M8.
+**MVP cut (personal use at work)**: M0.5–M4b. M1.5 makes Docent usable for manual reviews before that. **First public release**: through M8.
 
 **Early builds** are unsigned with the workaround documented. Tauri's updater has its own signing key, so auto-update doesn't need paid certificates.
 

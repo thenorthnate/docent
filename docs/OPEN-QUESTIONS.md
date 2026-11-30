@@ -26,6 +26,8 @@ M0.5 answered 1, 2, 3, 6 and 7 (see Resolved). These still need a real test. The
 9. **OS sandbox** around the agent process: decide at M8, before public release. Windows is the weak spot.
 10. **Trademark search** on Docent: before M8.
 12. **Findings on deleted lines in unified view**: CodeMirror can't mark individual deleted lines there (M0). Decide in M3: markers in split view only, or a marker on the nearest new-side line.
+13. **New comments on deleted lines in unified view**: M1.5 supports them in split view only, for the same reason as 12. Decide with 12 in M3 whether unified view gets its own click target.
+14. **Code navigation** (Cmd+click to a definition): needs a language server or the agent. Decide how in Explore (M6).
 11. **Parked ideas**, to revisit after 0.1:
     - E1: review checklist per PR
     - E2: risk heatmap in the file tree
@@ -234,3 +236,23 @@ GitHub's `review-requested:@me` drops a PR once you review it, and team requests
 | Topic | Decision |
 |---|---|
 | Where UI-only preferences live | The webview's `localStorage`, not the settings files or the store. It reads synchronously before Vue mounts, so the app paints with the chosen theme from the start |
+
+### Added while planning M1.5
+
+M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forward from M3, M4 and later, so Docent is usable for manual reviews before agents arrive.
+
+| Topic | Decision |
+|---|---|
+| Commenting before agents | Line, range and file comments, a pending review submitted as Comment, Approve or Request changes, single comments, replies, resolve and unresolve, and existing threads inline move from M4 to M1.5. Promote finding and comment kinds stay in M4; draft with agent stays in M2 |
+| Where pending comments live | Local drafts in the store, sent as one GitHub review on submit, not GitHub's own pending review. They survive restarts and stay private. A pending review already started on github.com makes submit fail with a clear error, keeping the drafts |
+| Drafts when the head moves | Each draft records its head SHA. Drafts whose lines are unchanged at the new head re-anchor; the rest are marked stale, and submit waits until each is fixed or dropped |
+| Comment box | In the right-hand panel under **Your review**, as 5.8 planned; M2 and M3 add their tabs to the same panel. Existing threads show inline in the diff, and outdated ones are listed in the panel |
+| Lines that take a comment | Only lines GitHub accepts: inside a hunk or its 3 context lines. Others offer a file comment. Deleted lines need split view |
+| Comment kind | Stays in M4 with steering. `pending_comments.kind` is nullable from the start, so M4 needs no migration |
+| Syntax highlighting | Lezer grammars (`@codemirror/language-data`) for both the diff and Markdown code blocks, replacing Shiki, so there's one engine and one theme. A side over 1 MiB or 20,000 lines shows plain |
+| Moved code | Detection and display move from M4 to M1.5, using git's `--color-moved` threshold of 20 alphanumeric characters; a re-indented block counts as moved with changes. Leaving moved lines out of lens prompts moves to M3 |
+| Viewed files | A local checkbox, stored per PR, path and head blob ID, so a changed file is unticked. Counters for files and lines viewed. Sync with GitHub stays in M5 |
+| Collapse unchanged | A toggle in the diff toolbar, collapsed by default with 3 context lines, remembered across restarts |
+| Settings layout | One drawer tab and route per section: Accounts, Repositories, Appearance, Data & storage |
+| Watched repos | Managed in Settings → Repositories, not the inbox drawer. The inbox keeps an empty state and the inline **Watch** on the unwatched line |
+| Open reviews | The Review drawer lists every PR worktree on disk, read-only; removal stays in Settings → Data & storage |
