@@ -43,7 +43,7 @@ export function createAppRouter(history: RouterHistory) {
         name: "settings",
         components: { default: SettingsPage, drawer: SettingsDrawer },
         meta: { area: "settings" },
-        redirect: { name: "settings-accounts" },
+        redirect: { name: settingsTabs[0].name },
         children: settingsTabs.map(({ name, path, component }) => ({ path, name, component })),
       },
     ],
