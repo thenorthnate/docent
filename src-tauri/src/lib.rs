@@ -22,7 +22,7 @@ use command_error::CommandError;
 use data_folder::{DataAndStorage, DataFolder, SystemDirs};
 use docent_forge::{AccountSummary, Accounts, GhCli, PullOverview, Section, SectionPulls};
 use docent_git::{ChangedFile, DiffOptions, FileDiff, Git};
-use docent_store::{RepoId, Store, WatchedRepo};
+use docent_store::{OpenReview, RepoId, Store, WatchedRepo};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -215,6 +215,13 @@ async fn open_pr_worktree(
     opened
 }
 
+/// The PR worktrees on disk, most recently opened first, for the Review
+/// drawer's Open reviews. Read-only: removing one is Settings' job.
+#[tauri::command]
+async fn list_open_reviews(store: State<'_, Store>) -> Result<Vec<OpenReview>, CommandError> {
+    Ok(store.open_reviews().await?)
+}
+
 /// The files a PR changes, from its merge base to its head, read from its
 /// open worktree.
 #[tauri::command]
@@ -399,6 +406,7 @@ pub fn run() {
             data_and_storage,
             file_diff,
             list_accounts,
+            list_open_reviews,
             list_section,
             list_watched_repos,
             open_pr_worktree,

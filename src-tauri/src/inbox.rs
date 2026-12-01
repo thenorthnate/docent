@@ -5,10 +5,20 @@ use docent_store::{Store, WatchedRepo};
 
 use crate::command_error::CommandError;
 
-/// Whether `owner/repo` on `host` is among `watched`. Host names, and
-/// GitHub owner and repo names, all ignore case.
+/// Whether `owner/repo` on `host` is among `watched`.
 pub fn is_watched(watched: &[WatchedRepo], host: &str, owner: &str, repo: &str) -> bool {
-    watched.iter().any(|w| {
+    find_watched(watched, host, owner, repo).is_some()
+}
+
+/// `owner/repo` on `host`, if it is among `watched`. Host names, and GitHub
+/// owner and repo names, all ignore case.
+pub fn find_watched<'a>(
+    watched: &'a [WatchedRepo],
+    host: &str,
+    owner: &str,
+    repo: &str,
+) -> Option<&'a WatchedRepo> {
+    watched.iter().find(|w| {
         w.host.eq_ignore_ascii_case(host)
             && w.owner.eq_ignore_ascii_case(owner)
             && w.name.eq_ignore_ascii_case(repo)
