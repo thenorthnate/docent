@@ -460,7 +460,7 @@ Built from the start so this doesn't need a rework: `AgentBackend` takes multipl
 ```
 accounts(id, forge, host, login, auth_source, keychain_ref NULL)   -- one login per host; never a token
 repos(id, account_id, owner, name, default_branch, local_path NULL, watched BOOL, profile_id NULL)
-worktrees(repo_id, number, clone_path, remote, last_opened)   -- PR worktrees; the path follows from repo_id + number
+worktrees(repo_id, number, clone_path, remote, last_opened, title NULL)   -- PR worktrees; the path follows from repo_id + number; title for Open reviews (5.4)
 settings(key, value)                                          -- worktree_cap_bytes
 trust(id, repo_id, scope, ref NULL, pr_id NULL, head_sha NULL, granted_at)   -- scope: repo | branch | pr
 pull_requests(id, repo_id, number, title, author, state, is_draft, is_fork, head_sha, base_sha, updated_at, raw_json)
