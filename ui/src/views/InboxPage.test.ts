@@ -102,18 +102,32 @@ describe("InboxPage", () => {
     expect(shown.text()).toContain("#1347");
     expect(shown.text()).toContain("mona");
     expect(shown.text()).toContain("octocat/Hello-World");
-    expect(shown.get("[data-testid=pr-description]").text()).toBe("Say hello properly.\n\nFixes #12.");
+    const description = shown.get("[data-testid=pr-description]");
+    expect(description.text()).toContain("Say hello properly.");
+    expect(description.text()).toContain("Fixes #12.");
   });
 
-  it("shows a description written as HTML as literal text", async () => {
-    const hostile = '<img src=x onerror="alert(1)"><script>alert(2)</script>';
+  it("renders the description as Markdown", async () => {
+    const body = "Say hello **properly**.\n\n- one\n- two";
+    const { wrapper } = await mountPage([pull(5, "Markdown", { body })]);
+
+    await row(wrapper, "Markdown").trigger("click");
+
+    const description = preview(wrapper).get("[data-testid=pr-description]");
+    expect(description.get("strong").text()).toBe("properly");
+    expect(description.findAll("li").map((li) => li.text())).toEqual(["one", "two"]);
+  });
+
+  it("escapes a description written as HTML, so nothing in it runs", async () => {
+    const hostile = '<img src=x onerror="alert(1)">\n\n<script>alert(2)</script>';
     const { wrapper } = await mountPage([pull(9, "Hostile", { body: hostile })]);
 
     await row(wrapper, "Hostile").trigger("click");
 
     const description = preview(wrapper).get("[data-testid=pr-description]");
-    expect(description.text()).toBe(hostile);
-    expect(description.element.children).toHaveLength(0);
+    expect(description.find("script, img").exists()).toBe(false);
+    expect(description.text()).toContain('<img src=x onerror="alert(1)">');
+    expect(description.text()).toContain("<script>alert(2)</script>");
   });
 
   it("says so when the PR has no description, and when nothing is selected", async () => {

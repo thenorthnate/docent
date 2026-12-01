@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MarkdownView from "@/components/MarkdownView.vue";
 import { Button } from "@/components/ui/button";
 import type { PullSummary } from "@/stores/inbox";
 
@@ -18,7 +19,7 @@ const emit = defineEmits<{ open: [pull: PullSummary] }>();
     >
       Select a pull request to preview it.
     </p>
-    <!-- Every field below came from the forge: text interpolation only, never v-html. -->
+    <!-- Every field below came from the forge: text interpolation, or MarkdownView for Markdown. -->
     <template v-else>
       <div class="space-y-1">
         <h2 class="text-base font-semibold break-words">
@@ -34,11 +35,10 @@ const emit = defineEmits<{ open: [pull: PullSummary] }>();
       >
         Open review
       </Button>
-      <p
+      <MarkdownView
         v-if="pull.body?.trim()"
         data-testid="pr-description"
-        class="text-sm break-words whitespace-pre-wrap"
-        v-text="pull.body"
+        :source="pull.body"
       />
       <p
         v-else
