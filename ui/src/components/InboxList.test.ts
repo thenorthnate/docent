@@ -5,7 +5,9 @@ import { createPinia } from "pinia";
 import { defineComponent, h } from "vue";
 import InboxList from "./InboxList.vue";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import WatchedRepos from "./WatchedRepos.vue";
+import RepositoriesSection from "./RepositoriesSection.vue";
+import { createMemoryHistory } from "vue-router";
+import { createAppRouter } from "@/router";
 import { useInboxStore } from "@/stores/inbox";
 
 type Pull = {
@@ -81,7 +83,7 @@ function mockCore(state: {
 async function mountList() {
   // The app provides tooltips from its root.
   const Root = defineComponent(() => () => h(TooltipProvider, () => h(InboxList)));
-  const wrapper = mount(Root, { global: { plugins: [createPinia()] } });
+  const wrapper = mount(Root, { global: { plugins: [createPinia(), createAppRouter(createMemoryHistory())] } });
   await flushPromises();
   return wrapper;
 }
@@ -198,12 +200,15 @@ describe("InboxList", () => {
     expect(row.find("[data-testid=row-size]").exists()).toBe(false);
   });
 
-  it("asks for a watched repo when none is watched, without asking the forge", async () => {
+  it("asks for a watched repo when none is watched, linking to Settings → Repositories, without asking the forge", async () => {
     const calls = mockCore({ repos: [] });
 
     const wrapper = await mountList();
 
-    expect(wrapper.text()).toContain("Watch a repo in the drawer");
+    const empty = wrapper.get("[data-testid=inbox-no-repos]");
+    expect(empty.text()).toContain("Watch a repo");
+    expect(empty.get("a").attributes("href")).toBe("/settings/repositories");
+    expect(empty.get("a").text()).toBe("Settings → Repositories");
     expect(calls).not.toContain("list_section");
   });
 
@@ -280,7 +285,7 @@ describe("InboxList", () => {
   it.each([
     ["watching", "watch"],
     ["unwatching", "unwatch"],
-  ])("reloads after %s a repo in the drawer", async (_case, action) => {
+  ])("reloads after %s a repo in Settings", async (_case, action) => {
     const repos: Repo[] = action === "watch" ? [] : [watchedRepo];
     mockIPC((cmd) => {
       switch (cmd) {
@@ -301,16 +306,16 @@ describe("InboxList", () => {
       }
     });
     const pinia = createPinia();
-    const list = mount(InboxList, { global: { plugins: [pinia] } });
-    const drawer = mount(WatchedRepos, { global: { plugins: [pinia] } });
+    const list = mount(InboxList, { global: { plugins: [pinia, createAppRouter(createMemoryHistory())] } });
+    const settings = mount(RepositoriesSection, { global: { plugins: [pinia] } });
     await flushPromises();
     expect(rows(list)).toHaveLength(action === "watch" ? 0 : 1);
 
     if (action === "watch") {
-      await drawer.get("input[name=repo]").setValue("octocat/Hello-World");
-      await drawer.get("form").trigger("submit");
+      await settings.get("input[name=repo]").setValue("octocat/Hello-World");
+      await settings.get("form").trigger("submit");
     } else {
-      await drawer.get("button[aria-label='Unwatch octocat/Hello-World']").trigger("click");
+      await settings.get("button[aria-label='Unwatch octocat/Hello-World']").trigger("click");
     }
     await flushPromises();
 

@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import InboxSections from "@/components/InboxSections.vue";
-import WatchedRepos from "@/components/WatchedRepos.vue";
 </script>
 
 <template>
@@ -9,6 +8,5 @@ import WatchedRepos from "@/components/WatchedRepos.vue";
       Inbox
     </h2>
     <InboxSections />
-    <WatchedRepos />
   </div>
 </template>
