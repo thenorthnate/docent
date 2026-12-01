@@ -234,7 +234,7 @@ Settings' drawer lists its sections as tabs, each with its own route: **Accounts
  Bottom: Agent activity drawer · Verify
 ```
 
-- Drawer (M1.5): **Open reviews** lists every PR worktree on disk, most recently opened first, with repo, number and title; clicking one opens it. Removing worktrees stays in Settings → Data & storage. The changed-files tree sits below it.
+- Drawer (M1.5): **Open reviews** lists every PR worktree on disk that has opened at least once, most recently opened first, with repo, number and title; clicking one opens it. Removing worktrees stays in Settings → Data & storage. The changed-files tree sits below it.
 - Overview tab: description, checks, timeline, and an AI summary from the explainer lens.
 - Diff modes: unified or split, full PR or since-last-review, ignore-whitespace, and **collapse unchanged** or full file (M1.5). Collapsed is the default: unchanged runs of 4 lines or more fold into clickable bars, keeping 3 lines of context. Moved code shows as moved (see 5.14).
 - Syntax highlighting (M1.5) with Lezer grammars, picked by file name or extension and loaded lazily, on both sides. Colours follow the light/dark theme. A side over 1 MiB or 20,000 lines shows plain. Cmd+click navigation waits for Explore (M6).

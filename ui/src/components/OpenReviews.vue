@@ -49,7 +49,7 @@ function isCurrent(item: OpenReview) {
   return pullKey(item).toLowerCase() === currentKey.value;
 }
 
-function target(item: OpenReview) {
+function reviewRoute(item: OpenReview) {
   const { host, owner, repo } = item;
   return { name: "review-pr", params: { host, owner, repo, number: String(item.number) } };
 }
@@ -96,13 +96,13 @@ function target(item: OpenReview) {
       >
         <RouterLink
           v-slot="{ href, navigate }"
-          :to="target(item)"
+          :to="reviewRoute(item)"
           custom
         >
           <a
             :href="href"
             :aria-current="isCurrent(item) ? 'page' : undefined"
-            :title="`${item.host}/${item.owner}/${item.repo}#${item.number}`"
+            :title="pullKey(item)"
             class="block rounded-md px-2 py-1 hover:bg-accent aria-[current=page]:bg-accent"
             @click="navigate"
           >

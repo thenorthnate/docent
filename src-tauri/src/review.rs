@@ -30,7 +30,10 @@ pub async fn pull_overview(
     };
     let overview = forge.pull_overview(host, &name, number).await?;
     // Only Open reviews needs it, so the overview shows even if it can't be kept.
-    if let Err(err) = store.name_worktree(repo.id, number, &overview.title).await {
+    if let Err(err) = store
+        .set_worktree_title(repo.id, number, &overview.title)
+        .await
+    {
         eprintln!("Could not keep the title of {name}#{number}: {err}");
     }
     Ok(overview)

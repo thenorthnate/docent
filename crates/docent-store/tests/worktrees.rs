@@ -262,10 +262,13 @@ async fn a_worktree_shows_the_title_it_was_last_named() {
     store.touch_worktree(repo, 7).await.unwrap();
 
     for title in ["Fix", "Fix the greeting"] {
-        store.name_worktree(repo, 7, title).await.expect("names");
+        store
+            .set_worktree_title(repo, 7, title)
+            .await
+            .expect("names");
     }
     store
-        .name_worktree(repo, 8, "Elsewhere")
+        .set_worktree_title(repo, 8, "Elsewhere")
         .await
         .expect("names");
 
@@ -287,7 +290,7 @@ async fn opening_again_keeps_the_title() {
         .record_worktree(repo, 7, "/code/x", "origin")
         .await
         .unwrap();
-    store.name_worktree(repo, 7, "Fix").await.unwrap();
+    store.set_worktree_title(repo, 7, "Fix").await.unwrap();
 
     store
         .record_worktree(repo, 7, "/code/y", "origin")

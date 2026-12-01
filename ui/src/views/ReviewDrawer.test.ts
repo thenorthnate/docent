@@ -202,6 +202,15 @@ describe("Open reviews", () => {
     expect(current.map((a) => a.get("[data-testid=review-number]").text())).toEqual(["#7"]);
   });
 
+  it("marks the review the app opened on, whatever case its URL uses", async () => {
+    const { openReviews } = await mountApp("/review/GitHub.com/OctoCat/hello-world/1347", undefined, {
+      list_open_reviews: () => REVIEWS,
+    });
+
+    const current = openReviews().findAll("[aria-current=page]");
+    expect(current.map((a) => a.get("[data-testid=review-number]").text())).toEqual(["#1347"]);
+  });
+
   it("offers no way to remove a worktree", async () => {
     const { openReviews } = await mountApp(PR_PATH, undefined, { list_open_reviews: () => REVIEWS });
 

@@ -368,7 +368,7 @@ impl Store {
 
     /// Keeps a recorded worktree's PR title, as the forge gave it, for
     /// [`Store::open_reviews`]. A PR with no worktree on record is left alone.
-    pub async fn name_worktree(
+    pub async fn set_worktree_title(
         &self,
         repo: RepoId,
         number: u64,
