@@ -189,3 +189,111 @@ async fn opening_an_evicted_worktree_again_lists_it_again() {
 
     assert_eq!(recorded(&store).await, [(repo, 7)]);
 }
+
+/// What the Review drawer's Open reviews shows, as `(repo name, PR, title)`.
+async fn open_reviews(store: &Store) -> Vec<(String, u64, Option<String>)> {
+    let reviews = store.open_reviews().await.expect("lists");
+    reviews
+        .into_iter()
+        .map(|r| (r.repo, r.number, r.title))
+        .collect()
+}
+
+/// Opened back to back, well within a millisecond of each other.
+#[tokio::test]
+async fn open_reviews_are_listed_most_recently_opened_first() {
+    let store = Store::open_in_memory().await.unwrap();
+    let (a, b) = (watched(&store, "a").await, watched(&store, "b").await);
+    for (repo, number) in [(b, 9), (a, 7), (a, 8), (b, 9)] {
+        store
+            .record_worktree(repo, number, "/code/x", "origin")
+            .await
+            .unwrap();
+        store.touch_worktree(repo, number).await.unwrap();
+    }
+
+    let reviews = store.open_reviews().await.expect("lists");
+
+    let found: Vec<_> = reviews
+        .iter()
+        .map(|r| (r.host.as_str(), r.owner.as_str(), r.repo.as_str(), r.number))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("github.com", "octocat", "b", 9),
+            ("github.com", "octocat", "a", 8),
+            ("github.com", "octocat", "a", 7),
+        ]
+    );
+}
+
+/// An evicted worktree's folder is gone, and one whose first open failed was
+/// never a review.
+#[tokio::test]
+async fn open_reviews_leave_out_evicted_and_never_opened_worktrees() {
+    let store = Store::open_in_memory().await.unwrap();
+    let repo = watched(&store, "a").await;
+    for number in [7, 8, 9] {
+        store
+            .record_worktree(repo, number, "/code/x", "origin")
+            .await
+            .unwrap();
+    }
+    for number in [7, 8] {
+        store.touch_worktree(repo, number).await.unwrap();
+    }
+
+    store.mark_evicted(repo, 7).await.unwrap();
+
+    assert_eq!(open_reviews(&store).await, [("a".to_string(), 8, None)]);
+}
+
+/// The forge may rename a PR; the latest title wins. Naming a PR with no
+/// worktree records nothing.
+#[tokio::test]
+async fn a_worktree_shows_the_title_it_was_last_named() {
+    let store = Store::open_in_memory().await.unwrap();
+    let repo = watched(&store, "a").await;
+    store
+        .record_worktree(repo, 7, "/code/x", "origin")
+        .await
+        .unwrap();
+    store.touch_worktree(repo, 7).await.unwrap();
+
+    for title in ["Fix", "Fix the greeting"] {
+        store.name_worktree(repo, 7, title).await.expect("names");
+    }
+    store
+        .name_worktree(repo, 8, "Elsewhere")
+        .await
+        .expect("names");
+
+    let found = open_reviews(&store).await;
+    assert_eq!(
+        found,
+        [("a".to_string(), 7, Some("Fix the greeting".into()))]
+    );
+    assert_eq!(recorded(&store).await, [(repo, 7)]);
+}
+
+/// Opening again keeps the title, so the row doesn't lose it while the forge
+/// is asked again.
+#[tokio::test]
+async fn opening_again_keeps_the_title() {
+    let store = Store::open_in_memory().await.unwrap();
+    let repo = watched(&store, "a").await;
+    store
+        .record_worktree(repo, 7, "/code/x", "origin")
+        .await
+        .unwrap();
+    store.name_worktree(repo, 7, "Fix").await.unwrap();
+
+    store
+        .record_worktree(repo, 7, "/code/y", "origin")
+        .await
+        .unwrap();
+    store.touch_worktree(repo, 7).await.unwrap();
+
+    assert_eq!(open_reviews(&store).await[0].2.as_deref(), Some("Fix"));
+}
