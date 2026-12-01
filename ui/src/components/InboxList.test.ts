@@ -2,11 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { createPinia } from "pinia";
+import { createMemoryHistory } from "vue-router";
 import { defineComponent, h } from "vue";
 import InboxList from "./InboxList.vue";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import RepositoriesSection from "./RepositoriesSection.vue";
-import { createMemoryHistory } from "vue-router";
 import { createAppRouter } from "@/router";
 import { useInboxStore } from "@/stores/inbox";
 

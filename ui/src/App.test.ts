@@ -51,7 +51,7 @@ describe("App shell", () => {
     expect(wrapper.get("main").text()).toContain("Review requested");
   });
 
-  it("keeps watched repos out of the inbox drawer, which they moved from to Settings", async () => {
+  it("no longer shows watched repos in the inbox drawer", async () => {
     mockIPC((cmd) => {
       if (cmd === "list_accounts") return [{ host: "github.com", login: "octocat", error: null }];
       if (cmd === "list_watched_repos") {
