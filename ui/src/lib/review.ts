@@ -74,3 +74,13 @@ export const FILE_STATUSES: Record<FileStatus, { label: string; letter: string; 
   deleted: { label: "Deleted", letter: "D", tone: "text-destructive" },
   renamed: { label: "Renamed", letter: "R", tone: "text-sky-600 dark:text-sky-400" },
 };
+
+/** A PR worktree on disk, as `list_open_reviews` reports it. The title came from the forge, so it's shown as text only. */
+export type OpenReview = {
+  host: string;
+  owner: string;
+  repo: string;
+  number: number;
+  /** `null` for a worktree recorded before Docent kept titles. */
+  title: string | null;
+};
