@@ -1,9 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
-import AccountsSection from "@/components/AccountsSection.vue";
-import AppearanceSection from "@/components/AppearanceSection.vue";
-import DataStorageSection from "@/components/DataStorageSection.vue";
+import { RouterView } from "vue-router";
 
 const version = ref<string | null>(null);
 const versionFailed = ref(false);
@@ -31,8 +29,6 @@ onMounted(async () => {
         Docent, version unknown
       </template>
     </p>
-    <AppearanceSection />
-    <AccountsSection />
-    <DataStorageSection />
+    <RouterView />
   </div>
 </template>

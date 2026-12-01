@@ -5,6 +5,7 @@ import ReviewPage from "@/views/ReviewPage.vue";
 import ReviewDrawer from "@/views/ReviewDrawer.vue";
 import SettingsPage from "@/views/SettingsPage.vue";
 import SettingsDrawer from "@/views/SettingsDrawer.vue";
+import { settingsTabs } from "@/settingsTabs";
 
 export type Area = "inbox" | "review" | "settings";
 
@@ -42,6 +43,8 @@ export function createAppRouter(history: RouterHistory) {
         name: "settings",
         components: { default: SettingsPage, drawer: SettingsDrawer },
         meta: { area: "settings" },
+        redirect: { name: settingsTabs[0].name },
+        children: settingsTabs.map(({ name, path, component }) => ({ path, name, component })),
       },
     ],
   });
