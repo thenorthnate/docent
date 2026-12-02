@@ -4,7 +4,7 @@ import type { Channel } from "@tauri-apps/api/core";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { createPinia } from "pinia";
 import type { CloneUpdate } from "@/stores/clones";
-import WatchedRepos from "./WatchedRepos.vue";
+import RepositoriesSection from "./RepositoriesSection.vue";
 
 type Account = { host: string; login: string; error?: Failure | null };
 type Repo = {
@@ -95,7 +95,7 @@ function mockCore(accounts: Account[], options: CoreOptions = {}) {
 }
 
 async function mountRepos(pinia = createPinia()) {
-  const wrapper = mount(WatchedRepos, { global: { plugins: [pinia] } });
+  const wrapper = mount(RepositoriesSection, { global: { plugins: [pinia] } });
   await flushPromises();
   return wrapper;
 }
@@ -112,7 +112,7 @@ async function watch(wrapper: Wrapper, repo: string) {
   await flushPromises();
 }
 
-describe("WatchedRepos", () => {
+describe("RepositoriesSection", () => {
   it("asks for a connected host before a repo can be watched", async () => {
     mockCore([]);
 

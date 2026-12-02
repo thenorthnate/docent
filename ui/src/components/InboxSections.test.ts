@@ -2,9 +2,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { createPinia } from "pinia";
+import { createMemoryHistory } from "vue-router";
 import InboxList from "./InboxList.vue";
 import InboxSections from "./InboxSections.vue";
-import WatchedRepos from "./WatchedRepos.vue";
+import RepositoriesSection from "./RepositoriesSection.vue";
+import { createAppRouter } from "@/router";
 import { SECTIONS, type Section } from "@/lib/sections";
 import { useInboxStore, type HostFailure, type PullSummary } from "@/stores/inbox";
 
@@ -56,7 +58,7 @@ function mockCore(sections: Partial<Record<Section, SectionState>>, repos: unkno
 async function mountInbox() {
   const pinia = createPinia();
   const drawer = mount(InboxSections, { global: { plugins: [pinia] } });
-  const list = mount(InboxList, { global: { plugins: [pinia] } });
+  const list = mount(InboxList, { global: { plugins: [pinia, createAppRouter(createMemoryHistory())] } });
   await flushPromises();
   return { drawer, list };
 }
@@ -137,7 +139,7 @@ describe("InboxSections", () => {
 
     await select(drawer, "Assigned");
 
-    expect(list.text()).toContain("Watch a repo in the drawer");
+    expect(list.get("[data-testid=inbox-no-repos] a").text()).toBe("Settings → Repositories");
     expect(list.text()).not.toContain("review requests");
   });
 
@@ -224,7 +226,7 @@ describe("InboxSections", () => {
     });
     const pinia = createPinia();
     const drawer = mount(InboxSections, { global: { plugins: [pinia] } });
-    const watched = mount(WatchedRepos, { global: { plugins: [pinia] } });
+    const settings = mount(RepositoriesSection, { global: { plugins: [pinia] } });
     await useInboxStore(pinia).load();
     await flushPromises();
     const watchingCounts = ["Review requested 1", "Waiting on author 2", "Assigned 3", "Authored by me 4", "Mentioned 5"];
@@ -232,10 +234,10 @@ describe("InboxSections", () => {
     expect(sections(drawer)).toEqual(action === "watch" ? emptyCounts : watchingCounts);
 
     if (action === "watch") {
-      await watched.get("input[name=repo]").setValue("octocat/Hello-World");
-      await watched.get("form").trigger("submit");
+      await settings.get("input[name=repo]").setValue("octocat/Hello-World");
+      await settings.get("form").trigger("submit");
     } else {
-      await watched.get("button[aria-label='Unwatch octocat/Hello-World']").trigger("click");
+      await settings.get("button[aria-label='Unwatch octocat/Hello-World']").trigger("click");
     }
     await flushPromises();
 

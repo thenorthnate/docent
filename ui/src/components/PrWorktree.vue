@@ -56,7 +56,7 @@ async function bind(id: number) {
 }
 
 watch(() => [props.host, props.owner, props.repo, props.number], open, { immediate: true });
-// The clone may have been started elsewhere, such as Watched repos.
+// The clone may have been started elsewhere, such as Settings → Repositories.
 watch(
   () => clones.finished,
   () => {

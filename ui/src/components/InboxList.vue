@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, watch } from "vue";
 import { storeToRefs } from "pinia";
+import { RouterLink } from "vue-router";
 import { Button } from "@/components/ui/button";
 import { formatAge } from "@/lib/age";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -69,9 +70,17 @@ onMounted(inbox.load);
     </div>
     <p
       v-if="hasWatchedRepos === false"
+      data-testid="inbox-no-repos"
       class="text-sm text-muted-foreground"
     >
-      Watch a repo in the drawer to see its PRs here.
+      Watch a repo in
+      <RouterLink
+        :to="{ name: 'settings-repositories' }"
+        class="font-medium text-foreground underline underline-offset-2"
+      >
+        Settings → Repositories
+      </RouterLink>
+      to see its PRs here.
     </p>
     <template v-else-if="hasWatchedRepos">
       <!-- Every field below came from the forge: text interpolation only, never v-html. -->

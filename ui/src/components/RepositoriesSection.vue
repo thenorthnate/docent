@@ -111,24 +111,28 @@ onMounted(refresh);
 
 <template>
   <section
-    aria-labelledby="watched-repos-heading"
-    class="space-y-2"
+    aria-labelledby="repositories-heading"
+    class="space-y-3"
   >
-    <h3
-      id="watched-repos-heading"
-      class="text-xs font-semibold tracking-wide text-muted-foreground uppercase"
+    <h2
+      id="repositories-heading"
+      class="text-base font-semibold"
     >
-      Watched repos
-    </h3>
+      Repositories
+    </h2>
+    <p class="text-sm text-muted-foreground">
+      The inbox lists PRs from the repos you watch. Bind a repo to a clone you already have, or let Docent clone it,
+      so its diffs come from your disk.
+    </p>
     <ul
       v-if="repos.length"
-      class="space-y-1 text-sm"
+      class="divide-y rounded-lg border text-sm"
     >
       <li
         v-for="r in repos"
         :key="r.id"
         data-testid="watched-repo"
-        class="space-y-1 rounded-md px-1 py-1"
+        class="space-y-1.5 px-3 py-2"
       >
         <div class="flex items-center justify-between gap-1">
           <span
@@ -199,7 +203,7 @@ onMounted(refresh);
           id="watch-host"
           v-model="host"
           name="host"
-          class="h-7 w-full rounded-md border bg-background px-1.5 text-sm"
+          class="h-8 w-full rounded-lg border bg-background px-2 text-sm"
         >
           <option
             v-for="a in accounts"
@@ -210,7 +214,7 @@ onMounted(refresh);
           </option>
         </select>
       </template>
-      <div class="flex gap-1">
+      <div class="flex gap-2">
         <label
           for="watch-repo"
           class="sr-only"
@@ -223,11 +227,10 @@ onMounted(refresh);
           autocomplete="off"
           spellcheck="false"
           placeholder="owner/name"
-          class="h-7 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm"
+          class="h-8 min-w-0 flex-1 rounded-lg border bg-background px-2.5 text-sm"
         >
         <Button
           type="submit"
-          size="sm"
           :disabled="watching || !repo.trim()"
         >
           {{ watching ? "Watching…" : "Watch" }}
