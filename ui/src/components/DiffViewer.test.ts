@@ -253,8 +253,8 @@ describe("DiffViewer", () => {
       await select(4);
 
       expect(await tokens(viewer, ".cm-content .tok-keyword")).toContain("const");
-      expect(viewer().findAll(".cm-deletedChunk .tok-keyword").map((token) => token.text())).toContain("let");
-      expect(viewer().findAll(".cm-content .tok-comment").map((token) => token.text())).toContain("// keep");
+      expect(await tokens(viewer, ".cm-deletedChunk .tok-keyword")).toContain("let");
+      expect(await tokens(viewer, ".cm-content .tok-comment")).toContain("// keep");
     });
 
     it("highlights both sides of the split view", async () => {
@@ -286,6 +286,16 @@ describe("DiffViewer", () => {
       expect(viewer().get("[data-testid=highlight-note]").text()).toBe("Too large to highlight, so shown as plain text.");
       expect(viewer().find(".cm-editor").exists()).toBe(true);
       expect(viewer().find("[class*=tok-]").exists()).toBe(false);
+    });
+
+    it("adds no note to a large file that has no grammar anyway", async () => {
+      const big = "plain\n".repeat(20_001);
+      const { select, viewer } = await mountApp(() => ({ kind: "text", old: big, new: big, hunks: [] }));
+
+      await select(0);
+
+      expect(viewer().find(".cm-editor").exists()).toBe(true);
+      expect(viewer().find("[data-testid=highlight-note]").exists()).toBe(false);
     });
   });
 });
