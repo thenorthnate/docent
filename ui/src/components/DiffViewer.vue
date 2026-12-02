@@ -14,11 +14,16 @@ import { useReviewStore } from "@/stores/review";
 const review = useReviewStore();
 const { range, currentFile } = storeToRefs(review);
 const view = useDiffViewStore();
-const { layout, ignoreWhitespace } = storeToRefs(view);
+const { layout, ignoreWhitespace, collapseUnchanged } = storeToRefs(view);
 
 const layouts: { value: DiffLayout; label: string }[] = [
   { value: "unified", label: "Unified" },
   { value: "split", label: "Split" },
+];
+
+const extents: { value: "collapsed" | "full"; label: string; collapse: boolean }[] = [
+  { value: "collapsed", label: "Collapse unchanged", collapse: true },
+  { value: "full", label: "Full file", collapse: false },
 ];
 
 const diff = shallowRef<FileDiff | null>(null);
@@ -49,19 +54,19 @@ async function load() {
 // Ignoring whitespace changes git's hunks, so the core is asked again.
 watch([currentFile, ignoreWhitespace], load, { immediate: true });
 
-// The editor is made once its element is in the page, and remade for each diff and layout.
+// The editor is made once its element is in the page, and remade for each diff, layout and collapse choice.
 watch(
-  [diff, host, layout],
-  ([shown, parent, shape]) => {
+  [diff, host, layout, collapseUnchanged],
+  ([shown, parent, shape, collapse]) => {
     editor?.destroy();
     editor = null;
     if (shown?.kind !== "text" || !parent) return;
     const basics = [lineNumbers(), EditorView.editable.of(false)];
     if (shape === "split") {
-      editor = gitSplitView({ old: shown.old, new: shown.new, hunks: shown.hunks, extensions: basics, parent });
+      editor = gitSplitView({ old: shown.old, new: shown.new, hunks: shown.hunks, extensions: basics, parent, collapse });
       return;
     }
-    const extensions = [basics, gitDiffView(shown.old, shown.hunks)];
+    const extensions = [basics, gitDiffView(shown.old, shown.hunks, { collapse })];
     editor = new EditorView({ parent, state: EditorState.create({ doc: shown.new, extensions }) });
   },
   { flush: "post" },
@@ -109,6 +114,26 @@ function isSubmodule(file: ChangedFile): boolean {
             :value="option.value"
             :checked="layout === option.value"
             @change="view.setLayout(option.value)"
+          >
+          {{ option.label }}
+        </label>
+      </fieldset>
+      <fieldset class="flex w-fit rounded-lg border p-0.5 text-xs">
+        <legend class="sr-only">
+          Unchanged lines
+        </legend>
+        <label
+          v-for="option in extents"
+          :key="option.value"
+          class="cursor-pointer rounded-md px-2 py-0.5 has-checked:bg-accent has-checked:font-medium has-focus-visible:ring-2 has-focus-visible:ring-ring"
+        >
+          <input
+            type="radio"
+            name="diff-extent"
+            class="sr-only"
+            :value="option.value"
+            :checked="collapseUnchanged === option.collapse"
+            @change="view.setCollapseUnchanged(option.collapse)"
           >
           {{ option.label }}
         </label>
