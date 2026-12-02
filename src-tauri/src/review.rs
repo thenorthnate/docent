@@ -24,7 +24,7 @@ pub async fn pull_overview(
         return Err(CommandError {
             kind: "not_watched",
             message: format!(
-                "{name} on {host} isn't watched. Watch it in Settings → Repos to review its pull requests."
+                "{name} on {host} isn't watched. Watch it in Settings → Repositories to review its pull requests."
             ),
         });
     };
@@ -124,6 +124,11 @@ mod tests {
                 .unwrap_err();
 
             assert_eq!(err.kind, "not_watched", "{host}/{owner}/{repo}");
+            assert!(
+                err.message.contains("Settings → Repositories"),
+                "says where to watch it: {}",
+                err.message
+            );
         }
         assert_eq!(forge.overviews_asked(), Vec::<String>::new());
     }
