@@ -3,8 +3,10 @@
  * `@codemirror/language-data`, each loaded only when a file needs it.
  * Highlighting only parses text; nothing in the repo runs.
  */
-import { LanguageDescription } from "@codemirror/language";
+import { LanguageDescription, syntaxHighlighting } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
+import type { Extension } from "@codemirror/state";
+import { classHighlighter } from "@lezer/highlight";
 
 /**
  * The language for a file at `path`, by its file name (`Dockerfile`) and then
@@ -32,4 +34,20 @@ export function exceedsHighlightLimit(text: string): boolean {
   }
   const lines = breaks + (text.length > 0 && !text.endsWith("\n") ? 1 : 0);
   return lines > HIGHLIGHT_MAX_LINES;
+}
+
+/** How a file's diff is highlighted: `extension` goes on every side, and is empty for plain text. */
+export type DiffHighlighting = { extension: Extension; tooLarge: boolean };
+
+/**
+ * Highlighting for the file at `path` with sides `old` and `new`, its
+ * grammar loaded on first use. Tokens get `tok-*` classes, which `style.css`
+ * colours for the current theme. A file with a side over the limit, of an
+ * unknown type, or whose grammar fails to load shows plain.
+ */
+export async function diffHighlighting(path: string, old: string, new_: string): Promise<DiffHighlighting> {
+  if (exceedsHighlightLimit(old) || exceedsHighlightLimit(new_)) return { extension: [], tooLarge: true };
+  const language = languageFor(path);
+  const support = await language?.load().catch(() => null);
+  return { extension: support ? [support, syntaxHighlighting(classHighlighter)] : [], tooLarge: false };
 }
