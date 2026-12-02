@@ -189,6 +189,20 @@ describe("collapsing unchanged lines", () => {
       expect([bars(a.dom), bars(b.dom)]).toEqual([["⋯ 8 unchanged lines"], ["⋯ 8 unchanged lines"]]);
     });
 
+    it("folds around a pure insertion at the start and a pure deletion at the end, from git's hunks", () => {
+      const cases = [
+        { old: `${lines(1, 20)}\n`, now: `new\n${lines(1, 20)}\n`, hunks: [hunk(0, 0, 1, 1)], fold: "⋯ 18 unchanged lines" },
+        { old: `${lines(1, 20)}\nold\n`, now: `${lines(1, 20)}\n`, hunks: [hunk(21, 1, 20, 0)], fold: "⋯ 17 unchanged lines" },
+      ];
+      for (const { old, now, hunks, fold } of cases) {
+        view = gitSplitView({ old, new: now, hunks, collapse: true, parent: document.body });
+
+        expect([bars(view.a.dom), bars(view.b.dom)]).toEqual([[fold], [fold]]);
+        view.destroy();
+        view = null;
+      }
+    });
+
     it("shows the full file when not collapsing", () => {
       const { a, b } = show(false);
 

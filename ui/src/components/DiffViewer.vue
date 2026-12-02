@@ -21,9 +21,9 @@ const layouts: { value: DiffLayout; label: string }[] = [
   { value: "split", label: "Split" },
 ];
 
-const extents: { value: "collapsed" | "full"; label: string; collapse: boolean }[] = [
-  { value: "collapsed", label: "Collapse unchanged", collapse: true },
-  { value: "full", label: "Full file", collapse: false },
+const unchangedLineOptions: { collapse: boolean; label: string }[] = [
+  { collapse: true, label: "Collapse unchanged" },
+  { collapse: false, label: "Full file" },
 ];
 
 const diff = shallowRef<FileDiff | null>(null);
@@ -123,15 +123,15 @@ function isSubmodule(file: ChangedFile): boolean {
           Unchanged lines
         </legend>
         <label
-          v-for="option in extents"
-          :key="option.value"
+          v-for="option in unchangedLineOptions"
+          :key="option.label"
           class="cursor-pointer rounded-md px-2 py-0.5 has-checked:bg-accent has-checked:font-medium has-focus-visible:ring-2 has-focus-visible:ring-ring"
         >
           <input
             type="radio"
-            name="diff-extent"
+            name="diff-unchanged-lines"
             class="sr-only"
-            :value="option.value"
+            :value="option.collapse ? 'collapsed' : 'full'"
             :checked="collapseUnchanged === option.collapse"
             @change="view.setCollapseUnchanged(option.collapse)"
           >
