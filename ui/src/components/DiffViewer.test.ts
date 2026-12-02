@@ -256,5 +256,36 @@ describe("DiffViewer", () => {
       expect(viewer().findAll(".cm-deletedChunk .tok-keyword").map((token) => token.text())).toContain("let");
       expect(viewer().findAll(".cm-content .tok-comment").map((token) => token.text())).toContain("// keep");
     });
+
+    it("highlights both sides of the split view", async () => {
+      localStorage.setItem(DIFF_LAYOUT_KEY, "split");
+      const { select, viewer } = await mountApp(() => CODE);
+
+      await select(4);
+
+      expect(await tokens(viewer, ".cm-merge-a .tok-keyword")).toContain("let");
+      expect(await tokens(viewer, ".cm-merge-b .tok-keyword")).toContain("const");
+    });
+
+    it("shows a file of an unknown type as plain text", async () => {
+      const { select, viewer } = await mountApp(() => CODE);
+
+      await select(0);
+
+      expect(viewer().get(".cm-content").text()).toContain("const fresh");
+      expect(viewer().find("[class*=tok-]").exists()).toBe(false);
+      expect(viewer().find("[data-testid=highlight-note]").exists()).toBe(false);
+    });
+
+    it("shows a side over 20,000 lines as plain text, with a note", async () => {
+      const big = "const x = 1;\n".repeat(20_001);
+      const { select, viewer } = await mountApp(() => ({ kind: "text", old: big, new: big, hunks: [] }));
+
+      await select(4);
+
+      expect(viewer().get("[data-testid=highlight-note]").text()).toBe("Too large to highlight, so shown as plain text.");
+      expect(viewer().find(".cm-editor").exists()).toBe(true);
+      expect(viewer().find("[class*=tok-]").exists()).toBe(false);
+    });
   });
 });
