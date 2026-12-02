@@ -55,6 +55,18 @@ const addedText = EditorView.theme({
   "&.cm-merge-b .cm-changedText": { background: "#22bb2240" },
 });
 
+/**
+ * The gutter and fold bars take the app's theme colours, as the UI mockups
+ * draw them. CodeMirror's own are light unless it's told the page is dark,
+ * and CSS variables follow the theme without remaking the editor. `&.cm-editor`
+ * matches the specificity of CodeMirror's `&light` rules, which come first.
+ */
+const appColors = EditorView.theme({
+  // CodeMirror keeps a 1px border beside the gutter; the mockups draw none.
+  "&.cm-editor .cm-gutters": { backgroundColor: "var(--background)", color: "var(--muted-foreground)", borderColor: "transparent" },
+  "&.cm-editor .cm-collapsedLines": { background: "var(--muted)", color: "var(--muted-foreground)" },
+});
+
 /** A diff config that makes either merge view show `hunks`. */
 function gitConfig(hunks: readonly Hunk[]): DiffConfig {
   const diffConfig: DiffConfig = {};
@@ -81,6 +93,7 @@ const sideBasics: Extension = [
   // Control bytes are text to git, so they're shown, not left invisible.
   highlightSpecialChars(),
   addedText,
+  appColors,
   collapsedPhrase,
 ];
 

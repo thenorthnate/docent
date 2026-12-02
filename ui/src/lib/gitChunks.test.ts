@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import { getChunks, type Chunk } from "@codemirror/merge";
 import { EditorState, type Text } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { EditorView, lineNumbers } from "@codemirror/view";
 import { gitDiffView, gitSplitView } from "@/lib/gitChunks";
 import type { Hunk } from "@/lib/review";
 
@@ -88,6 +88,23 @@ describe("gitDiffView", () => {
       const style = getComputedStyle(view.dom.querySelector(".cm-changedText")!);
       expect(style.backgroundImage + style.background).not.toContain("gradient");
       expect(style.backgroundColor).not.toBe("");
+    });
+
+    it("draws the gutter and fold bars in the app's theme colours, not CodeMirror's light ones", () => {
+      // The app's dark theme, as style.css sets it.
+      const root = document.documentElement.style;
+      const dark = { "--background": "rgb(1, 1, 1)", "--muted": "rgb(2, 2, 2)", "--muted-foreground": "rgb(3, 3, 3)" };
+      for (const [name, value] of Object.entries(dark)) root.setProperty(name, value);
+      onTestFinished(() => Object.keys(dark).forEach((name) => root.removeProperty(name)));
+      const doc = `${Array.from({ length: 20 }, (_, i) => i).join("\n")}\n`;
+      const extensions = [lineNumbers(), gitDiffView(doc.replace("6", "x"), [hunk(7, 1, 7, 1)], { collapse: true })];
+      view = new EditorView({ state: EditorState.create({ doc, extensions }), parent: document.body });
+
+      const gutter = getComputedStyle(view.dom.querySelector(".cm-gutters")!);
+      expect([gutter.backgroundColor, gutter.color, gutter.borderRightColor]).toEqual(["rgb(1, 1, 1)", "rgb(3, 3, 3)", "transparent"]);
+      const bar = getComputedStyle(view.dom.querySelector(".cm-collapsedLines")!);
+      expect([bar.backgroundColor, bar.color]).toEqual(["rgb(2, 2, 2)", "rgb(3, 3, 3)"]);
+      expect(bar.backgroundImage).not.toContain("gradient");
     });
 
     it("shows control bytes, which git counts as text, instead of hiding them", () => {
