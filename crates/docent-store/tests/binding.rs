@@ -106,5 +106,9 @@ async fn an_unknown_or_unwatched_name_is_not_watched() {
             StoreError::NotWatched(format!("{host}:octocat/{name}"))
         );
         assert_eq!(err.kind(), "not_watched");
+        assert!(
+            err.to_string().contains("Settings → Repositories"),
+            "says where to watch it: {err}"
+        );
     }
 }

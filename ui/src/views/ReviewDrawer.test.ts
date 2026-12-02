@@ -5,7 +5,7 @@ import { createPinia } from "pinia";
 import { createMemoryHistory } from "vue-router";
 import App from "@/App.vue";
 import { createAppRouter } from "@/router";
-import type { ChangedFile } from "@/lib/review";
+import type { ChangedFile, OpenReview } from "@/lib/review";
 import { useReviewStore } from "@/stores/review";
 
 const BASE = "b".repeat(40);
@@ -33,6 +33,7 @@ async function mountApp(path: string, files: Answer = () => FILES, others: Recor
   const asked: Args[] = [];
   const answers: Record<string, Answer> = {
     list_watched_repos: () => [],
+    list_open_reviews: () => [],
     open_pr_worktree: () => ({ status: "ready", path: "/w", head_sha: HEAD }),
     pull_overview: () => ({
       title: "Fix",
@@ -60,7 +61,13 @@ async function mountApp(path: string, files: Answer = () => FILES, others: Recor
   await router.isReady();
   const wrapper = mount(App, { global: { plugins: [pinia, router] }, attachTo: document.body });
   await flushPromises();
-  return { drawer: () => wrapper.get("[data-testid=drawer]"), router, asked, store: useReviewStore(pinia) };
+  return {
+    drawer: () => wrapper.get("[data-testid=drawer]"),
+    openReviews: () => wrapper.get("[data-testid=open-reviews]"),
+    router,
+    asked,
+    store: useReviewStore(pinia),
+  };
 }
 
 enableAutoUnmount(afterEach);
@@ -82,7 +89,7 @@ describe("ReviewDrawer", () => {
       drawer()
         .findAll(`[data-testid=file-${part}]`)
         .map((el) => el.text());
-    expect(drawer().get("h3").text()).toBe("Files changed 4");
+    expect(drawer().get("#changed-files-heading").text()).toBe("Files changed 4");
     expect(text("folder")).toEqual(["src"]);
     expect(text("name")).toEqual(["main.ts", "new.ts", "gone.txt", "logo.png"]);
     expect(text("status")).toEqual(["M", "R", "D", "A"]);
@@ -163,6 +170,83 @@ describe("ReviewDrawer", () => {
     await flushPromises();
 
     expect(asked).toHaveLength(1);
-    expect(drawer().find("h3").exists()).toBe(false);
+    expect(drawer().find("#changed-files-heading").exists()).toBe(false);
+  });
+});
+
+const REVIEWS: OpenReview[] = [
+  { host: "github.com", owner: "octocat", repo: "Hello-World", number: 1347, title: "Fix the greeting" },
+  { host: "ghe.corp.test", owner: "corp", repo: "api", number: 7, title: null },
+];
+
+describe("Open reviews", () => {
+  it("lists each worktree on disk in the core's order, with repo, number and title", async () => {
+    const { openReviews } = await mountApp("/review", undefined, { list_open_reviews: () => REVIEWS });
+
+    const rows = openReviews().findAll("li");
+    expect(rows.map((r) => r.get("[data-testid=review-repo]").text())).toEqual(["octocat/Hello-World", "corp/api"]);
+    expect(rows.map((r) => r.get("[data-testid=review-number]").text())).toEqual(["#1347", "#7"]);
+    expect(rows[0].get("[data-testid=review-title]").text()).toBe("Fix the greeting");
+    expect(rows[1].find("[data-testid=review-title]").exists()).toBe(false);
+  });
+
+  it("opens a review on click and marks the current one", async () => {
+    const { openReviews, router } = await mountApp("/review", undefined, { list_open_reviews: () => REVIEWS });
+    expect(openReviews().findAll("[aria-current=page]")).toHaveLength(0);
+
+    await openReviews().findAll("a")[1].trigger("click");
+    await flushPromises();
+
+    expect(router.currentRoute.value.path).toBe("/review/ghe.corp.test/corp/api/7");
+    const current = openReviews().findAll("[aria-current=page]");
+    expect(current.map((a) => a.get("[data-testid=review-number]").text())).toEqual(["#7"]);
+  });
+
+  it("marks the review the app opened on, whatever case its URL uses", async () => {
+    const { openReviews } = await mountApp("/review/GitHub.com/OctoCat/hello-world/1347", undefined, {
+      list_open_reviews: () => REVIEWS,
+    });
+
+    const current = openReviews().findAll("[aria-current=page]");
+    expect(current.map((a) => a.get("[data-testid=review-number]").text())).toEqual(["#1347"]);
+  });
+
+  it("offers no way to remove a worktree", async () => {
+    const { openReviews } = await mountApp(PR_PATH, undefined, { list_open_reviews: () => REVIEWS });
+
+    expect(openReviews().findAll("button")).toHaveLength(0);
+    expect(openReviews().text()).not.toMatch(/remove/i);
+  });
+
+  it("asks again once the opened review is ready, as it is now the most recent", async () => {
+    let asked = 0;
+    let ready: (opened: unknown) => void = () => {};
+    const { openReviews } = await mountApp(PR_PATH, undefined, {
+      open_pr_worktree: () => new Promise((resolve) => (ready = resolve)),
+      list_open_reviews: () => (++asked === 1 ? REVIEWS.slice(1) : REVIEWS),
+    });
+    expect(openReviews().findAll("li")).toHaveLength(1);
+
+    ready({ status: "ready", path: "/w", head_sha: HEAD });
+    await flushPromises();
+
+    expect(asked).toBe(2);
+    expect(openReviews().findAll("li")).toHaveLength(2);
+  });
+
+  it("says when no worktrees are on disk", async () => {
+    const { openReviews } = await mountApp("/review");
+
+    expect(openReviews().text()).toContain("No open reviews.");
+  });
+
+  it("shows the core's error", async () => {
+    const { openReviews } = await mountApp("/review", undefined, {
+      list_open_reviews: () => {
+        throw { kind: "database", message: "Docent's database failed: locked" };
+      },
+    });
+
+    expect(openReviews().get("[role=alert]").text()).toBe("Docent's database failed: locked");
   });
 });

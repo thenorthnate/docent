@@ -65,6 +65,18 @@ pub struct RecordedPull {
     pub worktree: RecordedWorktree,
 }
 
+/// A PR worktree on disk, as the Review drawer's Open reviews lists it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, sqlx::FromRow)]
+pub struct OpenReview {
+    pub host: String,
+    pub owner: String,
+    pub repo: String,
+    #[sqlx(try_from = "i64")]
+    pub number: u64,
+    /// As the forge last gave it; `None` until it has been asked.
+    pub title: Option<String>,
+}
+
 /// How many bytes PR worktrees may use until the user chooses.
 pub const DEFAULT_WORKTREE_CAP: u64 = 10_000_000_000;
 
@@ -74,7 +86,7 @@ pub enum StoreError {
     AlreadyWatched(String),
     #[error("No watched repo has id {0}.")]
     RepoNotFound(RepoId),
-    #[error("{0} isn't watched. Watch it under Inbox → Watched repos to review its PRs.")]
+    #[error("{0} isn't watched. Watch it in Settings → Repositories to review its PRs.")]
     NotWatched(String),
     #[error("Docent's database failed: {0}")]
     Database(String),
@@ -352,6 +364,40 @@ impl Store {
         .fetch_all(&self.pool)
         .await?;
         Ok(worktrees)
+    }
+
+    /// Keeps a recorded worktree's PR title, as the forge gave it, for
+    /// [`Store::open_reviews`]. A PR with no worktree on record is left alone.
+    pub async fn set_worktree_title(
+        &self,
+        repo: RepoId,
+        number: u64,
+        title: &str,
+    ) -> Result<(), StoreError> {
+        sqlx::query("UPDATE worktrees SET title = ?3 WHERE repo_id = ?1 AND number = ?2")
+            .bind(repo)
+            .bind(pr_number(number)?)
+            .bind(title)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// The worktrees on disk that have been opened, most recently opened
+    /// first, whether or not their repo is still watched.
+    pub async fn open_reviews(&self) -> Result<Vec<OpenReview>, StoreError> {
+        let reviews = sqlx::query_as(
+            "SELECT accounts.host, repos.owner, repos.name AS repo, worktrees.number, \
+                 worktrees.title \
+             FROM worktrees \
+             JOIN repos ON repos.id = worktrees.repo_id \
+             JOIN accounts ON accounts.id = repos.account_id \
+             WHERE worktrees.evicted = 0 AND worktrees.last_opened > 0 \
+             ORDER BY worktrees.last_opened DESC",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(reviews)
     }
 
     /// Marks a worktree as evicted: its folder is gone, but its PR's pins

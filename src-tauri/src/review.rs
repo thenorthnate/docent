@@ -5,7 +5,7 @@ use docent_forge::{Forge, PullOverview};
 use docent_store::Store;
 
 use crate::command_error::CommandError;
-use crate::inbox::is_watched;
+use crate::inbox::find_watched;
 
 /// The overview of PR `number` in `owner/repo` on `host`. The names come
 /// from the page's URL, so they're parsed like typed input, and a repo that
@@ -20,15 +20,23 @@ pub async fn pull_overview(
 ) -> Result<PullOverview, CommandError> {
     let name = RepoName::parse(&format!("{owner}/{repo}"))?;
     let watched = store.watched_repos().await?;
-    if !is_watched(&watched, host, name.owner(), name.name()) {
+    let Some(repo) = find_watched(&watched, host, name.owner(), name.name()) else {
         return Err(CommandError {
             kind: "not_watched",
             message: format!(
-                "{name} on {host} isn't watched. Watch it in Settings → Repos to review its pull requests."
+                "{name} on {host} isn't watched. Watch it in Settings → Repositories to review its pull requests."
             ),
         });
+    };
+    let overview = forge.pull_overview(host, &name, number).await?;
+    // Only Open reviews needs it, so the overview shows even if it can't be kept.
+    if let Err(err) = store
+        .set_worktree_title(repo.id, number, &overview.title)
+        .await
+    {
+        eprintln!("Could not keep the title of {name}#{number}: {err}");
     }
-    Ok(forge.pull_overview(host, &name, number).await?)
+    Ok(overview)
 }
 
 #[cfg(test)]
@@ -78,6 +86,30 @@ mod tests {
         );
     }
 
+    /// So the Review drawer's Open reviews can show it, under whatever case
+    /// the page's URL used.
+    #[tokio::test]
+    async fn the_title_is_kept_on_the_prs_worktree() {
+        let store = watching("github.com", "octocat", "Hello-World").await;
+        let repo = store
+            .watched_repo_named("github.com", "octocat", "Hello-World")
+            .await
+            .unwrap();
+        store
+            .record_worktree(repo.id, 1347, "/code/x", "origin")
+            .await
+            .unwrap();
+        store.touch_worktree(repo.id, 1347).await.unwrap();
+        let forge = FakeForge::with_overview(overview());
+
+        pull_overview(&forge, &store, "GitHub.com", "OctoCat", "hello-world", 1347)
+            .await
+            .unwrap();
+
+        let reviews = store.open_reviews().await.unwrap();
+        assert_eq!(reviews[0].title.as_deref(), Some("Fix the greeting"));
+    }
+
     #[tokio::test]
     async fn an_unwatched_repo_is_refused_without_asking_the_forge() {
         let store = watching("github.com", "octocat", "Hello-World").await;
@@ -92,6 +124,11 @@ mod tests {
                 .unwrap_err();
 
             assert_eq!(err.kind, "not_watched", "{host}/{owner}/{repo}");
+            assert!(
+                err.message.contains("Settings → Repositories"),
+                "says where to watch it: {}",
+                err.message
+            );
         }
         assert_eq!(forge.overviews_asked(), Vec::<String>::new());
     }

@@ -234,7 +234,7 @@ Settings' drawer lists its sections as tabs, each with its own route: **Accounts
  Bottom: Agent activity drawer · Verify
 ```
 
-- Drawer (M1.5): **Open reviews** lists every PR worktree on disk, most recently opened first, with repo, number and title; clicking one opens it. Removing worktrees stays in Settings → Data & storage. The changed-files tree sits below it.
+- Drawer (M1.5): **Open reviews** lists every PR worktree on disk that has opened at least once, most recently opened first, with repo, number and title; clicking one opens it. Removing worktrees stays in Settings → Data & storage. The changed-files tree sits below it.
 - Overview tab: description, checks, timeline, and an AI summary from the explainer lens.
 - Diff modes: unified or split, full PR or since-last-review, ignore-whitespace, and **collapse unchanged** or full file (M1.5). Collapsed is the default: unchanged runs of 4 lines or more fold into clickable bars, keeping 3 lines of context. Moved code shows as moved (see 5.14).
 - Syntax highlighting (M1.5) with Lezer grammars, picked by file name or extension and loaded lazily, on both sides. Colours follow the light/dark theme. A side over 1 MiB or 20,000 lines shows plain. Cmd+click navigation waits for Explore (M6).
@@ -460,7 +460,7 @@ Built from the start so this doesn't need a rework: `AgentBackend` takes multipl
 ```
 accounts(id, forge, host, login, auth_source, keychain_ref NULL)   -- one login per host; never a token
 repos(id, account_id, owner, name, default_branch, local_path NULL, watched BOOL, profile_id NULL)
-worktrees(repo_id, number, clone_path, remote, last_opened)   -- PR worktrees; the path follows from repo_id + number
+worktrees(repo_id, number, clone_path, remote, last_opened, title NULL)   -- PR worktrees; the path follows from repo_id + number; title for Open reviews (5.4)
 settings(key, value)                                          -- worktree_cap_bytes
 trust(id, repo_id, scope, ref NULL, pr_id NULL, head_sha NULL, granted_at)   -- scope: repo | branch | pr
 pull_requests(id, repo_id, number, title, author, state, is_draft, is_fork, head_sha, base_sha, updated_at, raw_json)
