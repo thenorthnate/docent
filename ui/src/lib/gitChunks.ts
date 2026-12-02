@@ -63,6 +63,15 @@ function gitConfig(hunks: readonly Hunk[]): DiffConfig {
 }
 
 /**
+ * How much of an unchanged stretch stays in view: 3 lines of context beside
+ * each change, and no stretch shorter than 4 lines is folded (PLAN §5.4).
+ */
+const COLLAPSE = { margin: 3, minSize: 4 };
+
+/** The fold bars read "⋯ N unchanged lines". */
+const collapsedPhrase = EditorState.phrases.of({ "$ unchanged lines": "⋯ $ unchanged lines" });
+
+/**
  * How each side reads. Lines split on `\n` only, as in git, so a side must be
  * given its document as is.
  */
@@ -72,13 +81,24 @@ const sideBasics: Extension = [
   // Control bytes are text to git, so they're shown, not left invisible.
   highlightSpecialChars(),
   addedText,
+  collapsedPhrase,
 ];
 
+/** Whether a view folds unchanged lines into bars that expand on click, or shows the full file. */
+export interface CollapseOption {
+  collapse?: boolean;
+}
+
 /** A read-only unified view of the editor's document against `old`, showing git's `hunks` between them. */
-export function gitDiffView(old: string, hunks: readonly Hunk[]): Extension {
+export function gitDiffView(old: string, hunks: readonly Hunk[], { collapse = false }: CollapseOption = {}): Extension {
   return [
     sideBasics,
-    unifiedMergeView({ original: Text.of(old.split("\n")), diffConfig: gitConfig(hunks), mergeControls: false }),
+    unifiedMergeView({
+      original: Text.of(old.split("\n")),
+      diffConfig: gitConfig(hunks),
+      mergeControls: false,
+      collapseUnchanged: collapse ? COLLAPSE : undefined,
+    }),
   ];
 }
 
@@ -86,18 +106,21 @@ export function gitDiffView(old: string, hunks: readonly Hunk[]): Extension {
  * A read-only side-by-side view of `old` and `new`, lined up on git's
  * `hunks` between them. `extensions` are added to both sides.
  */
-export function gitSplitView(diff: {
-  old: string;
-  new: string;
-  hunks: readonly Hunk[];
-  extensions?: Extension;
-  parent?: Element;
-}): MergeView {
+export function gitSplitView(
+  diff: {
+    old: string;
+    new: string;
+    hunks: readonly Hunk[];
+    extensions?: Extension;
+    parent?: Element;
+  } & CollapseOption,
+): MergeView {
   const side = (doc: string) => ({ doc, extensions: [sideBasics, diff.extensions ?? []] });
   return new MergeView({
     a: side(diff.old),
     b: side(diff.new),
     parent: diff.parent,
     diffConfig: gitConfig(diff.hunks),
+    collapseUnchanged: diff.collapse ? COLLAPSE : undefined,
   });
 }

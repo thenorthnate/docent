@@ -112,3 +112,87 @@ describe("gitSplitView", () => {
     }
   });
 });
+
+describe("collapsing unchanged lines", () => {
+  /** Lines `from`..`to` of a file, one number each. */
+  const lines = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => `${from + i}`).join("\n");
+  // 20 lines with line 10 changed: 9 unchanged lines before it and 10 after.
+  const OLD = `${lines(1, 9)}\nold\n${lines(11, 20)}\n`;
+  const NEW = `${lines(1, 9)}\nnew\n${lines(11, 20)}\n`;
+  const HUNKS = [hunk(10, 1, 10, 1)];
+
+  const bars = (dom: Element) => [...dom.querySelectorAll(".cm-collapsedLines")].map((bar) => bar.textContent);
+  const shownLines = (dom: Element) => [...dom.querySelectorAll(".cm-line")].map((line) => line.textContent);
+
+  describe("gitDiffView", () => {
+    let view: EditorView | null = null;
+    afterEach(() => view?.destroy());
+    const show = (old: string, now: string, hunks: Hunk[], collapse: boolean) => {
+      const state = EditorState.create({ doc: now, extensions: gitDiffView(old, hunks, { collapse }) });
+      view = new EditorView({ state, parent: document.body });
+      return view.dom;
+    };
+
+    it("folds unchanged runs into bars, keeping 3 lines around each change", () => {
+      const dom = show(OLD, NEW, HUNKS, true);
+
+      expect(bars(dom)).toEqual(["⋯ 6 unchanged lines", "⋯ 8 unchanged lines"]);
+      expect(shownLines(dom)).toEqual(["7", "8", "9", "new", "11", "12", "13"]);
+    });
+
+    it("never folds fewer than 4 lines", () => {
+      const dom = show(`${lines(1, 6)}\nold\n`, `${lines(1, 6)}\nnew\n`, [hunk(7, 1, 7, 1)], true);
+
+      expect(bars(dom)).toEqual([]);
+      expect(shownLines(dom)).toEqual(["1", "2", "3", "4", "5", "6", "new", ""]);
+    });
+
+    it("expands a bar's lines when it's clicked", () => {
+      const dom = show(OLD, NEW, HUNKS, true);
+
+      (dom.querySelector(".cm-collapsedLines") as HTMLElement).click();
+
+      expect(bars(dom)).toEqual(["⋯ 8 unchanged lines"]);
+      expect(shownLines(dom).slice(0, 3)).toEqual(["1", "2", "3"]);
+    });
+
+    it("shows the full file when not collapsing", () => {
+      const dom = show(OLD, NEW, HUNKS, false);
+
+      expect(bars(dom)).toEqual([]);
+      expect(shownLines(dom)).toHaveLength(21);
+    });
+  });
+
+  describe("gitSplitView", () => {
+    let view: ReturnType<typeof gitSplitView> | null = null;
+    afterEach(() => view?.destroy());
+    const show = (collapse: boolean) => {
+      view = gitSplitView({ old: OLD, new: NEW, hunks: HUNKS, collapse, parent: document.body });
+      return view;
+    };
+
+    it("folds the same runs on both sides", () => {
+      const { a, b } = show(true);
+
+      expect([bars(a.dom), bars(b.dom)]).toEqual([
+        ["⋯ 6 unchanged lines", "⋯ 8 unchanged lines"],
+        ["⋯ 6 unchanged lines", "⋯ 8 unchanged lines"],
+      ]);
+    });
+
+    it("expands a bar on both sides when it's clicked", () => {
+      const { a, b } = show(true);
+
+      (b.dom.querySelector(".cm-collapsedLines") as HTMLElement).click();
+
+      expect([bars(a.dom), bars(b.dom)]).toEqual([["⋯ 8 unchanged lines"], ["⋯ 8 unchanged lines"]]);
+    });
+
+    it("shows the full file when not collapsing", () => {
+      const { a, b } = show(false);
+
+      expect([bars(a.dom), bars(b.dom)]).toEqual([[], []]);
+    });
+  });
+});
