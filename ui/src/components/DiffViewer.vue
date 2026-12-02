@@ -6,7 +6,7 @@ import { EditorState } from "@codemirror/state";
 import { EditorView, lineNumbers } from "@codemirror/view";
 import { Button } from "@/components/ui/button";
 import { gitDiffView, gitSplitView } from "@/lib/gitChunks";
-import { type DiffHighlighting, diffHighlighting } from "@/lib/highlight";
+import { type DiffHighlighting, diffHighlighting, PLAIN } from "@/lib/highlight";
 import { messageOf } from "@/lib/ipc";
 import type { ChangedFile, FileDiff } from "@/lib/review";
 import { type DiffLayout, useDiffViewStore } from "@/stores/diffView";
@@ -24,8 +24,7 @@ const layouts: { value: DiffLayout; label: string }[] = [
 
 const diff = shallowRef<FileDiff | null>(null);
 /** The shown diff's highlighting, set with it. */
-let highlighting: DiffHighlighting = { extension: [], tooLarge: false };
-const tooLargeToHighlight = ref(false);
+const highlighting = shallowRef<DiffHighlighting>(PLAIN);
 const error = ref<string | null>(null);
 const host = useTemplateRef<HTMLElement>("host");
 /** The unified view's editor, or the split view's pair. */
@@ -45,10 +44,9 @@ async function load() {
     const options = { ignore_whitespace: ignoreWhitespace.value };
     const found = await invoke<FileDiff>("file_diff", { range: range.value, blobs, options });
     // The grammar loads before the diff shows, so the editor is made once, highlighted.
-    const shading = found.kind === "text" ? await diffHighlighting(file.path, found.old, found.new) : { extension: [], tooLarge: false };
+    const highlightingFound = found.kind === "text" ? await diffHighlighting(file.path, found.old, found.new) : PLAIN;
     if (id !== latest) return;
-    highlighting = shading;
-    tooLargeToHighlight.value = shading.tooLarge;
+    highlighting.value = highlightingFound;
     diff.value = found;
   } catch (err) {
     if (id === latest) error.value = messageOf(err);
@@ -65,7 +63,7 @@ watch(
     editor?.destroy();
     editor = null;
     if (shown?.kind !== "text" || !parent) return;
-    const basics = [lineNumbers(), EditorView.editable.of(false), highlighting.extension];
+    const basics = [lineNumbers(), EditorView.editable.of(false), highlighting.value.extension];
     if (shape === "split") {
       editor = gitSplitView({ old: shown.old, new: shown.new, hunks: shown.hunks, extensions: basics, parent });
       return;
@@ -188,7 +186,7 @@ function isSubmodule(file: ChangedFile): boolean {
         {{ unchangedNote(currentFile) }}
       </p>
       <p
-        v-if="tooLargeToHighlight"
+        v-if="highlighting.tooLarge"
         data-testid="highlight-note"
         class="mb-2 text-muted-foreground"
       >
