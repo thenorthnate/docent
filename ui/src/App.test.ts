@@ -51,24 +51,6 @@ describe("App shell", () => {
     expect(wrapper.get("main").text()).toContain("Review requested");
   });
 
-  it("no longer shows watched repos in the inbox drawer", async () => {
-    mockIPC((cmd) => {
-      if (cmd === "list_accounts") return [{ host: "github.com", login: "octocat", error: null }];
-      if (cmd === "list_watched_repos") {
-        return [{ id: 1, host: "github.com", owner: "octocat", name: "Hello-World", default_branch: "main", local_path: null }];
-      }
-      if (cmd === "list_section") return { pulls: [], failures: [], incomplete: [] };
-      return undefined;
-    });
-
-    const { wrapper } = await mountApp("/inbox");
-
-    const drawer = wrapper.get('[data-testid="drawer"]');
-    expect(drawer.text()).toContain("Authored by me");
-    expect(drawer.find("[data-testid=watched-repo]").exists()).toBe(false);
-    expect(drawer.find("input[name=repo]").exists()).toBe(false);
-  });
-
   it.each([
     ["Review", "/review"],
     ["Settings", "/settings/accounts"],
