@@ -242,7 +242,7 @@ describe("DiffViewer", () => {
 
   describe("syntax highlighting", () => {
     /** The text of each token `selector` finds in `root`, once the language has loaded. */
-    const tokens = async (root: () => DOMWrapper<Element>, selector: string) => {
+    const tokens = async (root: () => Pick<DOMWrapper<Element>, "find" | "findAll">, selector: string) => {
       await vi.waitFor(() => expect(root().find(selector).exists()).toBe(true));
       return root().findAll(selector).map((token) => token.text());
     };
