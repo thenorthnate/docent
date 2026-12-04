@@ -58,14 +58,19 @@ export async function diffHighlighting(path: string, oldText: string, newText: s
   return support ? { extension: [support, syntaxHighlighting(classHighlighter)], tooLarge: false } : PLAIN;
 }
 
+/** Fence languages that ask for plain text. `text` would otherwise be LaTeX, which claims the `.text` extension. */
+const PLAIN_FENCES = new Set(["text", "plaintext", "plain", "txt"]);
+
 /**
  * The language for a Markdown code block whose info string is `info`, by its
- * first word as a language name or alias (`rust`, `js`) and then as an
- * extension (`rs`), or `null` to show it plain.
+ * first word as a language name or alias (`rust`, `js`), matched exactly in
+ * any case, and then as an extension (`rs`), or `null` to show it plain.
  */
 export function languageForFence(info: string): LanguageDescription | null {
   const name = info.trim().split(/\s+/, 1)[0] ?? "";
-  if (!name) return null;
+  if (!/^[\w+#-]+$/.test(name) || PLAIN_FENCES.has(name.toLowerCase())) return null;
+  // Not fuzzy: that finds an alias anywhere in the name, so `text` would be LaTeX.
+  const byName = LanguageDescription.matchLanguageName(languages, name, false);
   // As a file name, so an extension like `rs` finds its language the way a diff's file would.
-  return LanguageDescription.matchLanguageName(languages, name) ?? languageFor(`code.${name}`);
+  return byName ?? languageFor(`code.${name}`);
 }

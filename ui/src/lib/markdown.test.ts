@@ -78,6 +78,10 @@ describe("code blocks", () => {
     ["an unknown language", "```nosuchlang\nfn main() {}\n```"],
     ["no language", "```\nfn main() {}\n```"],
     ["an indented block", "    fn main() {}"],
+    ["the language text", "```text\nfn main() {}\n```"],
+    ["the language plaintext", "```plaintext\nfn main() {}\n```"],
+    ["a language that only contains a known name", "```notjava\nfn main() {}\n```"],
+    ["a path for a language", "```a/b.rs\nfn main() {}\n```"],
   ])("shows a block with %s plain", async (_, source) => {
     expect(await loadCodeLanguages(source)).toBe(false);
 
