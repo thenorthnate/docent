@@ -67,6 +67,12 @@ export type FileDiff =
   | { kind: "binary" }
   | { kind: "too_large"; bytes: number };
 
+/** One end of a moved block: the changed file, by its `path` in `changed_files`, and its lines on the side the block left or arrived on. */
+export type MoveEnd = { path: string; start: number; lines: number };
+
+/** A block moved within or between a PR's files, as `moved_blocks` reports it. */
+export type MovedBlock = { old: MoveEnd; new: MoveEnd; kind: "exact" | "with_changes" };
+
 /** How the file tree marks each status. */
 export const FILE_STATUSES: Record<FileStatus, { label: string; letter: string; tone: string }> = {
   added: { label: "Added", letter: "A", tone: "text-emerald-600 dark:text-emerald-400" },
