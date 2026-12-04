@@ -81,14 +81,20 @@ fn a_range_with_lines_inserted_inside_it_is_stale() {
 fn lines_added_right_after_a_range_leave_it_alone() {
     let added_after = [hunk(8, 0, 9, 3)];
 
-    assert_eq!(reanchor(&lines(4, 8), Some(&added_after)), Some(lines(4, 8)));
+    assert_eq!(
+        reanchor(&lines(4, 8), Some(&added_after)),
+        Some(lines(4, 8))
+    );
 }
 
 #[test]
 fn a_file_comment_stays_while_the_file_does_whatever_changed() {
     let rewritten = [hunk(1, 40, 1, 12)];
 
-    assert_eq!(reanchor(&Anchor::File, Some(&rewritten)), Some(Anchor::File));
+    assert_eq!(
+        reanchor(&Anchor::File, Some(&rewritten)),
+        Some(Anchor::File)
+    );
 }
 
 #[test]

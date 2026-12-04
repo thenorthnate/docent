@@ -100,14 +100,17 @@ fn anchor_columns(anchor: &Anchor) -> Result<AnchorColumns, StoreError> {
     if start == 0 || start > end {
         return Err(StoreError::InvalidAnchor(format!("lines {start} to {end}")));
     }
-    let line = |n: u64| {
-        i64::try_from(n).map_err(|_| StoreError::InvalidAnchor(format!("line {n}")))
-    };
+    let line =
+        |n: u64| i64::try_from(n).map_err(|_| StoreError::InvalidAnchor(format!("line {n}")));
     let side = match side {
         Side::Left => "LEFT",
         Side::Right => "RIGHT",
     };
-    let line_start = if start == end { None } else { Some(line(start)?) };
+    let line_start = if start == end {
+        None
+    } else {
+        Some(line(start)?)
+    };
     Ok((Some(side), Some(line(end)?), line_start))
 }
 
@@ -200,10 +203,11 @@ impl Store {
     }
 
     async fn draft_exists(&self, id: DraftId) -> Result<bool, StoreError> {
-        let exists = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pending_comments WHERE id = ?1)")
-            .bind(id)
-            .fetch_one(&self.pool)
-            .await?;
+        let exists =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pending_comments WHERE id = ?1)")
+                .bind(id)
+                .fetch_one(&self.pool)
+                .await?;
         Ok(exists)
     }
 
@@ -221,12 +225,13 @@ impl Store {
 
     /// PR `number`'s pending comments, oldest first.
     pub async fn drafts(&self, repo: RepoId, number: u64) -> Result<Vec<Draft>, StoreError> {
-        let rows: Vec<DraftRow> =
-            sqlx::query_as(select_draft!("WHERE repo_id = ?1 AND number = ?2 ORDER BY id"))
-                .bind(repo)
-                .bind(pr_number(number)?)
-                .fetch_all(&self.pool)
-                .await?;
+        let rows: Vec<DraftRow> = sqlx::query_as(select_draft!(
+            "WHERE repo_id = ?1 AND number = ?2 ORDER BY id"
+        ))
+        .bind(repo)
+        .bind(pr_number(number)?)
+        .fetch_all(&self.pool)
+        .await?;
         rows.into_iter().map(Draft::try_from).collect()
     }
 }

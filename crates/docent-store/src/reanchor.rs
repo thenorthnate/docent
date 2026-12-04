@@ -65,5 +65,7 @@ fn moved(line: u64, changes: &[LineChange]) -> u64 {
     changes
         .iter()
         .filter(|change| change.old_start < line)
-        .fold(line, |line, change| line + change.new_lines - change.old_lines)
+        .fold(line, |line, change| {
+            line + change.new_lines - change.old_lines
+        })
 }

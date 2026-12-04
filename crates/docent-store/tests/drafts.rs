@@ -37,30 +37,58 @@ async fn drafts_are_listed_per_pr_oldest_first() {
         ..on_lines(1, 1, "Split this file?")
     };
 
-    store.create_draft(repo, 7, &on_lines(4, 4, "Typo")).await.expect("creates");
-    store.create_draft(repo, 8, &on_lines(1, 1, "Other PR")).await.expect("creates");
-    store.create_draft(repo, 7, &file_comment).await.expect("creates");
+    store
+        .create_draft(repo, 7, &on_lines(4, 4, "Typo"))
+        .await
+        .expect("creates");
+    store
+        .create_draft(repo, 8, &on_lines(1, 1, "Other PR"))
+        .await
+        .expect("creates");
+    store
+        .create_draft(repo, 7, &file_comment)
+        .await
+        .expect("creates");
 
     let drafts = store.drafts(repo, 7).await.expect("lists");
     let listed: Vec<_> = drafts.iter().map(|d| (d.anchor, d.body.as_str())).collect();
     assert_eq!(
         listed,
-        [(on_lines(4, 4, "").anchor, "Typo"), (Anchor::File, "Split this file?")]
+        [
+            (on_lines(4, 4, "").anchor, "Typo"),
+            (Anchor::File, "Split this file?")
+        ]
     );
-    assert!(drafts.iter().all(|d| d.head_sha == HEAD && !d.stale && d.kind.is_none()));
+    assert!(
+        drafts
+            .iter()
+            .all(|d| d.head_sha == HEAD && !d.stale && d.kind.is_none())
+    );
 }
 
 #[tokio::test]
 async fn editing_a_draft_changes_its_body_only() {
     let store = Store::open_in_memory().await.unwrap();
     let repo = watched(&store).await;
-    let draft = store.create_draft(repo, 7, &on_lines(4, 6, "Tpyo")).await.unwrap();
+    let draft = store
+        .create_draft(repo, 7, &on_lines(4, 6, "Tpyo"))
+        .await
+        .unwrap();
 
     let edited = store.edit_draft(draft.id, "Typo").await.expect("edits");
 
     assert_eq!(edited.body, "Typo");
-    assert_eq!(store.drafts(repo, 7).await.unwrap(), [edited.clone()]);
-    assert_eq!(Draft { body: "Tpyo".to_string(), ..edited }, draft);
+    assert_eq!(
+        store.drafts(repo, 7).await.unwrap(),
+        std::slice::from_ref(&edited)
+    );
+    assert_eq!(
+        Draft {
+            body: "Tpyo".to_string(),
+            ..edited
+        },
+        draft
+    );
 }
 
 #[tokio::test]
@@ -79,7 +107,10 @@ async fn drafts_survive_a_restart() {
     let (repo, draft) = {
         let store = Store::open(&path).await.expect("create");
         let repo = watched(&store).await;
-        let draft = store.create_draft(repo, 7, &on_lines(3, 5, "Why?")).await.unwrap();
+        let draft = store
+            .create_draft(repo, 7, &on_lines(3, 5, "Why?"))
+            .await
+            .unwrap();
         store.close().await;
         (repo, draft)
     };
@@ -95,7 +126,9 @@ async fn a_draft_needs_lines_that_exist_in_order() {
     let repo = watched(&store).await;
 
     for (start, end) in [(0, 0), (0, 3), (5, 4)] {
-        let result = store.create_draft(repo, 7, &on_lines(start, end, "Hm")).await;
+        let result = store
+            .create_draft(repo, 7, &on_lines(start, end, "Hm"))
+            .await;
         assert!(
             matches!(result, Err(StoreError::InvalidAnchor(_))),
             "lines {start} to {end}: {result:?}"
@@ -108,10 +141,15 @@ async fn a_draft_needs_lines_that_exist_in_order() {
 async fn reanchoring_moves_a_draft_to_the_new_head() {
     let store = Store::open_in_memory().await.unwrap();
     let repo = watched(&store).await;
-    let draft = store.create_draft(repo, 7, &on_lines(4, 6, "Why?")).await.unwrap();
+    let draft = store
+        .create_draft(repo, 7, &on_lines(4, 6, "Why?"))
+        .await
+        .unwrap();
     let moved = on_lines(6, 8, "").anchor;
 
-    let result = store.reanchor_draft(draft.id, HEAD, NEW_HEAD, Some(&moved)).await;
+    let result = store
+        .reanchor_draft(draft.id, HEAD, NEW_HEAD, Some(&moved))
+        .await;
 
     let expected = Draft {
         anchor: moved,
@@ -127,11 +165,17 @@ async fn reanchoring_moves_a_draft_to_the_new_head() {
 async fn a_draft_with_no_new_place_is_marked_stale() {
     let store = Store::open_in_memory().await.unwrap();
     let repo = watched(&store).await;
-    let draft = store.create_draft(repo, 7, &on_lines(4, 6, "Why?")).await.unwrap();
+    let draft = store
+        .create_draft(repo, 7, &on_lines(4, 6, "Why?"))
+        .await
+        .unwrap();
 
     let result = store.reanchor_draft(draft.id, HEAD, NEW_HEAD, None).await;
 
-    let expected = Draft { stale: true, ..draft };
+    let expected = Draft {
+        stale: true,
+        ..draft
+    };
     assert_eq!(result, Ok(Some(expected.clone())));
     assert_eq!(store.drafts(repo, 7).await.unwrap(), [expected]);
 }
@@ -140,11 +184,19 @@ async fn a_draft_with_no_new_place_is_marked_stale() {
 async fn placing_a_stale_draft_again_makes_it_current() {
     let store = Store::open_in_memory().await.unwrap();
     let repo = watched(&store).await;
-    let draft = store.create_draft(repo, 7, &on_lines(4, 6, "Why?")).await.unwrap();
-    store.reanchor_draft(draft.id, HEAD, NEW_HEAD, None).await.unwrap();
+    let draft = store
+        .create_draft(repo, 7, &on_lines(4, 6, "Why?"))
+        .await
+        .unwrap();
+    store
+        .reanchor_draft(draft.id, HEAD, NEW_HEAD, None)
+        .await
+        .unwrap();
 
     let placed = Anchor::File;
-    let result = store.reanchor_draft(draft.id, HEAD, NEW_HEAD, Some(&placed)).await;
+    let result = store
+        .reanchor_draft(draft.id, HEAD, NEW_HEAD, Some(&placed))
+        .await;
 
     let expected = Draft {
         anchor: placed,
@@ -158,8 +210,14 @@ async fn placing_a_stale_draft_again_makes_it_current() {
 async fn a_draft_that_changed_since_it_was_read_is_left_alone() {
     let store = Store::open_in_memory().await.unwrap();
     let repo = watched(&store).await;
-    let draft = store.create_draft(repo, 7, &on_lines(4, 6, "Why?")).await.unwrap();
-    store.reanchor_draft(draft.id, HEAD, NEW_HEAD, Some(&draft.anchor)).await.unwrap();
+    let draft = store
+        .create_draft(repo, 7, &on_lines(4, 6, "Why?"))
+        .await
+        .unwrap();
+    store
+        .reanchor_draft(draft.id, HEAD, NEW_HEAD, Some(&draft.anchor))
+        .await
+        .unwrap();
     let current = store.drafts(repo, 7).await.unwrap();
 
     for anchor in [None, Some(&Anchor::File)] {
@@ -182,8 +240,14 @@ async fn reanchoring_a_draft_that_is_gone_fails() {
 async fn a_deleted_draft_is_no_longer_listed() {
     let store = Store::open_in_memory().await.unwrap();
     let repo = watched(&store).await;
-    let dropped = store.create_draft(repo, 7, &on_lines(1, 1, "Drop")).await.unwrap();
-    let kept = store.create_draft(repo, 7, &on_lines(2, 2, "Keep")).await.unwrap();
+    let dropped = store
+        .create_draft(repo, 7, &on_lines(1, 1, "Drop"))
+        .await
+        .unwrap();
+    let kept = store
+        .create_draft(repo, 7, &on_lines(2, 2, "Keep"))
+        .await
+        .unwrap();
 
     store.delete_draft(dropped.id).await.expect("deletes");
 
