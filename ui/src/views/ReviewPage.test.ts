@@ -318,7 +318,7 @@ describe("ReviewPage worktree", () => {
     await status.findAll("button").find((b) => b.text() === "Clone")!.trigger("click");
     await flushPromises();
 
-    const opening = calls.map((c) => c.cmd).filter((cmd) => cmd !== "changed_files" && cmd !== "viewed_files");
+    const opening = calls.map((c) => c.cmd).filter((cmd) => !["changed_files", "viewed_files", "review_threads"].includes(cmd));
     expect(opening).toEqual(["open_pr_worktree", "clone_repo", "open_pr_worktree"]);
     expect(status.text()).toContain("Worktree ready at ccccccc");
   });

@@ -178,7 +178,7 @@ describe("review threads", () => {
     await select(0);
 
     const outdated = panel().get("[data-testid=outdated]");
-    const items = outdated.findAll("li");
+    const items = outdated.findAll("[data-testid=outdated-thread]");
     expect(items.map((item) => item.get("[data-testid=outdated-place]").text())).toEqual(["src/greet.rs, line 4", "src/gone.rs, line 7"]);
     expect(items[0].get("pre").text()).toContain("-c");
     expect(items[0].text()).toContain("Was on c.");
