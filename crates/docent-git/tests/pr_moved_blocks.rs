@@ -149,3 +149,30 @@ fn a_large_pr_is_matched_quickly() {
     );
     assert!(took < Duration::from_secs(2), "took {took:?}");
 }
+
+#[test]
+fn a_block_moved_within_its_file_and_added_to_another_moves_within() {
+    // `greet` leaves the top of the first file for its end, and is also
+    // added to the second: the first file comes first, so it moves within.
+    let old = format!("{GREET}{MAIN}");
+    let new = format!("{MAIN}{GREET}");
+    let within = [hunk(1, 3, 0, 0), hunk(4, 0, 2, 3)];
+    let added = [hunk(0, 0, 1, 3)];
+    let files = [
+        FileSides {
+            old: &old,
+            new: &new,
+            hunks: &within,
+        },
+        FileSides {
+            old: "",
+            new: GREET,
+            hunks: &added,
+        },
+    ];
+
+    assert_eq!(
+        pr_moved_blocks(&files),
+        [mv((0, 1, 3), (0, 2, 3), MoveKind::Exact)]
+    );
+}
