@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use docent_git::{
-    ChangedFile, DiffOptions, FileDiff, FileStatus, Git, GitError, Hunk, LineCounts,
-    PrWorktreePath, WorktreesRoot,
+    ChangedFile, DiffOptions, FileDiff, FileStatus, Git, GitError, Hunk, LineCounts, LineRange,
+    MoveKind, MovedBlock, PrWorktreePath, WorktreesRoot, moved_blocks,
 };
 
 fn git() -> Git {
@@ -385,6 +385,46 @@ fn text(diff: FileDiff) -> (String, String, Vec<Hunk>) {
         FileDiff::Text { old, new, hunks } => (old, new, hunks),
         other => panic!("expected a text diff, got {other:?}"),
     }
+}
+
+/// Moved-block detection fed the hunks git really gives (PLAN §5.14): a
+/// function moved past the rest of the file, and another re-indented into a
+/// module.
+#[tokio::test]
+async fn moved_blocks_are_found_in_gits_own_hunks() {
+    let greet = "fn greet(name: &str) {\n    println!(\"hello, {name}\");\n}\n";
+    let total = "fn total(items: &[u32]) -> u32 {\n    items.iter().sum()\n}\n";
+    let rest = "fn a() {}\nfn b() {}\nfn c() {}\nfn d() {}\nfn e() {}\nfn f() {}\n";
+    let old = format!("{greet}{total}{rest}mod maths {{\n}}\n");
+    let indented = total.replace('\n', "\n    ");
+    let new = format!("{rest}{greet}mod maths {{\n    {}}}\n", indented.trim_end());
+    let f = Fixture::new(&[("lib.rs", old.as_bytes())]);
+    f.write("lib.rs", new.as_bytes());
+    let head = f.open_pr().await;
+    let files = f.listed(&f.main(), &head).await.expect("lists");
+
+    let (old, new, hunks) = text(f.diff(&files[0]).await.expect("diffs"));
+
+    // Git matches each block's closing `}` with another one that stays, so
+    // the moves are the two lines above it.
+    assert_eq!(
+        moved_blocks(&old, &new, &hunks),
+        [
+            MovedBlock {
+                old: LineRange { start: 1, lines: 2 },
+                new: LineRange { start: 7, lines: 2 },
+                kind: MoveKind::Exact,
+            },
+            MovedBlock {
+                old: LineRange { start: 4, lines: 2 },
+                new: LineRange {
+                    start: 11,
+                    lines: 2
+                },
+                kind: MoveKind::WithChanges,
+            },
+        ]
+    );
 }
 
 #[tokio::test]
