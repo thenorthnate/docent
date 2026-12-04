@@ -58,4 +58,47 @@ describe("code blocks", () => {
     expect(tokenClasses(root)).toContain("tok-keyword");
     expect(tokenClasses(root)).toContain("tok-variableName tok-definition");
   });
+
+  it.each([
+    ["ts", "const x = 1;"],
+    ["rs", "fn main() {}"],
+    ["sh", "echo 'hi'"],
+    ["Python title=\"x.py\"", "def f(): pass"],
+  ])("finds the language for the info string %s", async (info, code) => {
+    const source = `\`\`\`${info}\n${code}\n\`\`\``;
+    await loadCodeLanguages(source);
+
+    const root = parse(renderMarkdown(source));
+
+    expect(tokenClasses(root).some((name) => name.startsWith("tok-"))).toBe(true);
+    expect(root.querySelector("pre code")?.textContent).toBe(`${code}\n`);
+  });
+
+  it.each([
+    ["an unknown language", "```nosuchlang\nfn main() {}\n```"],
+    ["no language", "```\nfn main() {}\n```"],
+    ["an indented block", "    fn main() {}"],
+  ])("shows a block with %s plain", async (_, source) => {
+    expect(await loadCodeLanguages(source)).toBe(false);
+
+    const root = parse(renderMarkdown(source));
+
+    expect(root.querySelector("pre code")?.textContent).toBe("fn main() {}\n");
+    expect(root.querySelector("pre code span")).toBeNull();
+  });
+
+  it("reports whether loading brought in a grammar", async () => {
+    const source = "```css\na { color: red }\n```";
+    expect(await loadCodeLanguages(source)).toBe(true);
+    expect(await loadCodeLanguages(source)).toBe(false);
+  });
+
+  it("shows a block over the diff's size limit plain", async () => {
+    const source = "```rust\n" + "fn main() {}\n".repeat(20_001) + "```";
+    await loadCodeLanguages(source);
+
+    const root = parse(renderMarkdown(source));
+
+    expect(root.querySelector("pre code span")).toBeNull();
+  });
 });
