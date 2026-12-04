@@ -9,7 +9,7 @@
 import { type App, createApp } from "vue";
 import { type Extension, Text } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType } from "@codemirror/view";
-import ReviewThreadCard from "@/components/ReviewThread.vue";
+import ReviewThreadCard from "@/components/ReviewThreadCard.vue";
 import { span } from "@/lib/gitChunks";
 import type { Hunk, ReviewThread } from "@/lib/review";
 
@@ -28,9 +28,14 @@ export function sideText(doc: string): Text {
   return Text.of(doc.split("\n"));
 }
 
+/** Whether a document of `lines` lines has line `line`, counted from 1. */
+export function hasLine(lines: number, line: number): boolean {
+  return Number.isInteger(line) && line >= 1 && line <= lines;
+}
+
 /** Under line `line` of `doc`, or `null` when `doc` has no such line. */
 function underLine(thread: ReviewThread, doc: Text, line: number): Placed | null {
-  if (!Number.isInteger(line) || line < 1 || line > doc.lines) return null;
+  if (!hasLine(doc.lines, line)) return null;
   return { thread, at: doc.line(line).to, side: UNDER_LINE };
 }
 
@@ -44,7 +49,7 @@ export function placeUnified(threads: readonly ReviewThread[], old: Text, doc: T
   return threads.flatMap((thread) => {
     const line = thread.line ?? 0;
     if (thread.side === "right") return underLine(thread, doc, line) ?? [];
-    if (line < 1 || line > old.lines) return [];
+    if (!hasLine(old.lines, line)) return [];
     const deleted = hunks.find((hunk) => hunk.old_start <= line && line < hunk.old_start + hunk.old_lines);
     if (deleted) return { thread, at: span(doc, deleted.new_start, deleted.new_lines)[0], side: UNDER_DELETED_CHUNK };
     // An unchanged line moves by the lines each earlier hunk added or removed.

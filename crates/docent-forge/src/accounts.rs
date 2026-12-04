@@ -210,8 +210,6 @@ impl Accounts {
         }
     }
 
-    /// The account and token for `host`, if it is connected. The token is
-    /// shared, so no lock is held across an API call.
     /// Runs `fetch` for PR `number` in `repo` on connected `host`, with the
     /// request timeout. A 404 means the PR isn't there, or the token can't
     /// see it.
@@ -245,6 +243,8 @@ impl Accounts {
         }
     }
 
+    /// The account and token for `host`, if it is connected. The token is
+    /// shared, so no lock is held across an API call.
     fn connected(&self, host: &Host) -> Result<(AccountSummary, Arc<Token>), RepoError> {
         let by_host = self.lock();
         let Some(Connection::Connected(account)) = by_host.get(host) else {
