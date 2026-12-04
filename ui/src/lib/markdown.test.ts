@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { renderMarkdown } from "./markdown";
+import { loadCodeLanguages, renderMarkdown } from "./markdown";
 
 /** `html` parsed into a detached element, as the browser would build it. */
 function parse(html: string): HTMLElement {
@@ -39,5 +39,23 @@ describe("renderMarkdown", () => {
     const hrefs = [...root.querySelectorAll("a")].map((a) => a.getAttribute("href"));
     expect(hrefs).toEqual(["https://docs.test/a", "https://bare.test"]);
     expect(root.querySelector("img")?.getAttribute("src")).toBe("https://img.test/l.png");
+  });
+});
+
+/** The `tok-*` classes on a rendered code block's spans, in order. */
+function tokenClasses(root: HTMLElement): string[] {
+  return [...root.querySelectorAll("pre code span")].map((span) => span.className);
+}
+
+describe("code blocks", () => {
+  it("highlights a fenced block in a known language once its grammar loads", async () => {
+    const source = "```rust\nfn main() {}\n```";
+    await loadCodeLanguages(source);
+
+    const root = parse(renderMarkdown(source));
+
+    expect(root.querySelector("pre code")?.textContent).toBe("fn main() {}\n");
+    expect(tokenClasses(root)).toContain("tok-keyword");
+    expect(tokenClasses(root)).toContain("tok-variableName tok-definition");
   });
 });

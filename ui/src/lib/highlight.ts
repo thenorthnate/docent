@@ -56,3 +56,14 @@ export async function diffHighlighting(path: string, oldText: string, newText: s
   const support = await language.load().catch(() => null);
   return support ? { extension: [support, syntaxHighlighting(classHighlighter)], tooLarge: false } : PLAIN;
 }
+
+/**
+ * The language for a Markdown code block whose info string is `info`, by its
+ * first word as a language name or alias (`rust`, `js`) and then as an
+ * extension (`rs`), or `null` to show it plain.
+ */
+export function languageForFence(info: string): LanguageDescription | null {
+  const name = info.trim().split(/\s+/, 1)[0] ?? "";
+  if (!name) return null;
+  return LanguageDescription.matchLanguageName(languages, name) ?? languageFor(`code.${name}`);
+}
