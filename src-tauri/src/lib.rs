@@ -21,7 +21,9 @@ use std::time::Duration;
 use clone::CloneUpdate;
 use command_error::CommandError;
 use data_folder::{DataAndStorage, DataFolder, SystemDirs};
-use docent_forge::{AccountSummary, Accounts, GhCli, PullOverview, Section, SectionPulls};
+use docent_forge::{
+    AccountSummary, Accounts, GhCli, PullOverview, PullThreads, Section, SectionPulls,
+};
 use docent_git::{ChangedFile, DiffOptions, FileDiff, Git};
 use docent_store::{OpenReview, RepoId, Store, ViewedFile, WatchedRepo};
 use tauri::ipc::Channel;
@@ -384,6 +386,21 @@ async fn pull_overview(
     review::pull_overview(accounts, &store, &host, &owner, &repo, number).await
 }
 
+/// The review threads on PR `number` in `owner/repo` on `host`, for showing
+/// them in the diff. Watched repos only.
+#[tauri::command]
+async fn review_threads(
+    host: String,
+    owner: String,
+    repo: String,
+    number: u64,
+    state: State<'_, AppState>,
+    store: State<'_, Store>,
+) -> Result<PullThreads, CommandError> {
+    let accounts = state.accounts(&store).await;
+    review::review_threads(accounts, &store, &host, &owner, &repo, number).await
+}
+
 /// The app version, shown in the UI so a bug report can name it.
 ///
 /// `env!` reads `CARGO_PKG_VERSION` at compile time. Cargo sets it from the
@@ -434,6 +451,7 @@ pub fn run() {
             list_watched_repos,
             open_pr_worktree,
             pull_overview,
+            review_threads,
             remove_closed_worktrees,
             reveal_data_folder,
             set_file_viewed,

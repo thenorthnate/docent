@@ -1,23 +1,21 @@
-//! The review page: a PR's overview, for watched repos only.
+//! The review page: a PR's overview and review threads, for watched repos only.
 
 use docent_forge::github::RepoName;
-use docent_forge::{Forge, PullOverview};
-use docent_store::Store;
+use docent_forge::{Forge, PullOverview, PullThreads};
+use docent_store::{Store, WatchedRepo};
 
 use crate::command_error::CommandError;
 use crate::inbox::find_watched;
 
-/// The overview of PR `number` in `owner/repo` on `host`. The names come
-/// from the page's URL, so they're parsed like typed input, and a repo that
-/// isn't watched is refused before the forge is asked, as in the inbox.
-pub async fn pull_overview(
-    forge: &impl Forge,
+/// A watched repo's name, parsed from `owner/repo` like typed input, since
+/// the names come from the page's URL. A repo that isn't watched is refused,
+/// as in the inbox, so the forge is never asked about it.
+async fn watched_repo(
     store: &Store,
     host: &str,
     owner: &str,
     repo: &str,
-    number: u64,
-) -> Result<PullOverview, CommandError> {
+) -> Result<(RepoName, WatchedRepo), CommandError> {
     let name = RepoName::parse(&format!("{owner}/{repo}"))?;
     let watched = store.watched_repos().await?;
     let Some(repo) = find_watched(&watched, host, name.owner(), name.name()) else {
@@ -28,6 +26,20 @@ pub async fn pull_overview(
             ),
         });
     };
+    let repo = repo.clone();
+    Ok((name, repo))
+}
+
+/// The overview of PR `number` in `owner/repo` on `host`, a watched repo.
+pub async fn pull_overview(
+    forge: &impl Forge,
+    store: &Store,
+    host: &str,
+    owner: &str,
+    repo: &str,
+    number: u64,
+) -> Result<PullOverview, CommandError> {
+    let (name, repo) = watched_repo(store, host, owner, repo).await?;
     let overview = forge.pull_overview(host, &name, number).await?;
     // Only Open reviews needs it, so the overview shows even if it can't be kept.
     if let Err(err) = store
@@ -39,10 +51,23 @@ pub async fn pull_overview(
     Ok(overview)
 }
 
+/// The review threads on PR `number` in `owner/repo` on `host`, a watched repo.
+pub async fn review_threads(
+    forge: &impl Forge,
+    store: &Store,
+    host: &str,
+    owner: &str,
+    repo: &str,
+    number: u64,
+) -> Result<PullThreads, CommandError> {
+    let (name, _) = watched_repo(store, host, owner, repo).await?;
+    Ok(forge.review_threads(host, &name, number).await?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use docent_forge::{CiStatus, FakeForge};
+    use docent_forge::{CiStatus, FakeForge, PullThreads};
     use docent_store::NewRepo;
 
     async fn watching(host: &str, owner: &str, name: &str) -> Store {
@@ -144,6 +169,45 @@ mod tests {
 
         assert_eq!(err.kind, "invalid_name");
         assert_eq!(forge.overviews_asked(), Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn a_watched_repos_threads_are_fetched_from_the_forge() {
+        let store = watching("github.com", "octocat", "Hello-World").await;
+        let forge = FakeForge::with_threads(PullThreads::default());
+
+        let found = review_threads(&forge, &store, "github.com", "OctoCat", "hello-world", 1347)
+            .await
+            .unwrap();
+
+        assert_eq!(found, PullThreads::default());
+        assert_eq!(
+            forge.threads_asked(),
+            vec!["github.com/OctoCat/hello-world#1347"]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unwatched_repos_threads_are_refused_without_asking_the_forge() {
+        let store = watching("github.com", "octocat", "Hello-World").await;
+        let forge = FakeForge::with_threads(PullThreads::default());
+
+        for (host, owner, repo) in [
+            ("github.com", "octocat", "Spoon-Knife"),
+            ("ghe.corp.test", "octocat", "Hello-World"),
+            ("github.com", "..", "Hello-World"),
+        ] {
+            let err = review_threads(&forge, &store, host, owner, repo, 1347)
+                .await
+                .unwrap_err();
+
+            assert!(
+                ["not_watched", "invalid_name"].contains(&err.kind),
+                "{host}/{owner}/{repo}: {}",
+                err.kind
+            );
+        }
+        assert_eq!(forge.threads_asked(), Vec::<String>::new());
     }
 
     #[tokio::test]
