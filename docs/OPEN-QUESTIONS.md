@@ -251,6 +251,7 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | Comment kind | Stays in M4 with steering. `pending_comments.kind` is nullable from the start, so M4 needs no migration |
 | Syntax highlighting | Lezer grammars (`@codemirror/language-data`) for both the diff and Markdown code blocks, replacing Shiki, so there's one engine and one theme. A side over 1 MiB or 20,000 lines shows plain |
 | Moved code | Detection and display move from M4 to M1.5, using git's `--color-moved` threshold of 20 alphanumeric characters; a re-indented block counts as moved with changes. Leaving moved lines out of lens prompts moves to M3 |
+| Moved code matching | Beyond git: a block runs on across up to 2 edited, added or dropped lines on either side (moved with changes; those lines don't count towards the 20), and lines removed and added in the same hunk are never a move, so an in-place re-indent or a final newline added isn't shown as moved from the line beside it. Indentation may change line by line, which git's `allow-indentation-change` doesn't allow |
 | Viewed files | A local checkbox, stored per PR, path and head blob ID, so a changed file is unticked. Counters for files and lines viewed. Sync with GitHub stays in M5 |
 | Collapse unchanged | A toggle in the diff toolbar, collapsed by default with 3 context lines, remembered across restarts |
 | Settings layout | One drawer tab and route per section: Accounts, Repositories, Appearance, Data & storage |
