@@ -3,10 +3,12 @@
 //! Queries are plain SQL checked at runtime, so building needs no database.
 //! The schema lives in `migrations/`, which run every time a store opens.
 
+mod drafts;
 mod reanchor;
 
 use std::path::Path;
 
+pub use drafts::{Draft, DraftId, NewDraft};
 pub use reanchor::{Anchor, LineChange, Side, reanchor};
 
 use sqlx::SqlitePool;
@@ -92,6 +94,10 @@ pub enum StoreError {
     RepoNotFound(RepoId),
     #[error("{0} isn't watched. Watch it in Settings → Repositories to review its PRs.")]
     NotWatched(String),
+    #[error("That pending comment is gone.")]
+    DraftNotFound(crate::DraftId),
+    #[error("A comment can't go on {0}.")]
+    InvalidAnchor(String),
     #[error("Docent's database failed: {0}")]
     Database(String),
 }
@@ -103,6 +109,8 @@ impl StoreError {
             Self::AlreadyWatched(_) => "already_watched",
             Self::RepoNotFound(_) => "repo_not_found",
             Self::NotWatched(_) => "not_watched",
+            Self::DraftNotFound(_) => "draft_not_found",
+            Self::InvalidAnchor(_) => "invalid_anchor",
             Self::Database(_) => "database",
         }
     }
