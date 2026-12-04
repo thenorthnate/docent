@@ -161,7 +161,7 @@
 }
 /*
  * Syntax colours for @lezer/highlight's classHighlighter, in the diff viewer
- * and (from #87) Markdown code blocks. They follow the theme through the
+ * and Markdown code blocks. They follow the theme through the
  * --syntax-* variables above.
  */
 @layer components {
