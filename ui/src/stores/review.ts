@@ -2,7 +2,9 @@ import { defineStore } from "pinia";
 import { computed, ref, shallowRef } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { messageOf } from "@/lib/ipc";
+import { fileTreeRows } from "@/lib/fileTree";
 import type { ChangedFile } from "@/lib/review";
+import { type ViewedFile, type ViewedState, viewedState } from "@/lib/viewed";
 
 /** The PR being reviewed, and the commits its diff compares. */
 export type PullRange = {
@@ -14,7 +16,7 @@ export type PullRange = {
   head_sha: string;
 };
 
-/** The open PR's changed files, and the one being viewed. */
+/** The open PR's changed files, the one being viewed, and those ticked Viewed. */
 export const useReviewStore = defineStore("review", () => {
   const range = ref<PullRange | null>(null);
   /** `null` until they've loaded. */
@@ -34,20 +36,45 @@ export const useReviewStore = defineStore("review", () => {
     return files.value?.find(same) ?? null;
   });
 
+  /** Each ticked path's head-side blob when it was ticked. */
+  const viewed = shallowRef<ReadonlyMap<string, string | null>>(new Map());
+  /** Why the last tick or untick could not be saved. */
+  const viewedError = ref<string | null>(null);
+
+  /** Paths whose tick or untick is being saved. */
+  const saving = new Set<string>();
+
   /** Counts loads, so only the latest one started may write its answer. */
   let latest = 0;
+
+  function prOf(at: PullRange) {
+    return { host: at.host, owner: at.owner, repo: at.repo, number: at.number };
+  }
 
   /** Reads the files in the current range. */
   async function load() {
     const id = ++latest;
     files.value = null;
     error.value = null;
+    viewedError.value = null;
+    viewed.value = new Map();
     if (!range.value) return;
+    // The ticks load on their own, so failing to read them still shows the files.
+    void loadViewed(id, range.value);
     try {
       const found = await invoke<ChangedFile[]>("changed_files", { range: range.value });
       if (id === latest) files.value = found;
     } catch (err) {
       if (id === latest) error.value = messageOf(err);
+    }
+  }
+
+  async function loadViewed(id: number, at: PullRange) {
+    try {
+      const ticked = await invoke<ViewedFile[]>("viewed_files", { pr: prOf(at) });
+      if (id === latest) viewed.value = new Map(ticked.map((file) => [file.path, file.blob_id]));
+    } catch (err) {
+      if (id === latest) viewedError.value = messageOf(err);
     }
   }
 
@@ -62,5 +89,47 @@ export const useReviewStore = defineStore("review", () => {
     current.value = file;
   }
 
-  return { range, files, error, currentFile, load, show, select };
+  function stateOf(file: ChangedFile): ViewedState {
+    return viewedState(file, viewed.value);
+  }
+
+  /**
+   * Ticks `file` Viewed at its head-side blob, or unticks it if it is viewed.
+   * Ticking the current file moves on to the next unviewed one in the tree.
+   */
+  async function toggleViewed(file: ChangedFile) {
+    const at = range.value;
+    // A second toggle before the first is saved would save the same tick twice.
+    if (!at || saving.has(file.path)) return;
+    const tick = stateOf(file) !== "viewed";
+    viewedError.value = null;
+    saving.add(file.path);
+    try {
+      await invoke("set_file_viewed", { pr: prOf(at), path: file.path, blob: file.new_blob, viewed: tick });
+    } catch (err) {
+      if (range.value === at) viewedError.value = messageOf(err);
+      return;
+    } finally {
+      saving.delete(file.path);
+    }
+    if (range.value !== at) return;
+    const next = new Map(viewed.value);
+    if (tick) next.set(file.path, file.new_blob);
+    else next.delete(file.path);
+    viewed.value = next;
+    if (tick && file === currentFile.value) {
+      const following = nextUnviewed(file);
+      if (following) current.value = following;
+    }
+  }
+
+  /** The first unviewed file after `file` in tree order, wrapping round to the top. */
+  function nextUnviewed(file: ChangedFile): ChangedFile | null {
+    const inTree = fileTreeRows(files.value ?? []).flatMap((row) => (row.file ? [row.file] : []));
+    const at = inTree.indexOf(file);
+    const after = [...inTree.slice(at + 1), ...inTree.slice(0, at)];
+    return after.find((other) => stateOf(other) !== "viewed") ?? null;
+  }
+
+  return { range, files, error, currentFile, viewed, viewedError, load, show, select, stateOf, toggleViewed };
 });

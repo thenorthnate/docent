@@ -6,6 +6,7 @@ import { createMemoryHistory } from "vue-router";
 import App from "@/App.vue";
 import { createAppRouter } from "@/router";
 import type { ChangedFile, OpenReview } from "@/lib/review";
+import type { ViewedFile } from "@/lib/viewed";
 import { useReviewStore } from "@/stores/review";
 
 const BASE = "b".repeat(40);
@@ -35,6 +36,7 @@ async function mountApp(path: string, files: Answer = () => FILES, others: Recor
     list_watched_repos: () => [],
     list_open_reviews: () => [],
     open_pr_worktree: () => ({ status: "ready", path: "/w", head_sha: HEAD }),
+    viewed_files: () => [],
     pull_overview: () => ({
       title: "Fix",
       author: "mona",
@@ -171,6 +173,152 @@ describe("ReviewDrawer", () => {
 
     expect(asked).toHaveLength(1);
     expect(drawer().find("#changed-files-heading").exists()).toBe(false);
+  });
+});
+
+/** A fake core that keeps Viewed ticks, as `viewed_files` lists them, and records each `set_file_viewed`. */
+function viewedCore(ticked: ViewedFile[]) {
+  const saved: Args[] = [];
+  const others: Record<string, Answer> = {
+    viewed_files: () => ticked,
+    set_file_viewed: (args) => void saved.push(args),
+  };
+  return { saved, others };
+}
+
+const PR = { host: "github.com", owner: "octocat", repo: "Hello-World", number: 1347 };
+
+type Drawer = Awaited<ReturnType<typeof mountApp>>["drawer"];
+
+describe("Viewed", () => {
+  const rowOf = (drawer: Drawer, name: string) =>
+    drawer()
+      .findAll("li")
+      .find((li) => li.find("[data-testid=file-name]").exists() && li.get("[data-testid=file-name]").text() === name)!;
+  const box = (drawer: Drawer, name: string) =>
+    rowOf(drawer, name).get<HTMLInputElement>("input[type=checkbox]");
+
+  it("ticks files viewed at their head blob, and unticks one that changed since", async () => {
+    const { others } = viewedCore([
+      { path: "src/main.ts", blob_id: B4 },
+      { path: "gone.txt", blob_id: null },
+      { path: "src/new.ts", blob_id: B1 },
+    ]);
+    const { drawer } = await mountApp(PR_PATH, undefined, others);
+
+    expect(box(drawer, "main.ts").element.checked).toBe(true);
+    expect(box(drawer, "gone.txt").element.checked).toBe(true);
+    expect(box(drawer, "new.ts").element.checked).toBe(false);
+    expect(rowOf(drawer, "new.ts").text()).toContain("changed since viewed");
+    expect(rowOf(drawer, "main.ts").text()).not.toContain("changed since viewed");
+    expect(rowOf(drawer, "main.ts").attributes("data-viewed")).toBe("viewed");
+    expect(drawer().get("[data-testid=viewed-summary]").text()).toBe("2 / 4 files viewed · 19 / 21 lines viewed");
+  });
+
+  it("saves a tick with the file's head blob and counts it", async () => {
+    const { saved, others } = viewedCore([]);
+    const { drawer } = await mountApp(PR_PATH, undefined, others);
+
+    await box(drawer, "main.ts").setValue(true);
+    await flushPromises();
+    await box(drawer, "gone.txt").setValue(true);
+    await flushPromises();
+    await box(drawer, "main.ts").setValue(false);
+    await flushPromises();
+
+    expect(saved).toEqual([
+      { pr: PR, path: "src/main.ts", blob: B4, viewed: true },
+      { pr: PR, path: "gone.txt", blob: null, viewed: true },
+      { pr: PR, path: "src/main.ts", blob: B4, viewed: false },
+    ]);
+    expect(box(drawer, "main.ts").element.checked).toBe(false);
+    expect(drawer().get("[data-testid=viewed-summary]").text()).toBe("1 / 4 files viewed · 3 / 21 lines viewed");
+  });
+
+  it("moves on to the next unviewed file in the tree when the current one is ticked", async () => {
+    const { others } = viewedCore([{ path: "gone.txt", blob_id: null }]);
+    const { drawer, store } = await mountApp(PR_PATH, undefined, others);
+    store.select(FILES[3]);
+
+    await box(drawer, "new.ts").setValue(true);
+    await flushPromises();
+    expect(store.currentFile?.path).toBe("logo.png");
+
+    await box(drawer, "main.ts").setValue(true);
+    await flushPromises();
+    expect(store.currentFile?.path).toBe("logo.png");
+  });
+
+  it("toggles the current file with v, but not while typing", async () => {
+    const { saved, others } = viewedCore([]);
+    const { drawer, store } = await mountApp(PR_PATH, undefined, others);
+    store.select(FILES[2]);
+    await flushPromises();
+    const input = document.createElement("input");
+    document.body.append(input);
+
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "v", bubbles: true }));
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "v", metaKey: true, bubbles: true }));
+    await flushPromises();
+    expect(saved).toEqual([]);
+
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "v", bubbles: true }));
+    await flushPromises();
+
+    expect(saved).toEqual([{ pr: PR, path: "src/main.ts", blob: B4, viewed: true }]);
+    expect(box(drawer, "main.ts").element.checked).toBe(true);
+    input.remove();
+  });
+
+  it("ignores a second toggle while the first is still saving", async () => {
+    const { saved, others } = viewedCore([]);
+    const { store } = await mountApp(PR_PATH, undefined, others);
+    store.select(FILES[2]);
+    await flushPromises();
+
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "v", bubbles: true }));
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "v", bubbles: true }));
+    await flushPromises();
+
+    expect(saved).toHaveLength(1);
+  });
+
+  it("still toggles with v after a Viewed checkbox was clicked", async () => {
+    const { saved, others } = viewedCore([]);
+    const { drawer, store } = await mountApp(PR_PATH, undefined, others);
+    store.select(FILES[2]);
+    await flushPromises();
+
+    box(drawer, "gone.txt").element.dispatchEvent(new KeyboardEvent("keydown", { key: "v", bubbles: true }));
+    await flushPromises();
+
+    expect(saved).toEqual([{ pr: PR, path: "src/main.ts", blob: B4, viewed: true }]);
+  });
+
+  it("lists the files even if their Viewed ticks can't be read", async () => {
+    const { drawer } = await mountApp(PR_PATH, undefined, {
+      viewed_files: () => {
+        throw { kind: "database", message: "Docent's database failed: locked" };
+      },
+    });
+
+    expect(drawer().findAll("[data-testid=file-name]")).toHaveLength(4);
+    expect(drawer().get("[role=alert]").text()).toBe("Docent's database failed: locked");
+    expect(drawer().get("[data-testid=viewed-summary]").text()).toBe("0 / 4 files viewed · 0 / 21 lines viewed");
+  });
+
+  it("shows why a tick could not be saved, and leaves the box as it was", async () => {
+    const { drawer } = await mountApp(PR_PATH, undefined, {
+      set_file_viewed: () => {
+        throw { kind: "database", message: "Docent's database failed: locked" };
+      },
+    });
+
+    await box(drawer, "main.ts").setValue(true);
+    await flushPromises();
+
+    expect(drawer().get("[role=alert]").text()).toBe("Docent's database failed: locked");
+    expect(box(drawer, "main.ts").element.checked).toBe(false);
   });
 });
 

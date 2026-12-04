@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import { invoke } from "@tauri-apps/api/core";
 import DiffViewer from "@/components/DiffViewer.vue";
@@ -43,6 +43,22 @@ watch(
     if (file) tab.value = "changes";
   },
 );
+
+/** Fields that take typed text, where `v` is a letter. A focused checkbox or radio isn't one. */
+const TEXT_FIELDS = "textarea, select, input:not([type=checkbox], [type=radio], [type=button], [type=submit])";
+
+/** `v` ticks or unticks the current file Viewed, unless a field has the keyboard or a shortcut is meant. */
+function onKeydown(event: KeyboardEvent) {
+  if (event.key !== "v" || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
+  const target = event.target;
+  if (target instanceof HTMLElement && (target.isContentEditable || target.closest(TEXT_FIELDS))) return;
+  const file = review.currentFile;
+  if (!file) return;
+  event.preventDefault();
+  void review.toggleViewed(file);
+}
+onMounted(() => window.addEventListener("keydown", onKeydown));
+onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
 
 // Keyed on the PR itself, so a route change that keeps the same PR doesn't refetch.
 watch(
