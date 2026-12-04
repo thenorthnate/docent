@@ -118,3 +118,76 @@ async fn threads_carry_their_place_state_and_comments() {
         }
     );
 }
+
+#[tokio::test]
+async fn many_threads_are_marked_truncated_and_unreadable_ones_skipped() {
+    let api = github_for(TOKEN, "octocat").await;
+    let comment = serde_json::json!({
+        "author": { "login": "mona" }, "body": "Hm.", "createdAt": "2026-11-12T09:00:00Z",
+        "diffHunk": "@@ -1 +1 @@\n-a\n+b",
+    });
+    let body = serde_json::json!({ "data": { "repository": { "pullRequest": { "reviewThreads": {
+        "pageInfo": { "hasNextPage": true },
+        "nodes": [
+            // A side and subject GitHub might add later read as the head and a line.
+            { "path": "a.rs", "diffSide": "MIDDLE", "line": 1, "startLine": null,
+              "originalLine": 1, "subjectType": "SYMBOL", "isResolved": false,
+              "comments": { "nodes": [comment] } },
+            // No comments left to show.
+            { "path": "b.rs", "diffSide": "RIGHT", "line": 1, "startLine": null,
+              "originalLine": 1, "subjectType": "LINE", "isResolved": false,
+              "comments": { "nodes": [] } },
+            {},
+        ],
+    } } } } });
+    threads_answer(&api, "/graphql", ok(&body.to_string())).await;
+
+    let found = threads(&api).await.unwrap();
+
+    assert!(found.truncated);
+    let read: Vec<_> = found
+        .threads
+        .iter()
+        .map(|thread| (thread.path.as_str(), thread.side, thread.subject))
+        .collect();
+    assert_eq!(read, vec![("a.rs", DiffSide::Right, ThreadSubject::Line)]);
+}
+
+#[tokio::test]
+async fn a_pr_github_does_not_show_is_not_found() {
+    let api = github_for(TOKEN, "octocat").await;
+    let body = serde_json::json!({ "data": { "repository": { "pullRequest": null } } });
+    threads_answer(&api, "/graphql", ok(&body.to_string())).await;
+
+    let err = threads(&api).await.unwrap_err();
+
+    assert_eq!(err.kind(), "pull_not_found");
+}
+
+#[tokio::test]
+async fn a_failed_query_is_an_error_without_githubs_message() {
+    let api = github_for(TOKEN, "octocat").await;
+    let body = r#"{ "data": null, "errors": [{ "message": "<script>alert(1)</script>" }] }"#;
+    threads_answer(&api, "/graphql", ok(body)).await;
+
+    let err = threads(&api).await.unwrap_err();
+
+    assert_eq!(err.kind(), "unreachable");
+    assert!(!err.to_string().contains("script"), "{err}");
+}
+
+#[tokio::test]
+async fn a_host_that_is_not_connected_is_not_asked() {
+    let api = github_for(TOKEN, "octocat").await;
+    threads_answer(&api, "/graphql", ok(THREADS_JSON)).await;
+    let accounts = accounts_against(vec![("github.com", &api)]);
+
+    let err = accounts
+        .review_threads("github.com", &hello_world(), 1347)
+        .await
+        .unwrap_err();
+
+    assert_eq!(err, RepoError::NotConnected("github.com".to_string()));
+    let requests = api.received_requests().await.unwrap_or_default();
+    assert!(!requests.iter().any(|r| r.url.path() == "/graphql"));
+}
