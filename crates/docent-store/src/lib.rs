@@ -1,4 +1,5 @@
-//! Docent's local state in SQLite: connected accounts and watched repos.
+//! Docent's local state in SQLite: connected accounts, watched repos, PR
+//! worktrees and the files ticked Viewed.
 //!
 //! Queries are plain SQL checked at runtime, so building needs no database.
 //! The schema lives in `migrations/`, which run every time a store opens.
@@ -75,6 +76,15 @@ pub struct OpenReview {
     pub number: u64,
     /// As the forge last gave it; `None` until it has been asked.
     pub title: Option<String>,
+}
+
+/// A PR file ticked Viewed, with its head-side blob when it was ticked: `None`
+/// for a file the PR deletes. It counts as viewed only while that blob is
+/// still the file's head-side blob.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, sqlx::FromRow)]
+pub struct ViewedFile {
+    pub path: String,
+    pub blob_id: Option<String>,
 }
 
 /// How many bytes PR worktrees may use until the user chooses.
@@ -429,14 +439,80 @@ impl Store {
         Ok(pulls)
     }
 
-    /// Drops a PR's record, once its worktree and pins are removed.
+    /// Drops a PR's record, and its Viewed ticks, once its worktree and pins
+    /// are removed.
     pub async fn forget_worktree(&self, repo: RepoId, number: u64) -> Result<(), StoreError> {
-        sqlx::query("DELETE FROM worktrees WHERE repo_id = ?1 AND number = ?2")
+        let number = pr_number(number)?;
+        let mut tx = self.pool.begin().await?;
+        for query in [
+            "DELETE FROM worktrees WHERE repo_id = ?1 AND number = ?2",
+            "DELETE FROM viewed_files WHERE repo_id = ?1 AND number = ?2",
+        ] {
+            sqlx::query(query)
+                .bind(repo)
+                .bind(number)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Ticks `path` Viewed on PR `number`, at its head-side `blob`, replacing
+    /// any earlier tick.
+    pub async fn set_viewed(
+        &self,
+        repo: RepoId,
+        number: u64,
+        path: &str,
+        blob: Option<&str>,
+    ) -> Result<(), StoreError> {
+        sqlx::query(
+            "INSERT INTO viewed_files (repo_id, number, path, blob_id, viewed_at) \
+             VALUES (?1, ?2, ?3, ?4, CAST(unixepoch('subsec') * 1000 AS INTEGER)) \
+             ON CONFLICT (repo_id, number, path) DO UPDATE SET \
+                 blob_id = excluded.blob_id, viewed_at = excluded.viewed_at",
+        )
+        .bind(repo)
+        .bind(pr_number(number)?)
+        .bind(path)
+        .bind(blob)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Unticks `path` on PR `number`. A file that isn't ticked is left alone.
+    pub async fn unset_viewed(
+        &self,
+        repo: RepoId,
+        number: u64,
+        path: &str,
+    ) -> Result<(), StoreError> {
+        sqlx::query("DELETE FROM viewed_files WHERE repo_id = ?1 AND number = ?2 AND path = ?3")
             .bind(repo)
             .bind(pr_number(number)?)
+            .bind(path)
             .execute(&self.pool)
             .await?;
         Ok(())
+    }
+
+    /// The files ticked Viewed on PR `number`, sorted by path.
+    pub async fn viewed_files(
+        &self,
+        repo: RepoId,
+        number: u64,
+    ) -> Result<Vec<ViewedFile>, StoreError> {
+        let files = sqlx::query_as(
+            "SELECT path, blob_id FROM viewed_files \
+             WHERE repo_id = ?1 AND number = ?2 ORDER BY path",
+        )
+        .bind(repo)
+        .bind(pr_number(number)?)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(files)
     }
 
     /// How many bytes PR worktrees may use.
