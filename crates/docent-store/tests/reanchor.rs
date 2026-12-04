@@ -98,6 +98,37 @@ fn a_file_comment_stays_while_the_file_does_whatever_changed() {
 }
 
 #[test]
+fn lines_added_at_the_top_or_right_before_a_range_move_it() {
+    let at_top = [hunk(0, 0, 1, 2)];
+    let right_before = [hunk(3, 0, 4, 1)];
+
+    assert_eq!(reanchor(&lines(4, 6), Some(&at_top)), Some(lines(6, 8)));
+    assert_eq!(
+        reanchor(&lines(4, 6), Some(&right_before)),
+        Some(lines(5, 7))
+    );
+}
+
+#[test]
+fn a_range_partly_deleted_is_stale() {
+    let first_lines_deleted = [hunk(2, 3, 1, 0)];
+
+    assert_eq!(reanchor(&lines(4, 6), Some(&first_lines_deleted)), None);
+}
+
+#[test]
+fn a_comment_on_the_base_side_moves_the_same_way() {
+    let base = |start, end| Anchor::Lines {
+        side: Side::Left,
+        start,
+        end,
+    };
+    let changes = [hunk(1, 0, 2, 1)];
+
+    assert_eq!(reanchor(&base(3, 3), Some(&changes)), Some(base(4, 4)));
+}
+
+#[test]
 fn every_comment_on_a_file_that_is_gone_is_stale() {
     assert_eq!(reanchor(&Anchor::File, None), None);
     assert_eq!(reanchor(&lines(4, 6), None), None);
