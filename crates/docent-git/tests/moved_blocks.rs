@@ -139,3 +139,21 @@ fn a_move_that_changes_line_endings_is_moved_with_changes() {
         [block((1, 3), (9, 3), MoveKind::WithChanges)]
     );
 }
+
+#[test]
+fn a_block_reindented_where_it_stands_is_not_a_move() {
+    let old = format!("fn main() {{}}\n{GREET}");
+    let new = "fn main() {}\nif enabled {\n    fn greet(name: &str) {\n        println!(\"hello, {name}\");\n    }\n}\n";
+    let hunks = [hunk(2, 2, 2, 4)];
+
+    assert_eq!(moved_blocks(&old, new, &hunks), []);
+}
+
+#[test]
+fn a_newline_added_at_the_end_is_not_a_move() {
+    let old = "fn main() {}\nlet something_long = compute_value();";
+    let new = "fn main() {}\nlet something_long = compute_value();\n";
+    let hunks = [hunk(2, 1, 2, 1)];
+
+    assert_eq!(moved_blocks(old, new, &hunks), []);
+}
