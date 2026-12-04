@@ -1,10 +1,22 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import MarkdownView from "@/components/MarkdownView.vue";
 import { formatAge } from "@/lib/age";
 import type { ReviewThread } from "@/lib/review";
 
-/** A review thread's comments. A resolved thread starts collapsed. */
-defineProps<{ thread: ReviewThread }>();
+/**
+ * A review thread's comments. A resolved thread starts collapsed. With
+ * `withLine`, the summary names the thread's line even when it's one line.
+ */
+const props = defineProps<{ thread: ReviewThread; withLine?: boolean }>();
+
+/** "Lines 10–12" for a range thread, "Line 12" when asked for, or nothing. */
+const lines = computed(() => {
+  const { start_line: start, line } = props.thread;
+  if (line === null) return null;
+  if (start !== null && start !== line) return `Lines ${start}–${line}`;
+  return props.withLine ? `Line ${line}` : null;
+});
 </script>
 
 <template>
@@ -14,6 +26,9 @@ defineProps<{ thread: ReviewThread }>();
     :open="!thread.resolved"
   >
     <summary class="cursor-pointer px-3 py-1.5 text-muted-foreground select-none">
+      <template v-if="lines">
+        {{ lines }} ·
+      </template>
       <span class="font-medium text-foreground">{{ thread.comments[0].author }}</span>
       <template v-if="thread.comments.length > 1">
         · {{ thread.comments.length }} comments

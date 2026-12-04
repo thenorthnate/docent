@@ -4,12 +4,12 @@ import { storeToRefs } from "pinia";
 import { invoke } from "@tauri-apps/api/core";
 import { EditorState } from "@codemirror/state";
 import { EditorView, lineNumbers } from "@codemirror/view";
-import ReviewThreadCard from "@/components/ReviewThread.vue";
+import ReviewThreadCard from "@/components/ReviewThreadCard.vue";
 import { Button } from "@/components/ui/button";
 import { gitDiffView, gitSplitView } from "@/lib/gitChunks";
 import { type DiffHighlighting, diffHighlighting, PLAIN } from "@/lib/highlight";
 import { messageOf } from "@/lib/ipc";
-import { placeOnSide, placeUnified, sideText, threadWidgets } from "@/lib/threadWidgets";
+import { hasLine, placeOnSide, placeUnified, sideText, threadWidgets } from "@/lib/threadWidgets";
 import type { ChangedFile, FileDiff } from "@/lib/review";
 import { type DiffLayout, useDiffViewStore } from "@/stores/diffView";
 import { useReviewStore } from "@/stores/review";
@@ -32,6 +32,21 @@ const unchangedLineOptions: { collapse: boolean; label: string }[] = [
 const diff = shallowRef<FileDiff | null>(null);
 /** The shown file's threads: on the whole file, and under their lines. */
 const shownThreads = computed(() => (currentFile.value ? review.threadsIn(currentFile.value) : { onFile: [], inline: [] }));
+
+/**
+ * Line threads that can't go under their line, so they're listed at the top
+ * with it: the file's diff isn't shown as text, or the line isn't in it.
+ */
+const unplaced = computed(() => {
+  const { inline } = shownThreads.value;
+  const file = currentFile.value;
+  if (file && isSubmodule(file)) return inline;
+  const shown = diff.value;
+  if (!shown) return [];
+  if (shown.kind !== "text") return inline;
+  const lines = { left: sideText(shown.old).lines, right: sideText(shown.new).lines };
+  return inline.filter((thread) => !hasLine(lines[thread.side], thread.line ?? 0));
+});
 /** The shown diff's highlighting, set with it. */
 const highlighting = shallowRef<DiffHighlighting>(PLAIN);
 const error = ref<string | null>(null);
@@ -84,8 +99,8 @@ watch(
         new: shown.new,
         hunks: shown.hunks,
         extensions: basics,
-        a: threadWidgets(placeOnSide(onSide("left"), oldText)),
-        b: threadWidgets(placeOnSide(onSide("right"), newText)),
+        oldExtensions: threadWidgets(placeOnSide(onSide("left"), oldText)),
+        newExtensions: threadWidgets(placeOnSide(onSide("right"), newText)),
         parent,
         collapse,
       });
@@ -195,6 +210,23 @@ function isSubmodule(file: ChangedFile): boolean {
         Viewed
       </label>
     </div>
+    <div
+      v-if="shownThreads.onFile.length || unplaced.length"
+      data-testid="file-threads"
+      class="mb-2 space-y-2"
+    >
+      <ReviewThreadCard
+        v-for="(thread, i) in shownThreads.onFile"
+        :key="`file-${i}`"
+        :thread="thread"
+      />
+      <ReviewThreadCard
+        v-for="(thread, i) in unplaced"
+        :key="`line-${i}`"
+        :thread="thread"
+        with-line
+      />
+    </div>
     <p
       v-if="!currentFile"
       class="text-muted-foreground"
@@ -251,17 +283,6 @@ function isSubmodule(file: ChangedFile): boolean {
       >
         {{ unchangedNote(currentFile) }}
       </p>
-      <div
-        v-if="shownThreads.onFile.length"
-        data-testid="file-threads"
-        class="mb-2 space-y-2"
-      >
-        <ReviewThreadCard
-          v-for="(thread, i) in shownThreads.onFile"
-          :key="i"
-          :thread="thread"
-        />
-      </div>
       <p
         v-if="highlighting.tooLarge"
         data-testid="highlight-note"

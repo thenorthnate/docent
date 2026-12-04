@@ -49,20 +49,30 @@ export const useReviewStore = defineStore("review", () => {
   const threadsError = ref<string | null>(null);
 
   /**
-   * Line threads the diff can't show: GitHub no longer places them on a line,
-   * or their file is no longer in the diff.
+   * Where the diff shows `thread`: on its file, under its line, or listed as
+   * outdated, when GitHub no longer places it on a line or its file is no
+   * longer in the diff.
    */
+  function placeOf(thread: ReviewThread, paths: ReadonlySet<string>): "file" | "inline" | "outdated" {
+    if (!paths.has(thread.path)) return "outdated";
+    if (thread.subject === "file") return "file";
+    return thread.line === null ? "outdated" : "inline";
+  }
+
+  /** Threads the diff can't show, once the files are known. */
   const outdated = computed(() => {
-    const paths = new Set(files.value?.map((file) => file.path));
-    return (threads.value ?? []).filter((thread) => thread.subject === "line" && (thread.line === null || !paths.has(thread.path)));
+    if (!files.value) return [];
+    const paths = new Set(files.value.map((file) => file.path));
+    return (threads.value ?? []).filter((thread) => placeOf(thread, paths) === "outdated");
   });
 
   /** The threads the diff shows in `file`: on the file itself, and inline under their lines. */
   function threadsIn(file: ChangedFile): { onFile: ReviewThread[]; inline: ReviewThread[] } {
+    const paths = new Set([file.path]);
     const here = (threads.value ?? []).filter((thread) => thread.path === file.path);
     return {
-      onFile: here.filter((thread) => thread.subject === "file"),
-      inline: here.filter((thread) => thread.subject === "line" && thread.line !== null),
+      onFile: here.filter((thread) => placeOf(thread, paths) === "file"),
+      inline: here.filter((thread) => placeOf(thread, paths) === "inline"),
     };
   }
 

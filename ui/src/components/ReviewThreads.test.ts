@@ -15,6 +15,7 @@ const PR_PATH = "/review/github.com/octocat/Hello-World/1347";
 const FILES: ChangedFile[] = [
   { path: "src/greet.rs", old_path: null, status: "modified", lines: { added: 1, deleted: 1 }, old_blob: "1".repeat(40), new_blob: "2".repeat(40) },
   { path: "src/other.rs", old_path: null, status: "modified", lines: { added: 1, deleted: 1 }, old_blob: "3".repeat(40), new_blob: "4".repeat(40) },
+  { path: "logo.png", old_path: null, status: "modified", lines: null, old_blob: "5".repeat(40), new_blob: "6".repeat(40) },
 ];
 
 // Line 2 changed; lines 1 and 3 are unchanged, and line 4 was added.
@@ -46,7 +47,7 @@ function thread(overrides: Partial<ReviewThread> & { body: string }): ReviewThre
 
 /** The app at the PR, over a fake core whose `review_threads` answers `threads`, or fails when it's a string. */
 async function mountApp(threads: ReviewThread[] | string) {
-  mockIPC((cmd) => {
+  mockIPC((cmd, args) => {
     switch (cmd) {
       case "list_watched_repos":
         return [];
@@ -57,7 +58,7 @@ async function mountApp(threads: ReviewThread[] | string) {
       case "changed_files":
         return FILES.map((f) => ({ ...f }));
       case "file_diff":
-        return DIFF;
+        return (args as { blobs: { new_blob: string } }).blobs.new_blob === FILES[2].new_blob ? { kind: "binary" } : DIFF;
       case "viewed_files":
         return [];
       case "review_threads":
@@ -169,17 +170,42 @@ describe("review threads", () => {
     expect(viewer().find(".cm-review-thread").exists()).toBe(false);
   });
 
+  it("marks a range thread with its lines", async () => {
+    const { select, viewer } = await mountApp([thread({ body: "Both lines.", start_line: 1 })]);
+
+    await select(0);
+
+    expect(viewer().get("[data-testid=review-thread] summary").text()).toContain("Lines 1–2");
+    expect(placedAfter(viewer().element)).toEqual({ "Both lines.": "new line" });
+  });
+
+  it("lists a thread it can't place under a line at the top of its file, with its line", async () => {
+    const { select, viewer } = await mountApp([
+      thread({ body: "Past the end.", line: 40 }),
+      thread({ body: "On a binary file.", path: "logo.png", line: 3 }),
+    ]);
+
+    await select(0);
+    expect(viewer().get("[data-testid=file-threads]").text()).toContain("Past the end.");
+    expect(viewer().get("[data-testid=file-threads]").text()).toContain("Line 40");
+    await select(2);
+
+    expect(viewer().text()).toContain("Binary file not shown.");
+    expect(viewer().get("[data-testid=file-threads]").text()).toContain("On a binary file.");
+  });
+
   it("lists outdated threads in the panel with their file, original line and code", async () => {
     const { panel, viewer, select } = await mountApp([
       thread({ body: "Was on c.", side: "left", line: null, original_line: 4, diff_hunk: "@@ -1,4 +1,3 @@\n a\n b\n-c" }),
       thread({ body: "On a file the PR no longer changes.", path: "src/gone.rs", line: 7, original_line: 7 }),
+      thread({ body: "On a whole file the PR no longer changes.", path: "src/gone.rs", subject: "file", line: null, original_line: null }),
       thread({ body: "Current." }),
     ]);
     await select(0);
 
     const outdated = panel().get("[data-testid=outdated]");
     const items = outdated.findAll("[data-testid=outdated-thread]");
-    expect(items.map((item) => item.get("[data-testid=outdated-place]").text())).toEqual(["src/greet.rs, line 4", "src/gone.rs, line 7"]);
+    expect(items.map((item) => item.get("[data-testid=outdated-place]").text())).toEqual(["src/greet.rs, old line 4", "src/gone.rs, line 7", "src/gone.rs"]);
     expect(items[0].get("pre").text()).toContain("-c");
     expect(items[0].text()).toContain("Was on c.");
     expect(outdated.text()).not.toContain("Current.");

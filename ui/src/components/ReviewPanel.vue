@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
-import ReviewThreadCard from "@/components/ReviewThread.vue";
+import ReviewThreadCard from "@/components/ReviewThreadCard.vue";
 import type { ReviewThread } from "@/lib/review";
 import { useReviewStore } from "@/stores/review";
 
@@ -13,9 +13,10 @@ const { outdated, threads, threadsError, threadsTruncated } = storeToRefs(useRev
 /** How many lines of the diff hunk show, ending at the line the thread was on. */
 const CODE_LINES = 4;
 
-/** Where a thread was: its file, and its line in the diff it was written against. */
+/** Where a thread was: its file, and its line in the diff it was written against, on the old side or the new. */
 function placeOf(thread: ReviewThread): string {
-  return thread.original_line === null ? thread.path : `${thread.path}, line ${thread.original_line}`;
+  if (thread.subject === "file" || thread.original_line === null) return thread.path;
+  return `${thread.path}, ${thread.side === "left" ? "old line" : "line"} ${thread.original_line}`;
 }
 
 /** The last lines of the thread's diff hunk, without the `@@` header. */

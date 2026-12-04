@@ -117,8 +117,8 @@ export function gitDiffView(old: string, hunks: readonly Hunk[], { collapse = fa
 
 /**
  * A read-only side-by-side view of `old` and `new`, lined up on git's
- * `hunks` between them. `extensions` are added to both sides, `a` to the
- * old side only and `b` to the new.
+ * `hunks` between them. `extensions` are added to both sides,
+ * `oldExtensions` to the old side only and `newExtensions` to the new.
  */
 export function gitSplitView(
   diff: {
@@ -126,15 +126,15 @@ export function gitSplitView(
     new: string;
     hunks: readonly Hunk[];
     extensions?: Extension;
-    a?: Extension;
-    b?: Extension;
+    oldExtensions?: Extension;
+    newExtensions?: Extension;
     parent?: Element;
   } & CollapseOption,
 ): MergeView {
   const side = (doc: string, own: Extension = []) => ({ doc, extensions: [sideBasics, diff.extensions ?? [], own] });
   return new MergeView({
-    a: side(diff.old, diff.a),
-    b: side(diff.new, diff.b),
+    a: side(diff.old, diff.oldExtensions),
+    b: side(diff.new, diff.newExtensions),
     parent: diff.parent,
     diffConfig: gitConfig(diff.hunks),
     collapseUnchanged: diff.collapse ? COLLAPSE : undefined,
