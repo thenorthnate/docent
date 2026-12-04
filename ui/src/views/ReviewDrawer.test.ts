@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { type DOMWrapper, enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
+import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { createPinia } from "pinia";
 import { createMemoryHistory } from "vue-router";
@@ -188,12 +188,14 @@ function viewedCore(ticked: ViewedFile[]) {
 
 const PR = { host: "github.com", owner: "octocat", repo: "Hello-World", number: 1347 };
 
+type Drawer = Awaited<ReturnType<typeof mountApp>>["drawer"];
+
 describe("Viewed", () => {
-  const rowOf = (drawer: () => DOMWrapper<Element>, name: string) =>
+  const rowOf = (drawer: Drawer, name: string) =>
     drawer()
       .findAll("li")
       .find((li) => li.find("[data-testid=file-name]").exists() && li.get("[data-testid=file-name]").text() === name)!;
-  const box = (drawer: () => DOMWrapper<Element>, name: string) =>
+  const box = (drawer: Drawer, name: string) =>
     rowOf(drawer, name).get<HTMLInputElement>("input[type=checkbox]");
 
   it("ticks files viewed at their head blob, and unticks one that changed since", async () => {
