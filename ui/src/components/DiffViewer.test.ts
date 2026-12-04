@@ -51,6 +51,7 @@ type Args = Record<string, unknown>;
 /** The app at the PR, over a fake core whose `file_diff` runs `diff`. */
 async function mountApp(diff: (args: Args) => unknown) {
   const asked: Args[] = [];
+  const viewed: Args[] = [];
   mockIPC((cmd, args) => {
     switch (cmd) {
       case "list_watched_repos":
@@ -64,6 +65,11 @@ async function mountApp(diff: (args: Args) => unknown) {
       case "file_diff":
         asked.push(args as Args);
         return diff(args as Args);
+      case "viewed_files":
+        return [];
+      case "set_file_viewed":
+        viewed.push(args as Args);
+        return null;
     }
     throw new Error(`unexpected command: ${cmd}`);
   });
@@ -77,7 +83,7 @@ async function mountApp(diff: (args: Args) => unknown) {
     await wrapper.get("[data-testid=drawer]").findAll("button[title]")[index].trigger("click");
     await flushPromises();
   };
-  return { wrapper, asked, select, store: useReviewStore(pinia), viewer: () => wrapper.get("[data-testid=diff-viewer]") };
+  return { wrapper, asked, viewed, select, store: useReviewStore(pinia), viewer: () => wrapper.get("[data-testid=diff-viewer]") };
 }
 
 const SHOWN = { ignore_whitespace: false };
@@ -89,6 +95,20 @@ afterEach(() => {
 });
 
 describe("DiffViewer", () => {
+  it("ticks the shown file Viewed from its header and moves on to the next file", async () => {
+    const { select, store, viewed, viewer } = await mountApp(() => TEXT);
+    await select(3);
+    const box = () => viewer().get<HTMLInputElement>("[data-testid=diff-viewed]");
+    expect(box().element.checked).toBe(false);
+
+    await box().setValue(true);
+    await flushPromises();
+
+    expect(viewed).toEqual([{ pr: { host: "github.com", owner: "octocat", repo: "Hello-World", number: 1347 }, path: "z.txt", blob: "4".repeat(40), viewed: true }]);
+    expect(store.currentFile?.path).toBe("zone.ts");
+    expect(box().element.checked).toBe(false);
+  });
+
   it("shows the selected file's diff from git's hunks, read-only", async () => {
     const { asked, select, viewer } = await mountApp(() => TEXT);
 

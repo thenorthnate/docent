@@ -81,6 +81,17 @@ watch(
 
 onBeforeUnmount(() => editor?.destroy());
 
+/**
+ * Ticks or unticks `file`, then shows the saved state of the file now shown:
+ * a failed save leaves the box as it was, and a tick moves on to the next file.
+ */
+async function toggleViewed(file: ChangedFile, event: Event) {
+  const box = event.target as HTMLInputElement;
+  await review.toggleViewed(file);
+  const shown = currentFile.value;
+  box.checked = shown !== null && review.stateOf(shown) === "viewed";
+}
+
 /** Why a file on both sides shows no hunks: the same blob, or only whitespace that's ignored changed. */
 function unchangedNote(file: ChangedFile): string {
   return file.old_blob === file.new_blob ? "Contents unchanged." : "Whitespace changes only.";
@@ -152,6 +163,15 @@ function isSubmodule(file: ChangedFile): boolean {
           @change="view.setIgnoreWhitespace(($event.target as HTMLInputElement).checked)"
         >
         Ignore whitespace
+      </label>
+      <label class="ml-auto flex cursor-pointer items-center gap-1.5 text-xs">
+        <input
+          type="checkbox"
+          data-testid="diff-viewed"
+          :checked="review.stateOf(currentFile) === 'viewed'"
+          @change="toggleViewed(currentFile, $event)"
+        >
+        Viewed
       </label>
     </div>
     <p
