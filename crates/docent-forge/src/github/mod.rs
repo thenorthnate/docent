@@ -6,10 +6,12 @@ mod nodes;
 mod overview;
 mod repo_name;
 mod states;
+mod threads;
 
 pub(crate) use overview::pull_overview;
 pub use repo_name::RepoName;
 pub(crate) use states::pull_states;
+pub(crate) use threads::review_threads;
 
 use octocrab::{Octocrab, Page};
 use tokio::time::Instant;
