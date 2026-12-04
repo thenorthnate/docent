@@ -101,4 +101,28 @@ describe("code blocks", () => {
 
     expect(root.querySelector("pre code span")).toBeNull();
   });
+
+  it.each(["html", "js", "markdown", "nosuchlang", ""])(
+    "keeps hostile source in a %s block as text, never elements",
+    async (info) => {
+      const code = '<script>alert(1)</script>\n<img src=x onerror="alert(2)">\n"></span><iframe src="https://x.test">';
+      const source = `\`\`\`${info}\n${code}\n\`\`\``;
+      await loadCodeLanguages(source);
+
+      const root = parse(renderMarkdown(source));
+
+      expect(root.querySelector("script, img, iframe, [onerror]")).toBeNull();
+      expect(root.querySelector("pre code")?.textContent).toBe(`${code}\n`);
+    },
+  );
+
+  it("keeps a hostile info string out of the markup", async () => {
+    const source = '```"><img src=x onerror=alert(1)>\nx\n```';
+    await loadCodeLanguages(source);
+
+    const root = parse(renderMarkdown(source));
+
+    expect(root.querySelector("img, [onerror]")).toBeNull();
+    expect(root.querySelector("pre code")?.textContent).toBe("x\n");
+  });
 });
