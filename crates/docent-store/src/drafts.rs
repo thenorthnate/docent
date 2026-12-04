@@ -31,16 +31,27 @@ pub struct Draft {
     pub kind: Option<String>,
 }
 
-/// Selects the columns of a [`DraftRow`]. A macro for the reason
-/// `select_repo!` is.
-macro_rules! select_draft {
-    ($rest:literal) => {
-        concat!(
-            "SELECT id, path, side, line, line_start, body_md, head_sha, stale, kind ",
-            "FROM pending_comments ",
-            $rest
-        )
+/// The columns of a [`DraftRow`]. A macro for the reason `select_repo!` is.
+macro_rules! draft_columns {
+    () => {
+        "id, path, side, line, line_start, body_md, head_sha, stale, kind "
     };
+}
+
+impl Side {
+    /// As the `side` column, and GitHub, name it.
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Left => "LEFT",
+            Self::Right => "RIGHT",
+        }
+    }
+
+    fn parse(side: &str) -> Option<Self> {
+        [Self::Left, Self::Right]
+            .into_iter()
+            .find(|s| s.as_str() == side)
+    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -64,11 +75,7 @@ impl TryFrom<DraftRow> for Draft {
         let anchor = match (row.side.as_deref(), row.line) {
             (None, None) => Anchor::File,
             (Some(side), Some(end)) => {
-                let side = match side {
-                    "LEFT" => Side::Left,
-                    "RIGHT" => Side::Right,
-                    _ => return Err(corrupt()),
-                };
+                let side = Side::parse(side).ok_or_else(corrupt)?;
                 let end = u64::try_from(end).map_err(|_| corrupt())?;
                 let start = match row.line_start {
                     Some(start) => u64::try_from(start).map_err(|_| corrupt())?,
@@ -102,16 +109,12 @@ fn anchor_columns(anchor: &Anchor) -> Result<AnchorColumns, StoreError> {
     }
     let line =
         |n: u64| i64::try_from(n).map_err(|_| StoreError::InvalidAnchor(format!("line {n}")));
-    let side = match side {
-        Side::Left => "LEFT",
-        Side::Right => "RIGHT",
-    };
     let line_start = if start == end {
         None
     } else {
         Some(line(start)?)
     };
-    Ok((Some(side), Some(line(end)?), line_start))
+    Ok((Some(side.as_str()), Some(line(end)?), line_start))
 }
 
 impl Store {
@@ -127,7 +130,8 @@ impl Store {
             "INSERT INTO pending_comments ",
             "(repo_id, number, path, side, line, line_start, body_md, head_sha) ",
             "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ",
-            "RETURNING id, path, side, line, line_start, body_md, head_sha, stale, kind"
+            "RETURNING ",
+            draft_columns!()
         ))
         .bind(repo)
         .bind(pr_number(number)?)
@@ -146,7 +150,8 @@ impl Store {
     pub async fn edit_draft(&self, id: DraftId, body: &str) -> Result<Draft, StoreError> {
         let row: Option<DraftRow> = sqlx::query_as(concat!(
             "UPDATE pending_comments SET body_md = ?2 WHERE id = ?1 ",
-            "RETURNING id, path, side, line, line_start, body_md, head_sha, stale, kind"
+            "RETURNING ",
+            draft_columns!()
         ))
         .bind(id)
         .bind(body)
@@ -171,7 +176,8 @@ impl Store {
             None => {
                 sqlx::query_as(concat!(
                     "UPDATE pending_comments SET stale = 1 WHERE id = ?1 AND head_sha = ?2 ",
-                    "RETURNING id, path, side, line, line_start, body_md, head_sha, stale, kind"
+                    "RETURNING ",
+                    draft_columns!()
                 ))
                 .bind(id)
                 .bind(from_head)
@@ -183,7 +189,8 @@ impl Store {
                 sqlx::query_as(concat!(
                     "UPDATE pending_comments SET side = ?3, line = ?4, line_start = ?5, ",
                     "head_sha = ?6, stale = 0 WHERE id = ?1 AND head_sha = ?2 ",
-                    "RETURNING id, path, side, line, line_start, body_md, head_sha, stale, kind"
+                    "RETURNING ",
+                    draft_columns!()
                 ))
                 .bind(id)
                 .bind(from_head)
@@ -225,8 +232,10 @@ impl Store {
 
     /// PR `number`'s pending comments, oldest first.
     pub async fn drafts(&self, repo: RepoId, number: u64) -> Result<Vec<Draft>, StoreError> {
-        let rows: Vec<DraftRow> = sqlx::query_as(select_draft!(
-            "WHERE repo_id = ?1 AND number = ?2 ORDER BY id"
+        let rows: Vec<DraftRow> = sqlx::query_as(concat!(
+            "SELECT ",
+            draft_columns!(),
+            "FROM pending_comments WHERE repo_id = ?1 AND number = ?2 ORDER BY id"
         ))
         .bind(repo)
         .bind(pr_number(number)?)

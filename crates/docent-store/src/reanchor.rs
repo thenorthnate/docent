@@ -48,7 +48,7 @@ pub fn reanchor(anchor: &Anchor, changes: Option<&[LineChange]>) -> Option<Ancho
     let touched = |change: &LineChange| match change.old_lines {
         // Added after `old_start`: inside the range unless after its end.
         0 => start <= change.old_start && change.old_start < end,
-        old_lines => change.old_start <= end && start < change.old_start + old_lines,
+        old_lines => change.old_start <= end && start < change.old_start.saturating_add(old_lines),
     };
     if changes.iter().any(touched) {
         return None;
@@ -60,12 +60,14 @@ pub fn reanchor(anchor: &Anchor, changes: Option<&[LineChange]>) -> Option<Ancho
     })
 }
 
-/// Where unchanged old line `line` is in the new file.
+/// Where unchanged old line `line` is in the new file. Saturating, so
+/// malformed hunks give a wrong line rather than a panic.
 fn moved(line: u64, changes: &[LineChange]) -> u64 {
     changes
         .iter()
         .filter(|change| change.old_start < line)
         .fold(line, |line, change| {
-            line + change.new_lines - change.old_lines
+            line.saturating_add(change.new_lines)
+                .saturating_sub(change.old_lines)
         })
 }
