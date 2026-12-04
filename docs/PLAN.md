@@ -485,8 +485,9 @@ lens_runs(id, lens, lens_hash, profile_id, pr_id NULL, project_id NULL, repo_id,
           started_at, finished_at, transcript_path, transcript_expires_at)
 findings(id, lens_run_id, repo_id, fingerprint, file, line_start, line_end, anchored BOOL, severity, category,
          title, body_md, suggestion, steering_rule_id NULL, test_code NULL, dismissed BOOL, saved BOOL)
-pending_comments(id, pr_id, file, line NULL, line_start NULL, side NULL, body_md, head_sha, stale BOOL,
-                 kind NULL, from_finding_id NULL)               -- line NULL = file comment; kind NULL = General (M4)
+pending_comments(id, repo_id, number, path, side NULL, line NULL, line_start NULL, body_md, head_sha, stale BOOL,
+                 kind NULL, from_finding_id NULL)               -- line NULL = file comment; kind NULL = General (M4);
+                                                                -- from_finding_id added with findings (M4)
 bookmarks(id, repo_id, file, line, snippet, origin_sha, label)
 projects(id, name)
 project_repos(project_id, repo_id, ref)
