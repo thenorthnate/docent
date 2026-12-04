@@ -1,6 +1,7 @@
-//! Moved blocks within one file's diff (PLAN §5.14), like git's
+//! Moved blocks within and between a PR's files (PLAN §5.14), like git's
 //! `--color-moved`.
 
+use std::cmp::Reverse;
 use std::collections::HashMap;
 
 use crate::Hunk;
@@ -45,8 +46,44 @@ pub struct MovedBlock {
     pub kind: MoveKind,
 }
 
+/// One changed file's two sides and git's `-U0` hunks between them; a side
+/// the file doesn't exist on is empty.
+#[derive(Debug, Clone, Copy)]
+pub struct FileSides<'a> {
+    pub old: &'a str,
+    pub new: &'a str,
+    pub hunks: &'a [Hunk],
+}
+
+/// A block moved within a PR: removed from file `old_file` at `old`, added
+/// to file `new_file` at `new`, as indexes into the files given to
+/// [`pr_moved_blocks`]. The two files may be the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct PrMove {
+    pub old_file: usize,
+    pub old: LineRange,
+    pub new_file: usize,
+    pub new: LineRange,
+    pub kind: MoveKind,
+}
+
 /// The blocks moved within one file, given both sides and git's `-U0` hunks
-/// between them, in new-side order. Each removed line moves at most once.
+/// between them, in new-side order: [`pr_moved_blocks`] for a PR of one
+/// file.
+pub fn moved_blocks(old: &str, new: &str, hunks: &[Hunk]) -> Vec<MovedBlock> {
+    pr_moved_blocks(&[FileSides { old, new, hunks }])
+        .into_iter()
+        .map(|moved| MovedBlock {
+            old: moved.old,
+            new: moved.new,
+            kind: moved.kind,
+        })
+        .collect()
+}
+
+/// The blocks moved within and between a PR's files, in the files' order
+/// and then new-side order. Each removed line moves at most once, to the
+/// first place it is found.
 ///
 /// Lines match when they are equal but for leading and trailing whitespace,
 /// so a re-indented block is found, like git's
@@ -57,54 +94,71 @@ pub struct MovedBlock {
 /// gap, or any line whose whitespace changed, makes the move
 /// [`MoveKind::WithChanges`]. These aren't moves:
 /// - blocks whose matched lines hold fewer than 20 alphanumerics;
-/// - blocks removed and added in the same hunk, such as lines re-indented
-///   where they stand or a final newline added: they changed in place.
-pub fn moved_blocks(old: &str, new: &str, hunks: &[Hunk]) -> Vec<MovedBlock> {
-    let old = Side::new(old, hunks, |h| (h.old_start, h.old_lines));
-    let mut removed: Vec<bool> = (0..old.lines.len()).map(|i| old.changed(i)).collect();
-    let new = Side::new(new, hunks, |h| (h.new_start, h.new_lines));
+/// - blocks removed and added in the same hunk of a file, such as lines
+///   re-indented where they stand or a final newline added: they changed
+///   in place.
+pub fn pr_moved_blocks(files: &[FileSides]) -> Vec<PrMove> {
+    let olds: Vec<Side> = files
+        .iter()
+        .map(|file| Side::new(file.old, file.hunks, |h| (h.old_start, h.old_lines)))
+        .collect();
+    let mut removed: Vec<Vec<bool>> = olds
+        .iter()
+        .map(|old| (0..old.lines.len()).map(|i| old.changed(i)).collect())
+        .collect();
 
-    let mut starts: HashMap<&str, Vec<usize>> = HashMap::new();
-    for (i, line) in old.lines.iter().enumerate() {
-        if old.changed(i) && alnum_count(line) > 0 {
-            starts.entry(line.trim()).or_default().push(i);
+    // Each removed line's file and line, in order.
+    let mut starts: HashMap<&str, Vec<(usize, usize)>> = HashMap::new();
+    for (f, old) in olds.iter().enumerate() {
+        for (i, line) in old.lines.iter().enumerate() {
+            if old.changed(i) && alnum_count(line) > 0 {
+                starts.entry(line.trim()).or_default().push((f, i));
+            }
         }
     }
 
-    let mut blocks = Vec::new();
-    let mut j = 0;
-    while j < new.lines.len() {
-        let candidates = match starts.get(new.lines[j].trim()) {
-            Some(candidates) if new.changed(j) => candidates,
-            _ => {
-                j += 1;
-                continue;
+    let mut moves = Vec::new();
+    for (new_file, file) in files.iter().enumerate() {
+        let new = Side::new(file.new, file.hunks, |h| (h.new_start, h.new_lines));
+        let mut j = 0;
+        while j < new.lines.len() {
+            let candidates = match starts.get(new.lines[j].trim()) {
+                Some(candidates) if new.changed(j) => candidates,
+                _ => {
+                    j += 1;
+                    continue;
+                }
+            };
+            let in_place = |f: usize, i: usize| f == new_file && olds[f].hunk[i] == new.hunk[j];
+            // The longest block, and of equals the first.
+            let best = candidates
+                .iter()
+                .filter(|(f, i)| removed[*f][*i] && !in_place(*f, *i))
+                .take(MAX_CANDIDATES)
+                .map(|(f, i)| (*f, Block::grow(&olds[*f], &new, &removed[*f], *i, j)))
+                .min_by_key(|(_, block)| Reverse((block.matched_alnum, block.new_lines)));
+            match best {
+                Some((old_file, block)) if block.matched_alnum >= MIN_MOVED_ALNUM => {
+                    removed[old_file][block.old_start..block.old_start + block.old_lines]
+                        .fill(false);
+                    j += block.new_lines;
+                    moves.push(PrMove {
+                        old_file,
+                        old: range(block.old_start, block.old_lines),
+                        new_file,
+                        new: range(block.new_start, block.new_lines),
+                        kind: if block.exact {
+                            MoveKind::Exact
+                        } else {
+                            MoveKind::WithChanges
+                        },
+                    });
+                }
+                _ => j += 1,
             }
-        };
-        let best = candidates
-            .iter()
-            .filter(|i| removed[**i] && old.hunk[**i] != new.hunk[j])
-            .take(MAX_CANDIDATES)
-            .map(|i| Block::grow(&old, &new, &removed, *i, j))
-            .max_by_key(|block| (block.matched_alnum, block.new_lines));
-        match best {
-            Some(block) if block.matched_alnum >= MIN_MOVED_ALNUM => {
-                removed[block.old_start..block.old_start + block.old_lines].fill(false);
-                j += block.new_lines;
-                blocks.push(MovedBlock {
-                    old: range(block.old_start, block.old_lines),
-                    new: range(block.new_start, block.new_lines),
-                    kind: if block.exact {
-                        MoveKind::Exact
-                    } else {
-                        MoveKind::WithChanges
-                    },
-                });
-            }
-            _ => j += 1,
         }
     }
-    blocks
+    moves
 }
 
 /// One side of the file: its lines, and which hunk changes each of them.

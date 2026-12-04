@@ -17,7 +17,7 @@ pub use clone::BoundClone;
 pub use clone_repo::CloneProgress;
 pub use error::GitError;
 pub use file_diff::{DiffOptions, FileDiff, Hunk, MAX_DIFF_BYTES};
-pub use moved::{LineRange, MoveKind, MovedBlock, moved_blocks};
+pub use moved::{FileSides, LineRange, MoveKind, MovedBlock, PrMove, moved_blocks, pr_moved_blocks};
 pub use runner::Git;
 pub use worktree::PrWorktree;
 pub use worktrees_root::{PrWorktreePath, WorktreesRoot};
