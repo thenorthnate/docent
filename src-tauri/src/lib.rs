@@ -9,6 +9,7 @@ mod inbox;
 mod remember;
 mod review;
 mod shell_env;
+mod viewed;
 mod watch;
 mod worktree;
 mod worktrees;
@@ -22,7 +23,7 @@ use command_error::CommandError;
 use data_folder::{DataAndStorage, DataFolder, SystemDirs};
 use docent_forge::{AccountSummary, Accounts, GhCli, PullOverview, Section, SectionPulls};
 use docent_git::{ChangedFile, DiffOptions, FileDiff, Git};
-use docent_store::{OpenReview, RepoId, Store, WatchedRepo};
+use docent_store::{OpenReview, RepoId, Store, ViewedFile, WatchedRepo};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -255,6 +256,28 @@ async fn file_diff(
     diff
 }
 
+/// The files ticked Viewed on a PR, with the head-side blob each was ticked at.
+#[tauri::command]
+async fn viewed_files(
+    pr: viewed::PullRef,
+    store: State<'_, Store>,
+) -> Result<Vec<ViewedFile>, CommandError> {
+    viewed::viewed_files(&store, &pr).await
+}
+
+/// Ticks a PR's file Viewed at its head-side `blob` (`null` for a deleted
+/// file), or unticks it.
+#[tauri::command]
+async fn set_file_viewed(
+    pr: viewed::PullRef,
+    path: String,
+    blob: Option<String>,
+    viewed: bool,
+    store: State<'_, Store>,
+) -> Result<(), CommandError> {
+    viewed::set_file_viewed(&store, &pr, &path, blob.as_deref(), viewed).await
+}
+
 /// The folder in Docent's data folder that holds every PR worktree, and what
 /// working in it needs.
 async fn worktrees(
@@ -413,7 +436,9 @@ pub fn run() {
             pull_overview,
             remove_closed_worktrees,
             reveal_data_folder,
+            set_file_viewed,
             unwatch_repo,
+            viewed_files,
             watch_repo
         ])
         .run(tauri::generate_context!())
