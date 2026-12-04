@@ -1,11 +1,9 @@
+import type { LanguageDescription } from "@codemirror/language";
 import { highlightCode, classHighlighter } from "@lezer/highlight";
 import MarkdownIt from "markdown-it";
 import { exceedsHighlightLimit, languageForFence } from "./highlight";
 
-/** `text` with the characters HTML gives meaning to escaped. */
-function escapeHtml(text: string): string {
-  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
+const { escapeHtml } = MarkdownIt().utils;
 
 /**
  * `code` highlighted as the fence's language, with the diff's `tok-*` classes
@@ -54,17 +52,16 @@ export function renderMarkdown(source: string): string {
 /**
  * Loads the grammars for `source`'s fenced code blocks, so the next
  * `renderMarkdown` highlights them. Resolves `true` if any grammar was newly
- * loaded, so a render already shown is worth redoing. A grammar that fails to
- * load leaves its blocks plain.
+ * loaded, so a render already shown is worth redoing. A block over the size limit
+ * loads nothing, and a grammar that fails to load leaves its blocks plain.
  */
 export async function loadCodeLanguages(source: string): Promise<boolean> {
-  const pending = new Set(
-    md
-      .parse(source, {})
-      .filter((token) => token.type === "fence")
-      .map((token) => languageForFence(token.info))
-      .filter((language) => language !== null && !language.support),
-  );
-  const loaded = await Promise.all([...pending].map((language) => language!.load().then(() => true, () => false)));
+  const pending = new Set<LanguageDescription>();
+  for (const token of md.parse(source, {})) {
+    if (token.type !== "fence" || exceedsHighlightLimit(token.content)) continue;
+    const language = languageForFence(token.info);
+    if (language && !language.support) pending.add(language);
+  }
+  const loaded = await Promise.all([...pending].map((language) => language.load().then(() => true, () => false)));
   return loaded.includes(true);
 }

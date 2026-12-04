@@ -1,7 +1,7 @@
 /**
  * Syntax highlighting for the diff viewer (PLAN §5.4) and Markdown code
- * blocks (PLAN §3.3): Lezer grammars from
- * `@codemirror/language-data`, each loaded only when something needs it.
+ * blocks (PLAN §3.3): Lezer grammars from `@codemirror/language-data`, each
+ * loaded only when something needs it.
  * Highlighting only parses text; nothing in the repo runs.
  */
 import { LanguageDescription, syntaxHighlighting } from "@codemirror/language";
@@ -66,5 +66,6 @@ export async function diffHighlighting(path: string, oldText: string, newText: s
 export function languageForFence(info: string): LanguageDescription | null {
   const name = info.trim().split(/\s+/, 1)[0] ?? "";
   if (!name) return null;
+  // As a file name, so an extension like `rs` finds its language the way a diff's file would.
   return LanguageDescription.matchLanguageName(languages, name) ?? languageFor(`code.${name}`);
 }

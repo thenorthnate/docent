@@ -88,14 +88,15 @@ describe("code blocks", () => {
   });
 
   it("reports whether loading brought in a grammar", async () => {
+    // Grammars stay loaded for the module's life, so CSS is used by no other test here.
     const source = "```css\na { color: red }\n```";
     expect(await loadCodeLanguages(source)).toBe(true);
     expect(await loadCodeLanguages(source)).toBe(false);
   });
 
-  it("shows a block over the diff's size limit plain", async () => {
-    const source = "```rust\n" + "fn main() {}\n".repeat(20_001) + "```";
-    await loadCodeLanguages(source);
+  it("shows a block over the diff's size limit plain, without loading its grammar", async () => {
+    const source = "```kotlin\n" + "fun main() {}\n".repeat(20_001) + "```";
+    expect(await loadCodeLanguages(source)).toBe(false);
 
     const root = parse(renderMarkdown(source));
 
