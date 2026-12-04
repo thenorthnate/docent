@@ -41,6 +41,9 @@ export const useReviewStore = defineStore("review", () => {
   /** Why the last tick or untick could not be saved. */
   const viewedError = ref<string | null>(null);
 
+  /** Paths whose tick or untick is being saved. */
+  const saving = new Set<string>();
+
   /** Counts loads, so only the latest one started may write its answer. */
   let latest = 0;
 
@@ -56,14 +59,18 @@ export const useReviewStore = defineStore("review", () => {
     viewedError.value = null;
     viewed.value = new Map();
     if (!range.value) return;
+    // The ticks load on their own, so failing to read them still shows the files.
+    void invoke<ViewedFile[]>("viewed_files", { pr: prOf(range.value) }).then(
+      (ticked) => {
+        if (id === latest) viewed.value = new Map(ticked.map((file) => [file.path, file.blob_id]));
+      },
+      (err) => {
+        if (id === latest) viewedError.value = messageOf(err);
+      },
+    );
     try {
-      const [found, ticked] = await Promise.all([
-        invoke<ChangedFile[]>("changed_files", { range: range.value }),
-        invoke<ViewedFile[]>("viewed_files", { pr: prOf(range.value) }),
-      ]);
-      if (id !== latest) return;
-      viewed.value = new Map(ticked.map((file) => [file.path, file.blob_id]));
-      files.value = found;
+      const found = await invoke<ChangedFile[]>("changed_files", { range: range.value });
+      if (id === latest) files.value = found;
     } catch (err) {
       if (id === latest) error.value = messageOf(err);
     }
@@ -90,14 +97,18 @@ export const useReviewStore = defineStore("review", () => {
    */
   async function toggleViewed(file: ChangedFile) {
     const at = range.value;
-    if (!at) return;
+    // A second toggle before the first is saved would save the same tick twice.
+    if (!at || saving.has(file.path)) return;
     const tick = stateOf(file) !== "viewed";
     viewedError.value = null;
+    saving.add(file.path);
     try {
       await invoke("set_file_viewed", { pr: prOf(at), path: file.path, blob: file.new_blob, viewed: tick });
     } catch (err) {
       if (range.value === at) viewedError.value = messageOf(err);
       return;
+    } finally {
+      saving.delete(file.path);
     }
     if (range.value !== at) return;
     const next = new Map(viewed.value);

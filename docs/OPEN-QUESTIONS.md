@@ -265,3 +265,12 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | A side over the limit | The whole file shows plain, with a note, so the unified view's deleted lines and the split view's two sides always match |
 | Colours | `@lezer/highlight`'s `classHighlighter` emits `tok-*` classes, coloured in `style.css` through `--syntax-*` variables for each theme. Markdown code blocks (#87) reuse the same classes |
 | Deleted lines in unified view | Highlighted by `@codemirror/merge`, which parses each deleted chunk on its own, so a chunk inside a comment or string can be coloured wrongly, and skips chunks over 3,000 characters. Its `syntaxHighlightDeletionsMaxLength` option is ignored (hard-coded in 6.12). Split view parses whole sides and has neither limit. Upstreaming a fix for the option is a follow-up |
+
+### Added while building Viewed (#85)
+
+| Topic | Decision |
+|---|---|
+| How a PR is keyed | `viewed_files` keys a PR by `(repo_id, number)`, as `worktrees` does, since there is no `pull_requests` table yet. A deleted file is stored with a `NULL` blob |
+| When ticks are dropped | With the PR's worktree record, once the PR closes or merges |
+| Moving on | Ticking the current file selects the next unviewed file below it in the tree, wrapping round to the top. Ticking another file leaves the selection alone |
+| Look-alike names | Ticks are keyed by path, so two names that aren't UTF-8 and read the same share one tick. Ticking one shows the other as changed since viewed. Rare enough to leave |

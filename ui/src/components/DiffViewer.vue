@@ -113,57 +113,59 @@ function isSubmodule(file: ChangedFile): boolean {
     class="text-sm"
   >
     <div
-      v-if="currentFile && !isSubmodule(currentFile)"
+      v-if="currentFile"
       class="mb-2 flex items-center gap-4"
     >
-      <fieldset class="flex w-fit rounded-lg border p-0.5 text-xs">
-        <legend class="sr-only">
-          Layout
-        </legend>
-        <label
-          v-for="option in layouts"
-          :key="option.value"
-          class="cursor-pointer rounded-md px-2 py-0.5 has-checked:bg-accent has-checked:font-medium has-focus-visible:ring-2 has-focus-visible:ring-ring"
-        >
-          <input
-            type="radio"
-            name="diff-layout"
-            class="sr-only"
-            :value="option.value"
-            :checked="layout === option.value"
-            @change="view.setLayout(option.value)"
+      <template v-if="!isSubmodule(currentFile)">
+        <fieldset class="flex w-fit rounded-lg border p-0.5 text-xs">
+          <legend class="sr-only">
+            Layout
+          </legend>
+          <label
+            v-for="option in layouts"
+            :key="option.value"
+            class="cursor-pointer rounded-md px-2 py-0.5 has-checked:bg-accent has-checked:font-medium has-focus-visible:ring-2 has-focus-visible:ring-ring"
           >
-          {{ option.label }}
-        </label>
-      </fieldset>
-      <fieldset class="flex w-fit rounded-lg border p-0.5 text-xs">
-        <legend class="sr-only">
-          Unchanged lines
-        </legend>
-        <label
-          v-for="option in unchangedLineOptions"
-          :key="option.label"
-          class="cursor-pointer rounded-md px-2 py-0.5 has-checked:bg-accent has-checked:font-medium has-focus-visible:ring-2 has-focus-visible:ring-ring"
-        >
-          <input
-            type="radio"
-            name="diff-unchanged-lines"
-            class="sr-only"
-            :value="option.collapse ? 'collapsed' : 'full'"
-            :checked="collapseUnchanged === option.collapse"
-            @change="view.setCollapseUnchanged(option.collapse)"
+            <input
+              type="radio"
+              name="diff-layout"
+              class="sr-only"
+              :value="option.value"
+              :checked="layout === option.value"
+              @change="view.setLayout(option.value)"
+            >
+            {{ option.label }}
+          </label>
+        </fieldset>
+        <fieldset class="flex w-fit rounded-lg border p-0.5 text-xs">
+          <legend class="sr-only">
+            Unchanged lines
+          </legend>
+          <label
+            v-for="option in unchangedLineOptions"
+            :key="option.label"
+            class="cursor-pointer rounded-md px-2 py-0.5 has-checked:bg-accent has-checked:font-medium has-focus-visible:ring-2 has-focus-visible:ring-ring"
           >
-          {{ option.label }}
+            <input
+              type="radio"
+              name="diff-unchanged-lines"
+              class="sr-only"
+              :value="option.collapse ? 'collapsed' : 'full'"
+              :checked="collapseUnchanged === option.collapse"
+              @change="view.setCollapseUnchanged(option.collapse)"
+            >
+            {{ option.label }}
+          </label>
+        </fieldset>
+        <label class="flex cursor-pointer items-center gap-1.5 text-xs">
+          <input
+            type="checkbox"
+            :checked="ignoreWhitespace"
+            @change="view.setIgnoreWhitespace(($event.target as HTMLInputElement).checked)"
+          >
+          Ignore whitespace
         </label>
-      </fieldset>
-      <label class="flex cursor-pointer items-center gap-1.5 text-xs">
-        <input
-          type="checkbox"
-          :checked="ignoreWhitespace"
-          @change="view.setIgnoreWhitespace(($event.target as HTMLInputElement).checked)"
-        >
-        Ignore whitespace
-      </label>
+      </template>
       <label class="ml-auto flex cursor-pointer items-center gap-1.5 text-xs">
         <input
           type="checkbox"

@@ -270,6 +270,43 @@ describe("Viewed", () => {
     input.remove();
   });
 
+  it("ignores a second toggle while the first is still saving", async () => {
+    const { saved, others } = viewedCore([]);
+    const { store } = await mountApp(PR_PATH, undefined, others);
+    store.select(FILES[2]);
+    await flushPromises();
+
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "v", bubbles: true }));
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "v", bubbles: true }));
+    await flushPromises();
+
+    expect(saved).toHaveLength(1);
+  });
+
+  it("still toggles with v after a Viewed checkbox was clicked", async () => {
+    const { saved, others } = viewedCore([]);
+    const { drawer, store } = await mountApp(PR_PATH, undefined, others);
+    store.select(FILES[2]);
+    await flushPromises();
+
+    box(drawer, "gone.txt").element.dispatchEvent(new KeyboardEvent("keydown", { key: "v", bubbles: true }));
+    await flushPromises();
+
+    expect(saved).toEqual([{ pr: PR, path: "src/main.ts", blob: B4, viewed: true }]);
+  });
+
+  it("lists the files even if their Viewed ticks can't be read", async () => {
+    const { drawer } = await mountApp(PR_PATH, undefined, {
+      viewed_files: () => {
+        throw { kind: "database", message: "Docent's database failed: locked" };
+      },
+    });
+
+    expect(drawer().findAll("[data-testid=file-name]")).toHaveLength(4);
+    expect(drawer().get("[role=alert]").text()).toBe("Docent's database failed: locked");
+    expect(drawer().get("[data-testid=viewed-summary]").text()).toBe("0 / 4 files viewed · 0 / 21 lines viewed");
+  });
+
   it("shows why a tick could not be saved, and leaves the box as it was", async () => {
     const { drawer } = await mountApp(PR_PATH, undefined, {
       set_file_viewed: () => {

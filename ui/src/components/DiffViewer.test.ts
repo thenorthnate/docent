@@ -95,6 +95,16 @@ afterEach(() => {
 });
 
 describe("DiffViewer", () => {
+  it("offers the Viewed box for a submodule, whose diff isn't shown", async () => {
+    const { select, viewer } = await mountApp(() => TEXT);
+
+    await select(2);
+
+    expect(viewer().text()).toContain("Submodule change not shown.");
+    expect(viewer().find("[data-testid=diff-viewed]").exists()).toBe(true);
+    expect(viewer().find("input[name=diff-layout]").exists()).toBe(false);
+  });
+
   it("ticks the shown file Viewed from its header and moves on to the next file", async () => {
     const { select, store, viewed, viewer } = await mountApp(() => TEXT);
     await select(3);
@@ -179,7 +189,8 @@ describe("DiffViewer", () => {
     await select(2);
 
     expect(asked).toEqual([]);
-    expect(viewer().text()).toBe("Submodule change not shown.");
+    expect(viewer().text()).toContain("Submodule change not shown.");
+    expect(viewer().find(".cm-editor").exists()).toBe(false);
   });
 
   it("says when a file's contents didn't change, as in a pure rename", async () => {

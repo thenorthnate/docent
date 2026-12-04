@@ -44,11 +44,14 @@ watch(
   },
 );
 
+/** Fields that take typed text, where `v` is a letter. A focused checkbox or radio isn't one. */
+const TEXT_FIELDS = "textarea, select, input:not([type=checkbox], [type=radio], [type=button], [type=submit])";
+
 /** `v` ticks or unticks the current file Viewed, unless a field has the keyboard or a shortcut is meant. */
 function onKeydown(event: KeyboardEvent) {
   if (event.key !== "v" || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
   const target = event.target;
-  if (target instanceof HTMLElement && (target.isContentEditable || target.closest("input, textarea, select"))) return;
+  if (target instanceof HTMLElement && (target.isContentEditable || target.closest(TEXT_FIELDS))) return;
   const file = review.currentFile;
   if (!file) return;
   event.preventDefault();
