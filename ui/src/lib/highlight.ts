@@ -1,6 +1,7 @@
 /**
- * Syntax highlighting for the diff viewer (PLAN §5.4): Lezer grammars from
- * `@codemirror/language-data`, each loaded only when a file needs it.
+ * Syntax highlighting for the diff viewer (PLAN §5.4) and Markdown code
+ * blocks (PLAN §3.3): Lezer grammars from
+ * `@codemirror/language-data`, each loaded only when something needs it.
  * Highlighting only parses text; nothing in the repo runs.
  */
 import { LanguageDescription, syntaxHighlighting } from "@codemirror/language";
