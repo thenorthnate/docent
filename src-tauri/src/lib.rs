@@ -270,14 +270,9 @@ async fn moved_blocks(
     store: State<'_, Store>,
 ) -> Result<Vec<PrMovedBlock>, CommandError> {
     let worktrees = worktrees(&app, &state, &store).await?;
-    state
-        .moves
-        .get_or_find(&range, || async {
-            // The eviction carries on in the background.
-            let (moves, _evicting) = worktrees.moved_blocks(&range).await;
-            moves
-        })
-        .await
+    // The eviction carries on in the background.
+    let (moves, _evicting) = worktrees.moved_blocks(&range, &state.moves).await;
+    moves
 }
 
 /// The files ticked Viewed on a PR, with the head-side blob each was ticked at.

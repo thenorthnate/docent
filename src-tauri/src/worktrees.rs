@@ -14,11 +14,12 @@ use crate::changed_files::{self, FileBlobs, PullRange};
 use crate::closed;
 use crate::command_error::CommandError;
 use crate::evict::evict;
+use crate::moves::MovesCache;
 use crate::worktree::{self, OpenedPr};
 
-/// Read while a PR's worktree is being opened or its files listed,
-/// diffed or searched for moves, written while worktrees are evicted or those of closed PRs
-/// removed, so one is never removed while it is in use.
+/// Read while a PR's worktree is being opened or its files listed, diffed
+/// or searched for moves, written while worktrees are evicted or those of
+/// closed PRs removed, so one is never removed while it is in use.
 /// Whatever reads it must end with `evict_soon`.
 pub type InUse = Arc<RwLock<()>>;
 
@@ -88,15 +89,17 @@ impl Worktrees {
         (diff, self.evict_soon())
     }
 
-    /// Finds the blocks moved across a PR's files in its open worktree, then
+    /// Finds the blocks moved across a PR's files in its open worktree, or
+    /// in `cache`, then
     /// enforces the disk cap in the background, as a listing does.
     pub async fn moved_blocks(
         &self,
         range: &PullRange,
+        cache: &MovesCache,
     ) -> (Result<Vec<PrMovedBlock>, CommandError>, JoinHandle<()>) {
         let moves = {
             let _reading = self.in_use.read().await;
-            changed_files::moved_blocks(&self.store, &self.git, &self.root, range).await
+            changed_files::moved_blocks(&self.store, &self.git, &self.root, range, cache).await
         };
         (moves, self.evict_soon())
     }

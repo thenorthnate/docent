@@ -10,6 +10,7 @@ use docent_git::{
 use docent_store::Store;
 
 use crate::command_error::CommandError;
+use crate::moves::MovesCache;
 
 /// The PR whose files are wanted, and the commits to compare: the forge's
 /// base for it, and the head its worktree was opened at.
@@ -59,18 +60,24 @@ pub async fn file_diff(
 }
 
 /// The blocks moved within and between `range`'s changed files, read from
-/// its open worktree.
+/// its open worktree, or from `cache` if they were found before. The repo is
+/// checked either way, so a repo unwatched or unbound since gets nothing.
 pub async fn moved_blocks(
     store: &Store,
     git: &Git,
     worktrees: &Path,
     range: &PullRange,
+    cache: &MovesCache,
 ) -> Result<Vec<PrMovedBlock>, CommandError> {
     let (clone, dest) = pr_worktree(store, git, worktrees, range).await?;
     let (base, head) = (&range.base_sha, &range.head_sha);
-    Ok(git
-        .pr_moved_blocks(&clone.path, &clone.remote, &dest, base, head)
-        .await?)
+    cache
+        .get_or_find(range, || async {
+            Ok(git
+                .pr_moved_blocks(&clone.path, &clone.remote, &dest, base, head)
+                .await?)
+        })
+        .await
 }
 
 /// The clone and worktree of `range`'s PR. Watched and bound repos only; the
@@ -227,16 +234,22 @@ mod tests {
             new_blob: Some(SHA.into()),
         };
         let (git, root) = (git(), data.path());
+        // Moves already found for this range must not skip the checks.
+        let moves = MovesCache::default();
+        moves
+            .get_or_find(&range, || async { Ok(Vec::new()) })
+            .await
+            .unwrap();
 
         let unwatched = changed_files(&store, &git, root, &range).await;
         let unwatched_diff =
             file_diff(&store, &git, root, &range, &blobs, DiffOptions::default()).await;
-        let unwatched_moves = moved_blocks(&store, &git, root, &range).await;
+        let unwatched_moves = moved_blocks(&store, &git, root, &range, &moves).await;
         watch_hello_world(&store).await;
         let unbound = changed_files(&store, &git, root, &range).await;
         let unbound_diff =
             file_diff(&store, &git, root, &range, &blobs, DiffOptions::default()).await;
-        let unbound_moves = moved_blocks(&store, &git, root, &range).await;
+        let unbound_moves = moved_blocks(&store, &git, root, &range, &moves).await;
 
         assert_eq!(unwatched.unwrap_err().kind, "not_watched");
         assert_eq!(unwatched_diff.unwrap_err().kind, "not_watched");

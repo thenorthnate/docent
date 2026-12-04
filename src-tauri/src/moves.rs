@@ -50,17 +50,14 @@ impl MovesCache {
                 range.repo.clone(),
                 range.number,
             );
-            let entry = entries.entry(key).or_insert_with(|| Entry {
+            let fresh = || Entry {
                 base_sha: range.base_sha.clone(),
                 head_sha: range.head_sha.clone(),
                 moves: Arc::default(),
-            });
+            };
+            let entry = entries.entry(key).or_insert_with(fresh);
             if entry.base_sha != range.base_sha || entry.head_sha != range.head_sha {
-                *entry = Entry {
-                    base_sha: range.base_sha.clone(),
-                    head_sha: range.head_sha.clone(),
-                    moves: Arc::default(),
-                };
+                *entry = fresh();
             }
             Arc::clone(&entry.moves)
         };
