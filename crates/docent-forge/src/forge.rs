@@ -5,7 +5,7 @@
 use std::future::Future;
 
 use crate::github::RepoName;
-use crate::{ConnectError, PullOverview, RepoError};
+use crate::{ConnectError, PullOverview, PullThreads, RepoError};
 
 /// An open pull request, as an inbox row shows it. Everything here came from
 /// the forge, so the UI shows it as text only.
@@ -152,6 +152,15 @@ pub trait Forge: Sync {
         repo: &RepoName,
         number: u64,
     ) -> impl Future<Output = Result<PullOverview, RepoError>> + Send;
+
+    /// The review threads on PR `number` in `repo` on `host`, for showing
+    /// them in the diff.
+    fn review_threads(
+        &self,
+        host: &str,
+        repo: &RepoName,
+        number: u64,
+    ) -> impl Future<Output = Result<PullThreads, RepoError>> + Send;
 
     /// Whether each of `pulls` is open, closed or merged, asking each host
     /// once for all of its PRs. A host that fails reports no states at all.
