@@ -3,7 +3,11 @@
 //! Queries are plain SQL checked at runtime, so building needs no database.
 //! The schema lives in `migrations/`, which run every time a store opens.
 
+mod reanchor;
+
 use std::path::Path;
+
+pub use reanchor::{Anchor, LineChange, Side, reanchor};
 
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
