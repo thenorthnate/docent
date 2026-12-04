@@ -6,6 +6,7 @@ mod command_error;
 mod data_folder;
 mod evict;
 mod inbox;
+mod moves;
 mod remember;
 mod review;
 mod shell_env;
@@ -22,7 +23,7 @@ use clone::CloneUpdate;
 use command_error::CommandError;
 use data_folder::{DataAndStorage, DataFolder, SystemDirs};
 use docent_forge::{AccountSummary, Accounts, GhCli, PullOverview, Section, SectionPulls};
-use docent_git::{ChangedFile, DiffOptions, FileDiff, Git};
+use docent_git::{ChangedFile, DiffOptions, FileDiff, Git, PrMovedBlock};
 use docent_store::{OpenReview, RepoId, Store, ViewedFile, WatchedRepo};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
@@ -42,6 +43,8 @@ struct AppState {
     /// Set once the remembered hosts have been reconnected (or have failed).
     restored: OnceCell<()>,
     worktrees_in_use: InUse,
+    /// Each open PR's moved blocks, by base and head.
+    moves: moves::MovesCache,
 }
 
 impl AppState {
@@ -256,6 +259,27 @@ async fn file_diff(
     diff
 }
 
+/// The blocks moved within and between a PR's changed files, each end
+/// named by its file's path in `changed_files`. Found once per base and
+/// head; the UI asks when a PR opens, without waiting on it.
+#[tauri::command]
+async fn moved_blocks(
+    range: changed_files::PullRange,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    store: State<'_, Store>,
+) -> Result<Vec<PrMovedBlock>, CommandError> {
+    let worktrees = worktrees(&app, &state, &store).await?;
+    state
+        .moves
+        .get_or_find(&range, || async {
+            // The eviction carries on in the background.
+            let (moves, _evicting) = worktrees.moved_blocks(&range).await;
+            moves
+        })
+        .await
+}
+
 /// The files ticked Viewed on a PR, with the head-side blob each was ticked at.
 #[tauri::command]
 async fn viewed_files(
@@ -432,6 +456,7 @@ pub fn run() {
             list_open_reviews,
             list_section,
             list_watched_repos,
+            moved_blocks,
             open_pr_worktree,
             pull_overview,
             remove_closed_worktrees,
