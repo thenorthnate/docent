@@ -6,7 +6,7 @@ import { createMemoryHistory } from "vue-router";
 import App from "@/App.vue";
 import { createAppRouter } from "@/router";
 import type { ChangedFile, FileDiff } from "@/lib/review";
-import { DIFF_LAYOUT_KEY, IGNORE_WHITESPACE_KEY } from "@/stores/diffView";
+import { COLLAPSE_UNCHANGED_KEY, DIFF_LAYOUT_KEY, IGNORE_WHITESPACE_KEY } from "@/stores/diffView";
 import { useReviewStore } from "@/stores/review";
 
 const BASE = "b".repeat(40);
@@ -227,6 +227,76 @@ describe("DiffViewer", () => {
     expect(viewer().get("[data-testid=diff-note]").text()).toBe("Whitespace changes only.");
     await select(3);
     expect(viewer().get("[data-testid=diff-note]").text()).toBe("Contents unchanged.");
+  });
+
+  describe("collapsing unchanged lines", () => {
+    // Line 10 of 20 changed: 6 lines fold above it and 8 below.
+    const numbered = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => `${from + i}\n`).join("");
+    const LONG: FileDiff = {
+      kind: "text",
+      old: `${numbered(1, 9)}old\n${numbered(11, 20)}`,
+      new: `${numbered(1, 9)}new\n${numbered(11, 20)}`,
+      hunks: [{ old_start: 10, old_lines: 1, new_start: 10, new_lines: 1 }],
+    };
+    const bars = (viewer: ReturnType<Awaited<ReturnType<typeof mountApp>>["viewer"]>) =>
+      viewer.findAll(".cm-collapsedLines").map((bar) => bar.text());
+    const FOLDED = ["⋯ 6 unchanged lines", "⋯ 8 unchanged lines"];
+
+    it("collapses by default, in unified and split view", async () => {
+      const { select, viewer } = await mountApp(() => LONG);
+      await select(0);
+      expect(bars(viewer())).toEqual(FOLDED);
+      expect((viewer().get("input[value=collapsed]").element as HTMLInputElement).checked).toBe(true);
+
+      await viewer().get("input[value=split]").setValue();
+      await flushPromises();
+
+      expect(bars(viewer())).toEqual([...FOLDED, ...FOLDED]);
+    });
+
+    it("shows the full file on request and keeps that across files, layouts and restarts", async () => {
+      const first = await mountApp(() => LONG);
+      await first.select(0);
+
+      await first.viewer().get("input[value=full]").setValue();
+      await flushPromises();
+      expect(bars(first.viewer())).toEqual([]);
+      expect(first.viewer().findAll(".cm-line")[0].text()).toBe("1");
+      await first.select(1);
+      expect(bars(first.viewer())).toEqual([]);
+      await first.viewer().get("input[value=split]").setValue();
+      await flushPromises();
+      expect(bars(first.viewer())).toEqual([]);
+      first.wrapper.unmount();
+
+      const again = await mountApp(() => LONG);
+      await again.select(0);
+      expect(bars(again.viewer())).toEqual([]);
+      expect((again.viewer().get("input[value=full]").element as HTMLInputElement).checked).toBe(true);
+
+      await again.viewer().get("input[value=collapsed]").setValue();
+      await flushPromises();
+      expect(bars(again.viewer())).toEqual([...FOLDED, ...FOLDED]);
+    });
+
+    it("expands a bar's lines when it's clicked", async () => {
+      const { select, viewer } = await mountApp(() => LONG);
+      await select(0);
+
+      await viewer().get(".cm-collapsedLines").trigger("click");
+
+      expect(bars(viewer())).toEqual(["⋯ 8 unchanged lines"]);
+      expect(viewer().findAll(".cm-line")[0].text()).toBe("1");
+    });
+
+    it("collapses when the saved choice is unreadable", async () => {
+      localStorage.setItem(COLLAPSE_UNCHANGED_KEY, "maybe");
+      const { select, viewer } = await mountApp(() => LONG);
+
+      await select(0);
+
+      expect(bars(viewer())).toEqual(FOLDED);
+    });
   });
 
   it("falls back to the unified view, showing whitespace, when the saved choices are unreadable", async () => {

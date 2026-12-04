@@ -55,12 +55,33 @@ const addedText = EditorView.theme({
   "&.cm-merge-b .cm-changedText": { background: "#22bb2240" },
 });
 
+/**
+ * The gutter and fold bars take the app's theme colours, as the UI mockups
+ * draw them. CodeMirror's own are light unless it's told the page is dark,
+ * and CSS variables follow the theme without remaking the editor. `&.cm-editor`
+ * matches the specificity of CodeMirror's `&light` rules, which come first.
+ */
+const appColors = EditorView.theme({
+  // CodeMirror keeps a 1px border beside the gutter; the mockups draw none.
+  "&.cm-editor .cm-gutters": { backgroundColor: "var(--background)", color: "var(--muted-foreground)", borderColor: "transparent" },
+  "&.cm-editor .cm-collapsedLines": { background: "var(--muted)", color: "var(--muted-foreground)" },
+});
+
 /** A diff config that makes either merge view show `hunks`. */
 function gitConfig(hunks: readonly Hunk[]): DiffConfig {
   const diffConfig: DiffConfig = {};
   gitHunks.set(diffConfig, hunks);
   return diffConfig;
 }
+
+/**
+ * How much of an unchanged stretch stays in view: 3 lines of context beside
+ * each change, and no stretch shorter than 4 lines is folded (PLAN §5.4).
+ */
+const COLLAPSE = { margin: 3, minSize: 4 };
+
+/** The fold bars read "⋯ N unchanged lines". */
+const collapsedPhrase = EditorState.phrases.of({ "$ unchanged lines": "⋯ $ unchanged lines" });
 
 /**
  * How each side reads. Lines split on `\n` only, as in git, so a side must be
@@ -72,13 +93,25 @@ const sideBasics: Extension = [
   // Control bytes are text to git, so they're shown, not left invisible.
   highlightSpecialChars(),
   addedText,
+  appColors,
+  collapsedPhrase,
 ];
 
+/** Whether a view folds unchanged lines into bars that expand on click, or shows the full file. */
+export interface CollapseOption {
+  collapse?: boolean;
+}
+
 /** A read-only unified view of the editor's document against `old`, showing git's `hunks` between them. */
-export function gitDiffView(old: string, hunks: readonly Hunk[]): Extension {
+export function gitDiffView(old: string, hunks: readonly Hunk[], { collapse = false }: CollapseOption = {}): Extension {
   return [
     sideBasics,
-    unifiedMergeView({ original: Text.of(old.split("\n")), diffConfig: gitConfig(hunks), mergeControls: false }),
+    unifiedMergeView({
+      original: Text.of(old.split("\n")),
+      diffConfig: gitConfig(hunks),
+      mergeControls: false,
+      collapseUnchanged: collapse ? COLLAPSE : undefined,
+    }),
   ];
 }
 
@@ -86,18 +119,21 @@ export function gitDiffView(old: string, hunks: readonly Hunk[]): Extension {
  * A read-only side-by-side view of `old` and `new`, lined up on git's
  * `hunks` between them. `extensions` are added to both sides.
  */
-export function gitSplitView(diff: {
-  old: string;
-  new: string;
-  hunks: readonly Hunk[];
-  extensions?: Extension;
-  parent?: Element;
-}): MergeView {
+export function gitSplitView(
+  diff: {
+    old: string;
+    new: string;
+    hunks: readonly Hunk[];
+    extensions?: Extension;
+    parent?: Element;
+  } & CollapseOption,
+): MergeView {
   const side = (doc: string) => ({ doc, extensions: [sideBasics, diff.extensions ?? []] });
   return new MergeView({
     a: side(diff.old),
     b: side(diff.new),
     parent: diff.parent,
     diffConfig: gitConfig(diff.hunks),
+    collapseUnchanged: diff.collapse ? COLLAPSE : undefined,
   });
 }
