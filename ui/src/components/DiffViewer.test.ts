@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { type DOMWrapper, enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { createPinia } from "pinia";
 import { createMemoryHistory } from "vue-router";
@@ -23,18 +23,26 @@ const file = (path: string, old_blob: string | null, new_blob: string | null): C
   new_blob,
 });
 
-// Two names that aren't UTF-8 and look the same once their bad bytes are replaced, a submodule, then a pure rename.
+// Two names that aren't UTF-8 and look the same once their bad bytes are replaced, a submodule, a pure rename, then code.
 const FILES = [
   file("bad\u{fffd}.txt", "1".repeat(40), "2".repeat(40)),
   file("bad\u{fffd}.txt", null, "3".repeat(40)),
   file("vendored-lib", null, null),
   file("z.txt", "4".repeat(40), "4".repeat(40)),
+  file("zone.ts", "5".repeat(40), "6".repeat(40)),
 ];
 
 const TEXT: FileDiff = {
   kind: "text",
   old: "keep\nold line\nend\n",
   new: "keep\nnew line\nend\n",
+  hunks: [{ old_start: 2, old_lines: 1, new_start: 2, new_lines: 1 }],
+};
+
+const CODE: FileDiff = {
+  kind: "text",
+  old: "// keep\nlet old = 1;\nexport {};\n",
+  new: "// keep\nconst fresh = 2;\nexport {};\n",
   hunks: [{ old_start: 2, old_lines: 1, new_start: 2, new_lines: 1 }],
 };
 
@@ -300,5 +308,64 @@ describe("DiffViewer", () => {
 
     expect(viewer().findAll(".cm-editor")).toHaveLength(1);
     expect(asked.map((args) => args.options)).toEqual([SHOWN]);
+  });
+
+  describe("syntax highlighting", () => {
+    /** The text of each token `selector` finds in `root`, once the language has loaded. */
+    const tokens = async (root: () => Pick<DOMWrapper<Element>, "find" | "findAll">, selector: string) => {
+      await vi.waitFor(() => expect(root().find(selector).exists()).toBe(true));
+      return root().findAll(selector).map((token) => token.text());
+    };
+
+    it("highlights code in the unified view, deleted lines too", async () => {
+      const { select, viewer } = await mountApp(() => CODE);
+
+      await select(4);
+
+      expect(await tokens(viewer, ".cm-content .tok-keyword")).toContain("const");
+      expect(await tokens(viewer, ".cm-deletedChunk .tok-keyword")).toContain("let");
+      expect(await tokens(viewer, ".cm-content .tok-comment")).toContain("// keep");
+    });
+
+    it("highlights both sides of the split view", async () => {
+      localStorage.setItem(DIFF_LAYOUT_KEY, "split");
+      const { select, viewer } = await mountApp(() => CODE);
+
+      await select(4);
+
+      expect(await tokens(viewer, ".cm-merge-a .tok-keyword")).toContain("let");
+      expect(await tokens(viewer, ".cm-merge-b .tok-keyword")).toContain("const");
+    });
+
+    it("shows a file of an unknown type as plain text", async () => {
+      const { select, viewer } = await mountApp(() => CODE);
+
+      await select(0);
+
+      expect(viewer().get(".cm-content").text()).toContain("const fresh");
+      expect(viewer().find("[class*=tok-]").exists()).toBe(false);
+      expect(viewer().find("[data-testid=highlight-note]").exists()).toBe(false);
+    });
+
+    it("shows a side over 20,000 lines as plain text, with a note", async () => {
+      const big = "const x = 1;\n".repeat(20_001);
+      const { select, viewer } = await mountApp(() => ({ kind: "text", old: big, new: big, hunks: [] }));
+
+      await select(4);
+
+      expect(viewer().get("[data-testid=highlight-note]").text()).toBe("Too large to highlight, so shown as plain text.");
+      expect(viewer().find(".cm-editor").exists()).toBe(true);
+      expect(viewer().find("[class*=tok-]").exists()).toBe(false);
+    });
+
+    it("adds no note to a large file that has no grammar anyway", async () => {
+      const big = "plain\n".repeat(20_001);
+      const { select, viewer } = await mountApp(() => ({ kind: "text", old: big, new: big, hunks: [] }));
+
+      await select(0);
+
+      expect(viewer().find(".cm-editor").exists()).toBe(true);
+      expect(viewer().find("[data-testid=highlight-note]").exists()).toBe(false);
+    });
   });
 });

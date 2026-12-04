@@ -6,6 +6,7 @@ import { EditorState } from "@codemirror/state";
 import { EditorView, lineNumbers } from "@codemirror/view";
 import { Button } from "@/components/ui/button";
 import { gitDiffView, gitSplitView } from "@/lib/gitChunks";
+import { type DiffHighlighting, diffHighlighting, PLAIN } from "@/lib/highlight";
 import { messageOf } from "@/lib/ipc";
 import type { ChangedFile, FileDiff } from "@/lib/review";
 import { type DiffLayout, useDiffViewStore } from "@/stores/diffView";
@@ -27,6 +28,8 @@ const unchangedLineOptions: { collapse: boolean; label: string }[] = [
 ];
 
 const diff = shallowRef<FileDiff | null>(null);
+/** The shown diff's highlighting, set with it. */
+const highlighting = shallowRef<DiffHighlighting>(PLAIN);
 const error = ref<string | null>(null);
 const host = useTemplateRef<HTMLElement>("host");
 /** The unified view's editor, or the split view's pair. */
@@ -45,7 +48,11 @@ async function load() {
     const blobs = { old_blob: file.old_blob, new_blob: file.new_blob };
     const options = { ignore_whitespace: ignoreWhitespace.value };
     const found = await invoke<FileDiff>("file_diff", { range: range.value, blobs, options });
-    if (id === latest) diff.value = found;
+    // The grammar loads before the diff shows, so the editor is made once, highlighted.
+    const highlightingFound = found.kind === "text" ? await diffHighlighting(file.path, found.old, found.new) : PLAIN;
+    if (id !== latest) return;
+    highlighting.value = highlightingFound;
+    diff.value = found;
   } catch (err) {
     if (id === latest) error.value = messageOf(err);
   }
@@ -61,7 +68,7 @@ watch(
     editor?.destroy();
     editor = null;
     if (shown?.kind !== "text" || !parent) return;
-    const basics = [lineNumbers(), EditorView.editable.of(false)];
+    const basics = [lineNumbers(), EditorView.editable.of(false), highlighting.value.extension];
     if (shape === "split") {
       editor = gitSplitView({ old: shown.old, new: shown.new, hunks: shown.hunks, extensions: basics, parent, collapse });
       return;
@@ -202,6 +209,13 @@ function isSubmodule(file: ChangedFile): boolean {
         class="mb-2 text-muted-foreground"
       >
         {{ unchangedNote(currentFile) }}
+      </p>
+      <p
+        v-if="highlighting.tooLarge"
+        data-testid="highlight-note"
+        class="mb-2 text-muted-foreground"
+      >
+        Too large to highlight, so shown as plain text.
       </p>
       <div
         ref="host"

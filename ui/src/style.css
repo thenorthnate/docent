@@ -81,6 +81,14 @@
     --sidebar-accent-foreground: oklch(0.205 0 0);
     --sidebar-border: oklch(0.922 0 0);
     --sidebar-ring: oklch(0.708 0 0);
+    --syntax-keyword: oklch(0.55 0.2 15);
+    --syntax-string: oklch(0.4 0.12 250);
+    --syntax-literal: oklch(0.5 0.15 250);
+    --syntax-comment: oklch(0.55 0.01 260);
+    --syntax-definition: oklch(0.5 0.17 300);
+    --syntax-type: oklch(0.55 0.13 55);
+    --syntax-property: oklch(0.45 0.13 250);
+    --syntax-invalid: oklch(0.577 0.245 27.325);
 }
 
 .dark {
@@ -115,6 +123,14 @@
     --sidebar-accent-foreground: oklch(0.985 0 0);
     --sidebar-border: oklch(1 0 0 / 10%);
     --sidebar-ring: oklch(0.556 0 0);
+    --syntax-keyword: oklch(0.72 0.16 20);
+    --syntax-string: oklch(0.82 0.08 240);
+    --syntax-literal: oklch(0.78 0.11 240);
+    --syntax-comment: oklch(0.65 0.01 260);
+    --syntax-definition: oklch(0.8 0.11 300);
+    --syntax-type: oklch(0.8 0.12 65);
+    --syntax-property: oklch(0.78 0.11 240);
+    --syntax-invalid: oklch(0.704 0.191 22.216);
 }
 
 @layer base {
@@ -142,4 +158,24 @@
   .markdown table { @apply block overflow-x-auto; }
   .markdown :is(th, td) { @apply border px-2 py-1; }
   .markdown hr { @apply border-t; }
+}
+/*
+ * Syntax colours for @lezer/highlight's classHighlighter, in the diff viewer
+ * and (from #87) Markdown code blocks. They follow the theme through the
+ * --syntax-* variables above.
+ */
+@layer components {
+  .tok-keyword, .tok-variableName2, .tok-heading { color: var(--syntax-keyword); }
+  .tok-string, .tok-string2, .tok-url { color: var(--syntax-string); }
+  .tok-number, .tok-bool, .tok-atom, .tok-literal { color: var(--syntax-literal); }
+  .tok-comment, .tok-meta { color: var(--syntax-comment); }
+  .tok-comment { font-style: italic; }
+  .tok-typeName, .tok-className, .tok-namespace { color: var(--syntax-type); }
+  .tok-propertyName { color: var(--syntax-property); }
+  /* After .tok-propertyName, so a property's definition takes this colour. */
+  .tok-definition, .tok-macroName, .tok-labelName { color: var(--syntax-definition); }
+  .tok-heading, .tok-strong { font-weight: 600; }
+  .tok-emphasis { font-style: italic; }
+  .tok-link { text-decoration: underline; }
+  .tok-invalid { color: var(--syntax-invalid); }
 }

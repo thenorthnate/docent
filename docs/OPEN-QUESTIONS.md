@@ -256,3 +256,12 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | Settings layout | One drawer tab and route per section: Accounts, Repositories, Appearance, Data & storage |
 | Watched repos | Managed in Settings → Repositories, not the inbox drawer. The inbox keeps an empty state and the inline **Watch** on the unwatched line |
 | Open reviews | The Review drawer lists every PR worktree on disk, read-only; removal stays in Settings → Data & storage |
+
+### Added while building syntax highlighting (#86)
+
+| Topic | Decision |
+|---|---|
+| Makefiles | Shown plain. Neither `@codemirror/language-data` nor `@codemirror/legacy-modes` has a make grammar, and mapping Makefiles to Shell colours targets and variables wrongly. A small make mode can come later if it's missed |
+| A side over the limit | The whole file shows plain, with a note, so the unified view's deleted lines and the split view's two sides always match |
+| Colours | `@lezer/highlight`'s `classHighlighter` emits `tok-*` classes, coloured in `style.css` through `--syntax-*` variables for each theme. Markdown code blocks (#87) reuse the same classes |
+| Deleted lines in unified view | Highlighted by `@codemirror/merge`, which parses each deleted chunk on its own, so a chunk inside a comment or string can be coloured wrongly, and skips chunks over 3,000 characters. Its `syntaxHighlightDeletionsMaxLength` option is ignored (hard-coded in 6.12). Split view parses whole sides and has neither limit. Upstreaming a fix for the option is a follow-up |
