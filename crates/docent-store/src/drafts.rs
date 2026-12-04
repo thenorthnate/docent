@@ -152,6 +152,61 @@ impl Store {
         row.ok_or(StoreError::DraftNotFound(id))?.try_into()
     }
 
+    /// Records where a pending comment written at `from_head` belongs at
+    /// `to_head`, as [`crate::reanchor`] or the user placed it. With no
+    /// anchor it is marked stale, keeping the lines and head it was written
+    /// on. Returns `None`, changing nothing, if the comment is no longer at
+    /// `from_head`.
+    pub async fn reanchor_draft(
+        &self,
+        id: DraftId,
+        from_head: &str,
+        to_head: &str,
+        anchor: Option<&Anchor>,
+    ) -> Result<Option<Draft>, StoreError> {
+        let row: Option<DraftRow> = match anchor {
+            None => {
+                sqlx::query_as(concat!(
+                    "UPDATE pending_comments SET stale = 1 WHERE id = ?1 AND head_sha = ?2 ",
+                    "RETURNING id, path, side, line, line_start, body_md, head_sha, stale, kind"
+                ))
+                .bind(id)
+                .bind(from_head)
+                .fetch_optional(&self.pool)
+                .await?
+            }
+            Some(anchor) => {
+                let (side, line, line_start) = anchor_columns(anchor)?;
+                sqlx::query_as(concat!(
+                    "UPDATE pending_comments SET side = ?3, line = ?4, line_start = ?5, ",
+                    "head_sha = ?6, stale = 0 WHERE id = ?1 AND head_sha = ?2 ",
+                    "RETURNING id, path, side, line, line_start, body_md, head_sha, stale, kind"
+                ))
+                .bind(id)
+                .bind(from_head)
+                .bind(side)
+                .bind(line)
+                .bind(line_start)
+                .bind(to_head)
+                .fetch_optional(&self.pool)
+                .await?
+            }
+        };
+        match row {
+            Some(row) => Ok(Some(row.try_into()?)),
+            None if self.draft_exists(id).await? => Ok(None),
+            None => Err(StoreError::DraftNotFound(id)),
+        }
+    }
+
+    async fn draft_exists(&self, id: DraftId) -> Result<bool, StoreError> {
+        let exists = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pending_comments WHERE id = ?1)")
+            .bind(id)
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(exists)
+    }
+
     /// Drops a pending comment.
     pub async fn delete_draft(&self, id: DraftId) -> Result<(), StoreError> {
         let result = sqlx::query("DELETE FROM pending_comments WHERE id = ?1")
