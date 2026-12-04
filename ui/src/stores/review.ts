@@ -60,19 +60,21 @@ export const useReviewStore = defineStore("review", () => {
     viewed.value = new Map();
     if (!range.value) return;
     // The ticks load on their own, so failing to read them still shows the files.
-    void invoke<ViewedFile[]>("viewed_files", { pr: prOf(range.value) }).then(
-      (ticked) => {
-        if (id === latest) viewed.value = new Map(ticked.map((file) => [file.path, file.blob_id]));
-      },
-      (err) => {
-        if (id === latest) viewedError.value = messageOf(err);
-      },
-    );
+    void loadViewed(id, range.value);
     try {
       const found = await invoke<ChangedFile[]>("changed_files", { range: range.value });
       if (id === latest) files.value = found;
     } catch (err) {
       if (id === latest) error.value = messageOf(err);
+    }
+  }
+
+  async function loadViewed(id: number, at: PullRange) {
+    try {
+      const ticked = await invoke<ViewedFile[]>("viewed_files", { pr: prOf(at) });
+      if (id === latest) viewed.value = new Map(ticked.map((file) => [file.path, file.blob_id]));
+    } catch (err) {
+      if (id === latest) viewedError.value = messageOf(err);
     }
   }
 
