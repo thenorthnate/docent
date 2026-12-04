@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
+use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use crate::github::{self, RepoName};
 use crate::{
     ConnectError, Forge, ForgeRepo, GhCli, Host, HostFailure, PullOverview, PullRef, PullStates,
-    RepoError, Section, SectionPulls, Token,
+    PullThreads, RepoError, Section, SectionPulls, Token,
 };
 
 type ApiBase = Box<dyn Fn(&Host) -> String + Send + Sync>;
@@ -209,6 +210,39 @@ impl Accounts {
         }
     }
 
+    /// Runs `fetch` for PR `number` in `repo` on connected `host`, with the
+    /// request timeout. A 404 means the PR isn't there, or the token can't
+    /// see it.
+    async fn ask_about_pull<T, Fut>(
+        &self,
+        host: &str,
+        repo: &RepoName,
+        number: u64,
+        fetch: impl FnOnce(Host, String, Arc<Token>) -> Fut,
+    ) -> Result<T, RepoError>
+    where
+        Fut: Future<Output = Result<T, github::ApiError>>,
+    {
+        let host = Host::parse(host)?;
+        let (_, token) = self.connected(&host)?;
+        let api_base = (self.api_base)(&host);
+        let fetch = fetch(host.clone(), api_base, token);
+        match tokio::time::timeout(self.request_timeout, fetch).await {
+            Ok(Ok(found)) => Ok(found),
+            Ok(Err(github::ApiError::NotFound)) => Err(RepoError::PullNotFound {
+                host: host.as_str().to_string(),
+                repo: repo.to_string(),
+                number,
+            }),
+            Ok(Err(github::ApiError::Connect(err))) => Err(err.into()),
+            Err(_) => Err(ConnectError::Unreachable {
+                host: host.as_str().to_string(),
+                reason: "no answer in time".to_string(),
+            }
+            .into()),
+        }
+    }
+
     /// The account and token for `host`, if it is connected. The token is
     /// shared, so no lock is held across an API call.
     fn connected(&self, host: &Host) -> Result<(AccountSummary, Arc<Token>), RepoError> {
@@ -284,24 +318,22 @@ impl Forge for Accounts {
         repo: &RepoName,
         number: u64,
     ) -> Result<PullOverview, RepoError> {
-        let host = Host::parse(host)?;
-        let (_, token) = self.connected(&host)?;
-        let api_base = (self.api_base)(&host);
-        let fetch = github::pull_overview(&host, &api_base, &token, repo, number);
-        match tokio::time::timeout(self.request_timeout, fetch).await {
-            Ok(Ok(overview)) => Ok(overview),
-            Ok(Err(github::ApiError::NotFound)) => Err(RepoError::PullNotFound {
-                host: host.as_str().to_string(),
-                repo: repo.to_string(),
-                number,
-            }),
-            Ok(Err(github::ApiError::Connect(err))) => Err(err.into()),
-            Err(_) => Err(ConnectError::Unreachable {
-                host: host.as_str().to_string(),
-                reason: "no answer in time".to_string(),
-            }
-            .into()),
-        }
+        self.ask_about_pull(host, repo, number, |host, api_base, token| async move {
+            github::pull_overview(&host, &api_base, &token, repo, number).await
+        })
+        .await
+    }
+
+    async fn review_threads(
+        &self,
+        host: &str,
+        repo: &RepoName,
+        number: u64,
+    ) -> Result<PullThreads, RepoError> {
+        self.ask_about_pull(host, repo, number, |host, api_base, token| async move {
+            github::review_threads(&host, &api_base, &token, repo, number).await
+        })
+        .await
     }
 
     async fn pull_states(&self, pulls: &[PullRef]) -> PullStates {

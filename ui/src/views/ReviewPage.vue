@@ -5,6 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import DiffViewer from "@/components/DiffViewer.vue";
 import PrWorktree from "@/components/PrWorktree.vue";
 import PullOverview from "@/components/PullOverview.vue";
+import ReviewPanel from "@/components/ReviewPanel.vue";
 import { messageOf } from "@/lib/ipc";
 import { CI_ICONS, CI_LABELS, pullKey } from "@/lib/pull";
 import type { PullOverview as Overview } from "@/lib/review";
@@ -97,97 +98,100 @@ watch(
 <template>
   <div
     v-if="pr"
-    class="space-y-4 p-6"
+    class="flex gap-6 p-6"
   >
-    <header class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-      <nav
-        aria-label="Breadcrumb"
-        class="min-w-0"
-      >
-        <ol class="flex items-center gap-2 text-sm text-muted-foreground">
-          <li>
-            <RouterLink
-              to="/inbox"
-              class="hover:text-foreground hover:underline"
+    <div class="min-w-0 flex-1 space-y-4">
+      <header class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <nav
+          aria-label="Breadcrumb"
+          class="min-w-0"
+        >
+          <ol class="flex items-center gap-2 text-sm text-muted-foreground">
+            <li>
+              <RouterLink
+                to="/inbox"
+                class="hover:text-foreground hover:underline"
+              >
+                Inbox
+              </RouterLink>
+            </li>
+            <li class="shrink-0 before:mr-2 before:content-['›']">
+              {{ pr.owner }}/{{ pr.repo }}
+            </li>
+            <li
+              aria-current="page"
+              class="truncate font-medium text-foreground before:mr-2 before:font-normal before:text-muted-foreground before:content-['›']"
             >
-              Inbox
-            </RouterLink>
-          </li>
-          <li class="shrink-0 before:mr-2 before:content-['›']">
-            {{ pr.owner }}/{{ pr.repo }}
-          </li>
-          <li
-            aria-current="page"
-            class="truncate font-medium text-foreground before:mr-2 before:font-normal before:text-muted-foreground before:content-['›']"
-          >
-            <template v-if="overview">
-              {{ overview.title }}
-            </template>
-            #{{ pr.number }}
-          </li>
-        </ol>
-      </nav>
-      <span
-        v-if="overview"
-        data-testid="ci-status"
-        class="flex shrink-0 items-center gap-1.5 text-sm"
-        :class="CI_ICONS[overview.ci].tone"
-      >
-        <component
-          :is="CI_ICONS[overview.ci].icon"
-          class="size-4"
-          aria-hidden="true"
-        />
-        {{ CI_LABELS[overview.ci] }}
-      </span>
-    </header>
+              <template v-if="overview">
+                {{ overview.title }}
+              </template>
+              #{{ pr.number }}
+            </li>
+          </ol>
+        </nav>
+        <span
+          v-if="overview"
+          data-testid="ci-status"
+          class="flex shrink-0 items-center gap-1.5 text-sm"
+          :class="CI_ICONS[overview.ci].tone"
+        >
+          <component
+            :is="CI_ICONS[overview.ci].icon"
+            class="size-4"
+            aria-hidden="true"
+          />
+          {{ CI_LABELS[overview.ci] }}
+        </span>
+      </header>
 
-    <PrWorktree
-      :host="pr.host"
-      :owner="pr.owner"
-      :repo="pr.repo"
-      :number="pr.number"
-      @ready="headSha = $event"
-    />
+      <PrWorktree
+        :host="pr.host"
+        :owner="pr.owner"
+        :repo="pr.repo"
+        :number="pr.number"
+        @ready="headSha = $event"
+      />
 
-    <div
-      role="tablist"
-      class="flex gap-4 border-b text-sm"
-    >
-      <button
-        v-for="item in TABS"
-        :key="item.id"
-        role="tab"
-        :aria-selected="tab === item.id"
-        class="-mb-px border-b-2 border-transparent pb-2 text-muted-foreground aria-selected:border-foreground aria-selected:font-medium aria-selected:text-foreground"
-        @click="tab = item.id"
+      <div
+        role="tablist"
+        class="flex gap-4 border-b text-sm"
       >
-        {{ item.label }}
-      </button>
+        <button
+          v-for="item in TABS"
+          :key="item.id"
+          role="tab"
+          :aria-selected="tab === item.id"
+          class="-mb-px border-b-2 border-transparent pb-2 text-muted-foreground aria-selected:border-foreground aria-selected:font-medium aria-selected:text-foreground"
+          @click="tab = item.id"
+        >
+          {{ item.label }}
+        </button>
+      </div>
+
+      <DiffViewer
+        v-if="tab === 'changes'"
+        role="tabpanel"
+      />
+      <p
+        v-else-if="error"
+        role="alert"
+        class="text-sm text-destructive"
+      >
+        {{ error }}
+      </p>
+      <p
+        v-else-if="loading"
+        class="text-sm text-muted-foreground"
+      >
+        Loading…
+      </p>
+      <PullOverview
+        v-else-if="overview"
+        role="tabpanel"
+        :overview="overview"
+      />
     </div>
-
-    <DiffViewer
-      v-if="tab === 'changes'"
-      role="tabpanel"
-    />
-    <p
-      v-else-if="error"
-      role="alert"
-      class="text-sm text-destructive"
-    >
-      {{ error }}
-    </p>
-    <p
-      v-else-if="loading"
-      class="text-sm text-muted-foreground"
-    >
-      Loading…
-    </p>
-    <PullOverview
-      v-else-if="overview"
-      role="tabpanel"
-      :overview="overview"
-    />
+    <ReviewPanel class="w-80 shrink-0" />
   </div>
   <div
     v-else

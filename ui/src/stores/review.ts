@@ -3,7 +3,7 @@ import { computed, ref, shallowRef } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { messageOf } from "@/lib/ipc";
 import { fileTreeRows } from "@/lib/fileTree";
-import type { ChangedFile } from "@/lib/review";
+import type { ChangedFile, PullThreads, ReviewThread } from "@/lib/review";
 import { type ViewedFile, type ViewedState, viewedState } from "@/lib/viewed";
 
 /** The PR being reviewed, and the commits its diff compares. */
@@ -41,6 +41,41 @@ export const useReviewStore = defineStore("review", () => {
   /** Why the last tick or untick could not be saved. */
   const viewedError = ref<string | null>(null);
 
+  /** The PR's review threads; `null` until they've loaded. */
+  const threads = shallowRef<ReviewThread[] | null>(null);
+  /** The forge has more threads than were fetched. */
+  const threadsTruncated = ref(false);
+  /** Why the threads could not be read. */
+  const threadsError = ref<string | null>(null);
+
+  /**
+   * Where the diff shows `thread`: on its file, under its line, or listed as
+   * outdated, when GitHub no longer places it on a line or its file is no
+   * longer in the diff.
+   */
+  function placeOf(thread: ReviewThread, paths: ReadonlySet<string>): "file" | "inline" | "outdated" {
+    if (!paths.has(thread.path)) return "outdated";
+    if (thread.subject === "file") return "file";
+    return thread.line === null ? "outdated" : "inline";
+  }
+
+  /** Threads the diff can't show, once the files are known. */
+  const outdated = computed(() => {
+    if (!files.value) return [];
+    const paths = new Set(files.value.map((file) => file.path));
+    return (threads.value ?? []).filter((thread) => placeOf(thread, paths) === "outdated");
+  });
+
+  /** The threads the diff shows in `file`: on the file itself, and inline under their lines. */
+  function threadsIn(file: ChangedFile): { onFile: ReviewThread[]; inline: ReviewThread[] } {
+    const paths = new Set([file.path]);
+    const here = (threads.value ?? []).filter((thread) => thread.path === file.path);
+    return {
+      onFile: here.filter((thread) => placeOf(thread, paths) === "file"),
+      inline: here.filter((thread) => placeOf(thread, paths) === "inline"),
+    };
+  }
+
   /** Paths whose tick or untick is being saved. */
   const saving = new Set<string>();
 
@@ -58,9 +93,13 @@ export const useReviewStore = defineStore("review", () => {
     error.value = null;
     viewedError.value = null;
     viewed.value = new Map();
+    threads.value = null;
+    threadsTruncated.value = false;
+    threadsError.value = null;
     if (!range.value) return;
-    // The ticks load on their own, so failing to read them still shows the files.
+    // The ticks and threads load on their own, so failing to read them still shows the files.
     void loadViewed(id, range.value);
+    void loadThreads(id, range.value);
     try {
       const found = await invoke<ChangedFile[]>("changed_files", { range: range.value });
       if (id === latest) files.value = found;
@@ -75,6 +114,17 @@ export const useReviewStore = defineStore("review", () => {
       if (id === latest) viewed.value = new Map(ticked.map((file) => [file.path, file.blob_id]));
     } catch (err) {
       if (id === latest) viewedError.value = messageOf(err);
+    }
+  }
+
+  async function loadThreads(id: number, at: PullRange) {
+    try {
+      const found = await invoke<PullThreads>("review_threads", prOf(at));
+      if (id !== latest) return;
+      threads.value = found.threads;
+      threadsTruncated.value = found.truncated;
+    } catch (err) {
+      if (id === latest) threadsError.value = messageOf(err);
     }
   }
 
@@ -131,5 +181,22 @@ export const useReviewStore = defineStore("review", () => {
     return after.find((other) => stateOf(other) !== "viewed") ?? null;
   }
 
-  return { range, files, error, currentFile, viewed, viewedError, load, show, select, stateOf, toggleViewed };
+  return {
+    range,
+    files,
+    error,
+    currentFile,
+    viewed,
+    viewedError,
+    threads,
+    threadsTruncated,
+    threadsError,
+    outdated,
+    threadsIn,
+    load,
+    show,
+    select,
+    stateOf,
+    toggleViewed,
+  };
 });
