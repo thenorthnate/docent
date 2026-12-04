@@ -143,6 +143,9 @@ fn a_large_pr_is_matched_quickly() {
     let took = started.elapsed();
 
     assert_eq!(moves.len(), FILES);
-    assert_eq!(moves[0], mv((FILES - 1, 1, 40), (0, 361, 40), MoveKind::Exact));
+    assert_eq!(
+        moves[0],
+        mv((FILES - 1, 1, 40), (0, 361, 40), MoveKind::Exact)
+    );
     assert!(took < Duration::from_secs(2), "took {took:?}");
 }
