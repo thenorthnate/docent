@@ -1,6 +1,7 @@
 /**
- * Syntax highlighting for the diff viewer (PLAN §5.4): Lezer grammars from
- * `@codemirror/language-data`, each loaded only when a file needs it.
+ * Syntax highlighting for the diff viewer (PLAN §5.4) and Markdown code
+ * blocks (PLAN §3.3): Lezer grammars from `@codemirror/language-data`, each
+ * loaded only when something needs it.
  * Highlighting only parses text; nothing in the repo runs.
  */
 import { LanguageDescription, syntaxHighlighting } from "@codemirror/language";
@@ -55,4 +56,21 @@ export async function diffHighlighting(path: string, oldText: string, newText: s
   if (exceedsHighlightLimit(oldText) || exceedsHighlightLimit(newText)) return { extension: [], tooLarge: true };
   const support = await language.load().catch(() => null);
   return support ? { extension: [support, syntaxHighlighting(classHighlighter)], tooLarge: false } : PLAIN;
+}
+
+/** Fence languages that ask for plain text. `text` would otherwise be LaTeX, which claims the `.text` extension. */
+const PLAIN_FENCES = new Set(["text", "plaintext", "plain", "txt"]);
+
+/**
+ * The language for a Markdown code block whose info string is `info`, by its
+ * first word as a language name or alias (`rust`, `js`), matched exactly in
+ * any case, and then as an extension (`rs`), or `null` to show it plain.
+ */
+export function languageForFence(info: string): LanguageDescription | null {
+  const name = info.trim().split(/\s+/, 1)[0] ?? "";
+  if (!/^[\w+#-]+$/.test(name) || PLAIN_FENCES.has(name.toLowerCase())) return null;
+  // Not fuzzy: that finds an alias anywhere in the name, so `text` would be LaTeX.
+  const byName = LanguageDescription.matchLanguageName(languages, name, false);
+  // As a file name, so an extension like `rs` finds its language the way a diff's file would.
+  return byName ?? languageFor(`code.${name}`);
 }

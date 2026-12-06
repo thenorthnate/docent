@@ -1,10 +1,26 @@
 <script setup lang="ts">
-import { computed } from "vue";
-import { renderMarkdown } from "@/lib/markdown";
+import { ref, watch } from "vue";
+import { loadCodeLanguages, renderMarkdown } from "@/lib/markdown";
 
 const props = defineProps<{ source: string }>();
 
-const html = computed(() => renderMarkdown(props.source));
+const html = ref("");
+
+/**
+ * Renders at once, with code blocks plain until their grammars load, then
+ * again once they have. The second render reads the source as it is then, so
+ * a grammar that finishes after the source changed never brings back old text.
+ */
+watch(
+  () => props.source,
+  (source) => {
+    html.value = renderMarkdown(source);
+    void loadCodeLanguages(source).then((loaded) => {
+      if (loaded) html.value = renderMarkdown(props.source);
+    });
+  },
+  { immediate: true },
+);
 
 /**
  * A link would navigate the app's own window away from Docent, so clicks are
