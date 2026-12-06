@@ -6,7 +6,7 @@ use std::process::Command;
 
 use docent_git::{
     ChangedFile, DiffOptions, FileDiff, FileStatus, Git, GitError, Hunk, LineCounts, LineRange,
-    MoveKind, MovedBlock, PrWorktreePath, WorktreesRoot, moved_blocks,
+    MoveEnd, MoveKind, MovedBlock, PrMovedBlock, PrWorktreePath, WorktreesRoot, moved_blocks,
 };
 
 fn git() -> Git {
@@ -385,6 +385,43 @@ fn text(diff: FileDiff) -> (String, String, Vec<Hunk>) {
         FileDiff::Text { old, new, hunks } => (old, new, hunks),
         other => panic!("expected a text diff, got {other:?}"),
     }
+}
+
+/// A PR's moves across its files (PLAN §5.14): a function moved from one
+/// file to another, named by each file's path in the listing. A binary file
+/// changed alongside has no lines to move.
+#[tokio::test]
+async fn a_prs_moves_between_files_name_both_files() {
+    let greet = "fn greet(name: &str) {\n    println!(\"hello, {name}\");\n}\n";
+    let main = "fn main() {}\n";
+    let old_a = format!("{main}{greet}");
+    let f = Fixture::new(&[
+        ("a.rs", old_a.as_bytes()),
+        ("b.rs", main.as_bytes()),
+        ("logo.png", b"\0old"),
+    ]);
+    f.write("a.rs", main.as_bytes());
+    f.write("b.rs", format!("{main}{greet}").as_bytes());
+    f.write("logo.png", b"\0new");
+    let head = f.open_pr().await;
+
+    let moves = git()
+        .pr_moved_blocks(&f.clone, "origin", &f.dest(), &f.main(), &head)
+        .await
+        .expect("finds moves");
+
+    let end = |path: &str, start| MoveEnd {
+        path: path.to_string(),
+        range: LineRange { start, lines: 3 },
+    };
+    assert_eq!(
+        moves,
+        [PrMovedBlock {
+            old: end("a.rs", 2),
+            new: end("b.rs", 2),
+            kind: MoveKind::Exact,
+        }]
+    );
 }
 
 /// Moved-block detection fed the hunks git really gives (PLAN §5.14): a

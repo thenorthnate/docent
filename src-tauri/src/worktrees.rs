@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use docent_forge::Forge;
-use docent_git::{ChangedFile, DiffOptions, FileDiff, Git};
+use docent_git::{ChangedFile, DiffOptions, FileDiff, Git, PrMovedBlock};
 use docent_store::Store;
 use tauri::async_runtime::JoinHandle;
 use tokio::sync::RwLock;
@@ -14,11 +14,12 @@ use crate::changed_files::{self, FileBlobs, PullRange};
 use crate::closed;
 use crate::command_error::CommandError;
 use crate::evict::evict;
+use crate::moves::MovesCache;
 use crate::worktree::{self, OpenedPr};
 
-/// Read while a PR's worktree is being opened or its files listed or
-/// diffed, written while worktrees are evicted or those of closed PRs
-/// removed, so one is never removed while it is in use.
+/// Read while a PR's worktree is being opened or its files listed, diffed
+/// or searched for moves, written while worktrees are evicted or those of
+/// closed PRs removed, so one is never removed while it is in use.
 /// Whatever reads it must end with `evict_soon`.
 pub type InUse = Arc<RwLock<()>>;
 
@@ -86,6 +87,21 @@ impl Worktrees {
                 .await
         };
         (diff, self.evict_soon())
+    }
+
+    /// Finds the blocks moved across a PR's files in its open worktree, or
+    /// in `cache`, then
+    /// enforces the disk cap in the background, as a listing does.
+    pub async fn moved_blocks(
+        &self,
+        range: &PullRange,
+        cache: &MovesCache,
+    ) -> (Result<Vec<PrMovedBlock>, CommandError>, JoinHandle<()>) {
+        let moves = {
+            let _reading = self.in_use.read().await;
+            changed_files::moved_blocks(&self.store, &self.git, &self.root, range, cache).await
+        };
+        (moves, self.evict_soon())
     }
 
     /// Removes the worktrees and pins of PRs the forge says are closed or

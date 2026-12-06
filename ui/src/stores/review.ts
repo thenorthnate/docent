@@ -3,7 +3,7 @@ import { computed, ref, shallowRef } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { messageOf } from "@/lib/ipc";
 import { fileTreeRows } from "@/lib/fileTree";
-import type { ChangedFile } from "@/lib/review";
+import type { ChangedFile, MovedBlock } from "@/lib/review";
 import { type ViewedFile, type ViewedState, viewedState } from "@/lib/viewed";
 
 /** The PR being reviewed, and the commits its diff compares. */
@@ -36,6 +36,11 @@ export const useReviewStore = defineStore("review", () => {
     return files.value?.find(same) ?? null;
   });
 
+  /** The blocks moved within and between the files; `null` until found, which may take a while. */
+  const moves = shallowRef<MovedBlock[] | null>(null);
+  /** Why moves could not be found. */
+  const movesError = ref<string | null>(null);
+
   /** Each ticked path's head-side blob when it was ticked. */
   const viewed = shallowRef<ReadonlyMap<string, string | null>>(new Map());
   /** Why the last tick or untick could not be saved. */
@@ -58,9 +63,12 @@ export const useReviewStore = defineStore("review", () => {
     error.value = null;
     viewedError.value = null;
     viewed.value = new Map();
+    moves.value = null;
+    movesError.value = null;
     if (!range.value) return;
-    // The ticks load on their own, so failing to read them still shows the files.
+    // The ticks and moves load on their own, so failing to read them still shows the files.
     void loadViewed(id, range.value);
+    void loadMoves(id, range.value);
     try {
       const found = await invoke<ChangedFile[]>("changed_files", { range: range.value });
       if (id === latest) files.value = found;
@@ -75,6 +83,15 @@ export const useReviewStore = defineStore("review", () => {
       if (id === latest) viewed.value = new Map(ticked.map((file) => [file.path, file.blob_id]));
     } catch (err) {
       if (id === latest) viewedError.value = messageOf(err);
+    }
+  }
+
+  async function loadMoves(id: number, at: PullRange) {
+    try {
+      const found = await invoke<MovedBlock[]>("moved_blocks", { range: at });
+      if (id === latest) moves.value = found;
+    } catch (err) {
+      if (id === latest) movesError.value = messageOf(err);
     }
   }
 
@@ -131,5 +148,19 @@ export const useReviewStore = defineStore("review", () => {
     return after.find((other) => stateOf(other) !== "viewed") ?? null;
   }
 
-  return { range, files, error, currentFile, viewed, viewedError, load, show, select, stateOf, toggleViewed };
+  return {
+    range,
+    files,
+    error,
+    currentFile,
+    moves,
+    movesError,
+    viewed,
+    viewedError,
+    load,
+    show,
+    select,
+    stateOf,
+    toggleViewed,
+  };
 });
