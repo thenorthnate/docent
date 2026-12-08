@@ -1,3 +1,4 @@
+import type { CommentSide } from "@/lib/commentable";
 import type { CiStatus } from "@/stores/inbox";
 
 /** A PR's description, checks and timeline, as `pull_overview` reports it. Every string came from the forge. */
@@ -120,4 +121,21 @@ export type PullThreads = {
   threads: ReviewThread[];
   /** There are more threads than Docent fetched. */
   truncated: boolean;
+};
+
+/** Where a pending comment sits: on the whole file, or on lines `start..=end` of one side. */
+export type DraftAnchor = { kind: "file" } | { kind: "lines"; side: CommentSide; start: number; end: number };
+
+/** A pending comment, as `list_drafts` reports it. The body is the user's own. */
+export type Draft = {
+  id: number;
+  path: string;
+  anchor: DraftAnchor;
+  body: string;
+  /** The PR head its lines were read at. */
+  head_sha: string;
+  /** Its lines changed at a later head, so it must be fixed or dropped. */
+  stale: boolean;
+  /** General (`null`) or a review lens, from M4. */
+  kind: string | null;
 };

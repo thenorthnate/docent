@@ -34,7 +34,7 @@ function githubHunks(hunks: readonly Hunk[], side: CommentSide, count: number): 
   const merged: { old: Lines; new: Lines }[] = [];
   for (const hunk of hunks) {
     const next = { old: withContext(hunk.old_start, hunk.old_lines), new: withContext(hunk.new_start, hunk.new_lines) };
-    const last = merged.at(-1);
+    const last = merged[merged.length - 1];
     // The unchanged gap is the same on both sides, so either side decides.
     if (last && next.old.from <= last.old.to + 1) {
       last.old.to = next.old.to;

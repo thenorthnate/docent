@@ -3,7 +3,8 @@ import { computed, ref, shallowRef } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { messageOf } from "@/lib/ipc";
 import { fileTreeRows } from "@/lib/fileTree";
-import type { ChangedFile, MovedBlock, PullThreads, ReviewThread } from "@/lib/review";
+import type { LineCommentRefusal } from "@/lib/commentable";
+import type { ChangedFile, Draft, DraftAnchor, MovedBlock, PullThreads, ReviewThread } from "@/lib/review";
 import { type ViewedFile, type ViewedState, viewedState } from "@/lib/viewed";
 
 /** The PR being reviewed, and the commits its diff compares. */
@@ -15,6 +16,12 @@ export type PullRange = {
   base_sha: string;
   head_sha: string;
 };
+
+/**
+ * What the comment box is for: a place in a file, or lines GitHub won't take
+ * a line comment on, when the box offers a comment on the file instead.
+ */
+export type CommentTarget = { path: string; anchor: DraftAnchor; refusal: LineCommentRefusal | null };
 
 /** The open PR's changed files, the one being viewed, and those ticked Viewed. */
 export const useReviewStore = defineStore("review", () => {
@@ -81,6 +88,20 @@ export const useReviewStore = defineStore("review", () => {
     };
   }
 
+  /** The PR's pending comments, oldest first; `null` until they've loaded. */
+  const drafts = shallowRef<Draft[] | null>(null);
+  /** Why the drafts could not be read, or the last change to them saved. */
+  const draftsError = ref<string | null>(null);
+  /** Where the comment being written goes; `null` when none is. */
+  const target = shallowRef<CommentTarget | null>(null);
+
+  /** How many pending comments each path has. */
+  const draftCounts = computed(() => {
+    const counts = new Map<string, number>();
+    for (const draft of drafts.value ?? []) counts.set(draft.path, (counts.get(draft.path) ?? 0) + 1);
+    return counts;
+  });
+
   /** Paths whose tick or untick is being saved. */
   const saving = new Set<string>();
 
@@ -103,11 +124,15 @@ export const useReviewStore = defineStore("review", () => {
     threads.value = null;
     threadsTruncated.value = false;
     threadsError.value = null;
+    drafts.value = null;
+    draftsError.value = null;
+    target.value = null;
     if (!range.value) return;
     // The ticks, moves and threads load on their own, so failing to read them still shows the files.
     void loadViewed(id, range.value);
     void loadMoves(id, range.value);
     void loadThreads(id, range.value);
+    void loadDrafts(id, range.value);
     try {
       const found = await invoke<ChangedFile[]>("changed_files", { range: range.value });
       if (id === latest) files.value = found;
@@ -142,6 +167,69 @@ export const useReviewStore = defineStore("review", () => {
       threadsTruncated.value = found.truncated;
     } catch (err) {
       if (id === latest) threadsError.value = messageOf(err);
+    }
+  }
+
+  async function loadDrafts(id: number, at: PullRange) {
+    try {
+      const found = await invoke<Draft[]>("list_drafts", { pr: prOf(at) });
+      if (id === latest) drafts.value = found;
+    } catch (err) {
+      if (id === latest) draftsError.value = messageOf(err);
+    }
+  }
+
+  /** Opens the comment box on `next`, replacing any comment not yet saved. */
+  function startComment(next: CommentTarget) {
+    target.value = next;
+  }
+
+  function cancelComment() {
+    target.value = null;
+  }
+
+  /** Saves the comment being written as a draft at the current head. Resolves whether it was saved. */
+  async function saveComment(body: string): Promise<boolean> {
+    const at = range.value;
+    const writing = target.value;
+    if (!at || !writing || writing.refusal) return false;
+    draftsError.value = null;
+    try {
+      const draft = { path: writing.path, anchor: writing.anchor, body, head_sha: at.head_sha };
+      const saved = await invoke<Draft>("create_draft", { pr: prOf(at), draft });
+      if (range.value !== at) return false;
+      drafts.value = [...(drafts.value ?? []), saved];
+      if (target.value === writing) target.value = null;
+      return true;
+    } catch (err) {
+      if (range.value === at) draftsError.value = messageOf(err);
+      return false;
+    }
+  }
+
+  /** Replaces draft `id`'s body. Resolves whether it was saved. */
+  async function editDraft(id: number, body: string): Promise<boolean> {
+    const at = range.value;
+    draftsError.value = null;
+    try {
+      const saved = await invoke<Draft>("edit_draft", { id, body });
+      if (range.value !== at) return false;
+      drafts.value = (drafts.value ?? []).map((draft) => (draft.id === id ? saved : draft));
+      return true;
+    } catch (err) {
+      if (range.value === at) draftsError.value = messageOf(err);
+      return false;
+    }
+  }
+
+  async function deleteDraft(id: number) {
+    const at = range.value;
+    draftsError.value = null;
+    try {
+      await invoke("delete_draft", { id });
+      if (range.value === at) drafts.value = (drafts.value ?? []).filter((draft) => draft.id !== id);
+    } catch (err) {
+      if (range.value === at) draftsError.value = messageOf(err);
     }
   }
 
@@ -212,6 +300,15 @@ export const useReviewStore = defineStore("review", () => {
     threadsError,
     outdated,
     threadsIn,
+    drafts,
+    draftsError,
+    draftCounts,
+    target,
+    startComment,
+    cancelComment,
+    saveComment,
+    editDraft,
+    deleteDraft,
     load,
     show,
     select,

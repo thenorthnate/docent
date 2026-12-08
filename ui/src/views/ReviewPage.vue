@@ -2,17 +2,29 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import { invoke } from "@tauri-apps/api/core";
+import { PanelRightClose, PanelRightOpen } from "@lucide/vue";
 import DiffViewer from "@/components/DiffViewer.vue";
 import PrWorktree from "@/components/PrWorktree.vue";
 import PullOverview from "@/components/PullOverview.vue";
 import ReviewPanel from "@/components/ReviewPanel.vue";
+import { Button } from "@/components/ui/button";
 import { messageOf } from "@/lib/ipc";
 import { CI_ICONS, CI_LABELS, pullKey } from "@/lib/pull";
 import type { PullOverview as Overview } from "@/lib/review";
 import { useReviewStore } from "@/stores/review";
+import { useShellStore } from "@/stores/shell";
 
 const route = useRoute();
 const review = useReviewStore();
+const shell = useShellStore();
+
+// Starting a comment shows the panel its box is in.
+watch(
+  () => review.target,
+  (target) => {
+    if (target) shell.setReviewPanelOpen(true);
+  },
+);
 
 /** The opened PR, from the `review-pr` route; `null` on plain `/review`. */
 const pr = computed(() => {
@@ -129,19 +141,35 @@ watch(
             </li>
           </ol>
         </nav>
-        <span
-          v-if="overview"
-          data-testid="ci-status"
-          class="flex shrink-0 items-center gap-1.5 text-sm"
-          :class="CI_ICONS[overview.ci].tone"
-        >
-          <component
-            :is="CI_ICONS[overview.ci].icon"
-            class="size-4"
-            aria-hidden="true"
-          />
-          {{ CI_LABELS[overview.ci] }}
-        </span>
+        <div class="ml-auto flex shrink-0 items-center gap-3">
+          <span
+            v-if="overview"
+            data-testid="ci-status"
+            class="flex shrink-0 items-center gap-1.5 text-sm"
+            :class="CI_ICONS[overview.ci].tone"
+          >
+            <component
+              :is="CI_ICONS[overview.ci].icon"
+              class="size-4"
+              aria-hidden="true"
+            />
+            {{ CI_LABELS[overview.ci] }}
+          </span>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-controls="review-panel"
+            :aria-expanded="shell.reviewPanelOpen"
+            :aria-label="shell.reviewPanelOpen ? 'Hide review panel' : 'Show review panel'"
+            :title="shell.reviewPanelOpen ? 'Hide review panel' : 'Show review panel'"
+            @click="shell.setReviewPanelOpen(!shell.reviewPanelOpen)"
+          >
+            <component
+              :is="shell.reviewPanelOpen ? PanelRightClose : PanelRightOpen"
+              aria-hidden="true"
+            />
+          </Button>
+        </div>
       </header>
 
       <PrWorktree
@@ -191,7 +219,11 @@ watch(
         :overview="overview"
       />
     </div>
-    <ReviewPanel class="w-80 shrink-0" />
+    <ReviewPanel
+      v-if="shell.reviewPanelOpen"
+      id="review-panel"
+      class="w-80 shrink-0"
+    />
   </div>
   <div
     v-else

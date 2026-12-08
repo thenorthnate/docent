@@ -2,20 +2,22 @@
 import { computed, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { storeToRefs } from "pinia";
 import { invoke } from "@tauri-apps/api/core";
-import { EditorState } from "@codemirror/state";
+import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView, lineNumbers } from "@codemirror/view";
 import ReviewThreadCard from "@/components/ReviewThreadCard.vue";
 import { Button } from "@/components/ui/button";
+import { type CommentSide, lineCommentRefusal } from "@/lib/commentable";
+import { draftMarkers, sideMarkers, unifiedMarkers } from "@/lib/draftGutter";
 import { gitDiffView, gitSplitView } from "@/lib/gitChunks";
 import { type DiffHighlighting, diffHighlighting, PLAIN } from "@/lib/highlight";
 import { messageOf } from "@/lib/ipc";
 import { hasLine, placeOnSide, placeUnified, sideText, threadWidgets } from "@/lib/threadWidgets";
-import type { ChangedFile, FileDiff } from "@/lib/review";
+import type { ChangedFile, Draft, FileDiff } from "@/lib/review";
 import { type DiffLayout, useDiffViewStore } from "@/stores/diffView";
 import { useReviewStore } from "@/stores/review";
 
 const review = useReviewStore();
-const { range, currentFile, threads } = storeToRefs(review);
+const { range, currentFile, threads, drafts } = storeToRefs(review);
 const view = useDiffViewStore();
 const { layout, ignoreWhitespace, collapseUnchanged } = storeToRefs(view);
 
@@ -53,6 +55,11 @@ const error = ref<string | null>(null);
 const host = useTemplateRef<HTMLElement>("host");
 /** The unified view's editor, or the split view's pair. */
 let editor: { destroy(): void } | null = null;
+/** Each editor showing the diff, and how its draft markers are placed. */
+let markedViews: { view: EditorView; markers: (drafts: readonly Draft[]) => Extension }[] = [];
+
+/** The shown file's pending comments. */
+const fileDrafts = computed(() => (drafts.value ?? []).filter((draft) => draft.path === currentFile.value?.path));
 
 /** Counts loads, so only the latest one started may write its answer. */
 let latest = 0;
@@ -87,6 +94,7 @@ watch(
   ([shown, parent, shape, collapse]) => {
     editor?.destroy();
     editor = null;
+    markedViews = [];
     if (shown?.kind !== "text" || !parent) return;
     const basics = [lineNumbers(), EditorView.editable.of(false), highlighting.value.extension];
     const inline = shownThreads.value.inline;
@@ -94,26 +102,76 @@ watch(
     const newText = sideText(shown.new);
     if (shape === "split") {
       const onSide = (side: string) => inline.filter((thread) => thread.side === side);
-      editor = gitSplitView({
+      const oldMarkers = (all: readonly Draft[]) => sideMarkers(all, "LEFT", oldText);
+      const newMarkers = (all: readonly Draft[]) => sideMarkers(all, "RIGHT", newText);
+      const split = gitSplitView({
         old: shown.old,
         new: shown.new,
         hunks: shown.hunks,
         extensions: basics,
-        oldExtensions: threadWidgets(placeOnSide(onSide("left"), oldText)),
-        newExtensions: threadWidgets(placeOnSide(onSide("right"), newText)),
+        oldExtensions: [threadWidgets(placeOnSide(onSide("left"), oldText)), draftMarkers.of(oldMarkers(fileDrafts.value))],
+        newExtensions: [threadWidgets(placeOnSide(onSide("right"), newText)), draftMarkers.of(newMarkers(fileDrafts.value))],
         parent,
         collapse,
       });
+      editor = split;
+      markedViews = [
+        { view: split.a, markers: oldMarkers },
+        { view: split.b, markers: newMarkers },
+      ];
       return;
     }
     const threadsShown = threadWidgets(placeUnified(inline, oldText, newText, shown.hunks));
-    const extensions = [basics, gitDiffView(shown.old, shown.hunks, { collapse }), threadsShown];
-    editor = new EditorView({ parent, state: EditorState.create({ doc: shown.new, extensions }) });
+    const markers = (all: readonly Draft[]) => unifiedMarkers(all, newText, shown.hunks);
+    const extensions = [basics, gitDiffView(shown.old, shown.hunks, { collapse }), threadsShown, draftMarkers.of(markers(fileDrafts.value))];
+    const unified = new EditorView({ parent, state: EditorState.create({ doc: shown.new, extensions }) });
+    editor = unified;
+    markedViews = [{ view: unified, markers }];
   },
   { flush: "post" },
 );
 
+// Saving or dropping a draft moves the markers without remaking the editor, which would lose its scroll.
+watch(fileDrafts, (shownDrafts) => {
+  for (const { view, markers } of markedViews) view.dispatch({ effects: draftMarkers.reconfigure(markers(shownDrafts)) });
+});
+
 onBeforeUnmount(() => editor?.destroy());
+
+/** How many lines `doc` has, not counting the empty one after a final newline. */
+function lineCount(doc: string): number {
+  if (doc === "") return 0;
+  return sideText(doc).lines - (doc.endsWith("\n") ? 1 : 0);
+}
+
+/** The line last clicked without shift, which a shift-click extends into a range. */
+let rangeStart: { path: string; side: CommentSide; line: number } | null = null;
+
+/**
+ * A click on a line number starts a comment on that line, on the old side in
+ * the split view's left editor and the new side elsewhere. A shift-click on
+ * the same side extends it to a range. Lines GitHub won't take still open the
+ * box, which explains and offers a file comment.
+ */
+function onMousedown(event: MouseEvent) {
+  const number = event.target instanceof Element ? event.target.closest(".cm-lineNumbers .cm-gutterElement") : null;
+  const file = currentFile.value;
+  const shown = diff.value;
+  if (!number || !file || shown?.kind !== "text") return;
+  const line = Number(number.textContent);
+  if (!Number.isInteger(line) || line < 1) return;
+  event.preventDefault();
+  const side: CommentSide = number.closest(".cm-merge-a") ? "LEFT" : "RIGHT";
+  const from = event.shiftKey && rangeStart?.path === file.path && rangeStart.side === side ? rangeStart.line : line;
+  if (!event.shiftKey) rangeStart = { path: file.path, side, line };
+  const [start, end] = [Math.min(from, line), Math.max(from, line)];
+  const counts = { old: lineCount(shown.old), new: lineCount(shown.new) };
+  review.startComment({
+    path: file.path,
+    anchor: { kind: "lines", side, start, end },
+    refusal: lineCommentRefusal(shown.hunks, counts, side, start, end),
+  });
+}
 
 /**
  * Ticks or unticks `file`, then shows the saved state of the file now shown:
@@ -292,7 +350,8 @@ function isSubmodule(file: ChangedFile): boolean {
       </p>
       <div
         ref="host"
-        class="overflow-hidden rounded-md border font-mono text-xs"
+        class="overflow-hidden rounded-md border font-mono text-xs [&_.cm-lineNumbers_.cm-gutterElement]:cursor-pointer"
+        @mousedown="onMousedown"
       />
     </template>
   </div>
