@@ -51,9 +51,8 @@ pub async fn submit_review(
 ) -> Result<(), CommandError> {
     let (name, repo) = watched_repo(store, &pr.host, &pr.owner, &pr.repo).await?;
     let drafts = store.drafts(repo.id, pr.number).await?;
-    let body = Some(review.body.trim())
-        .filter(|body| !body.is_empty())
-        .map(|_| review.body.clone());
+    // A blank summary is none; any other is sent as written.
+    let body = (!review.body.trim().is_empty()).then(|| review.body.clone());
     if drafts.is_empty() && body.is_none() && review.event != ReviewEvent::Approve {
         return Err(refused(
             "empty_review",
@@ -99,12 +98,12 @@ async fn clear(store: &Store, sent: &[Draft]) -> Result<(), CommandError> {
         match store.delete_draft(draft.id).await {
             Ok(()) | Err(StoreError::DraftNotFound(_)) => {}
             Err(err) => {
-                return Err(CommandError {
-                    kind: "submitted_not_cleared",
-                    message: format!(
-                        "The review was submitted, but its comments could not be cleared here: {err}"
+                return Err(refused(
+                    "submitted_not_cleared",
+                    &format!(
+                        "The review was submitted, but its comments could not be cleared here: {err}. Drop them before submitting again."
                     ),
-                });
+                ));
             }
         }
     }

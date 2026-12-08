@@ -263,16 +263,23 @@ export const useReviewStore = defineStore("review", () => {
     if (!at || submitting.value || hasStale.value) return false;
     submitting.value = true;
     submitError.value = null;
+    /** It went out, but some drafts are still here: said under Your review, so they aren't sent twice unawares. */
+    let notCleared: string | null = null;
     try {
       await invoke("submit_review", { pr: prOf(at), review: { head_sha: at.head_sha, event, body } });
     } catch (err) {
-      if (range.value === at) submitError.value = { kind: kindOf(err), message: messageOf(err) };
-      return false;
+      if (kindOf(err) === "submitted_not_cleared") {
+        notCleared = messageOf(err);
+      } else {
+        if (range.value === at) submitError.value = { kind: kindOf(err), message: messageOf(err) };
+        return false;
+      }
     } finally {
       submitting.value = false;
     }
     if (range.value !== at) return true;
     await Promise.all([loadDrafts(latest, at), loadThreads(latest, at)]);
+    if (notCleared && range.value === at) draftsError.value = notCleared;
     return true;
   }
 
