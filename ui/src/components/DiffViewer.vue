@@ -173,7 +173,7 @@ function onMousedown(event: MouseEvent) {
     anchor: { kind: "lines", side, start, end },
     refusal,
     // A suggestion replaces lines in the head, so only the new side gets one.
-    suggestable: side === "RIGHT" && !refusal ? linesOf(shown.new, start, end) : null,
+    suggestionLines: side === "RIGHT" && !refusal ? linesOf(shown.new, start, end) : null,
   });
 }
 

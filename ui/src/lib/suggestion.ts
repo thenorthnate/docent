@@ -3,7 +3,11 @@
  * whose contents replace the commented lines when the author applies it.
  */
 
-/** Lines `start..=end` of `doc`, counted from 1, joined without their line endings. */
+/**
+ * Lines `start..=end` of `doc`, counted from 1, split on `\n` as git does,
+ * and joined with `\n` without any `\r`: a textarea holds LF only, so the
+ * block matches what the reviewer would have typed.
+ */
 export function linesOf(doc: string, start: number, end: number): string {
   return doc
     .split("\n")

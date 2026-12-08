@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, ref, useTemplateRef, watch } from "vue";
+import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
 import { storeToRefs } from "pinia";
 import MarkdownView from "@/components/MarkdownView.vue";
 import { Button } from "@/components/ui/button";
@@ -41,21 +41,31 @@ const saving = ref(false);
 /** The comment box shows its rendered Markdown instead of the text being written. */
 const previewing = ref(false);
 const textarea = useTemplateRef<HTMLTextAreaElement>("textarea");
+/** Where the last suggestion block was inserted, which it would replace once posted. */
+const suggestedAt = ref<string | null>(null);
+/** The comment moved away from the lines its suggestion block holds, so posting it would overwrite other lines. */
+const suggestionMoved = computed(() => {
+  const at = suggestedAt.value;
+  const now = target.value;
+  return at !== null && now !== null && placeOf(now.path, now.anchor) !== at && /`{3,}suggestion/.test(body.value);
+});
 // Moving the comment to another line keeps its text; saving or cancelling clears it.
 watch(target, (next) => {
   if (!next) {
     body.value = "";
     previewing.value = false;
+    suggestedAt.value = null;
   }
 });
 
 /** Puts a `suggestion` block holding the commented lines at the cursor, replacing any selection. */
 async function insertSuggestion() {
-  const code = target.value?.suggestable;
+  const code = target.value?.suggestionLines;
   const box = textarea.value;
   if (code == null || !box) return;
   const inserted = insertBlock(body.value, box.selectionStart, box.selectionEnd, suggestionBlock(code));
   body.value = inserted.text;
+  suggestedAt.value = target.value ? placeOf(target.value.path, target.value.anchor) : null;
   await nextTick();
   box.focus();
   box.setSelectionRange(inserted.cursor, inserted.cursor);
@@ -198,9 +208,17 @@ async function saveEdit(id: number) {
           class="w-full rounded-md border bg-background px-2 py-1 font-sans text-sm"
           placeholder="Leave a comment"
         />
+        <p
+          v-if="suggestionMoved"
+          role="alert"
+          data-testid="suggestion-moved"
+          class="text-xs text-amber-600 dark:text-amber-400"
+        >
+          The suggestion was written for {{ suggestedAt }}. Applied here, it would replace these lines instead.
+        </p>
         <div class="flex gap-2">
           <Button
-            v-if="target.suggestable !== null && !previewing"
+            v-if="target.suggestionLines !== null && !previewing"
             type="button"
             variant="outline"
             size="xs"
