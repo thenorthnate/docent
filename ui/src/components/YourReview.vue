@@ -1,0 +1,249 @@
+<script setup lang="ts">
+import { ref, watch } from "vue";
+import { storeToRefs } from "pinia";
+import { Button } from "@/components/ui/button";
+import type { LineCommentRefusal } from "@/lib/commentable";
+import type { Draft, DraftAnchor } from "@/lib/review";
+import { useDiffViewStore } from "@/stores/diffView";
+import { useReviewStore } from "@/stores/review";
+
+/**
+ * The right-hand panel's Your review section (PLAN §5.8): the comment box at
+ * the top, then the pending comments, each with edit and delete.
+ */
+const review = useReviewStore();
+const { drafts, draftsError, target, files } = storeToRefs(review);
+const { layout } = storeToRefs(useDiffViewStore());
+
+const REFUSALS: Record<LineCommentRefusal, string> = {
+  outside_hunk: "GitHub only takes line comments on changed lines and the 3 lines around them.",
+  across_hunks: "GitHub only takes a range comment within one hunk.",
+};
+
+/** "src/a.rs, line 4", "src/a.rs, old lines 2–5", or the path alone for a file comment. */
+function placeOf(path: string, anchor: DraftAnchor): string {
+  if (anchor.kind === "file") return path;
+  const side = anchor.side === "LEFT" ? "old " : "";
+  const lines = anchor.start === anchor.end ? `line ${anchor.end}` : `lines ${anchor.start}–${anchor.end}`;
+  return `${path}, ${side}${lines}`;
+}
+
+/** Shows the draft's file in the diff, if the PR still changes it. */
+function show(draft: Draft) {
+  const file = files.value?.find((changed) => changed.path === draft.path);
+  if (file) review.select(file);
+}
+
+const body = ref("");
+const saving = ref(false);
+// Moving the comment to another line keeps its text; saving or cancelling clears it.
+watch(target, (next) => {
+  if (!next) body.value = "";
+});
+
+async function save() {
+  if (saving.value || !body.value.trim()) return;
+  saving.value = true;
+  try {
+    await review.saveComment(body.value);
+  } finally {
+    saving.value = false;
+  }
+}
+
+/** The draft being edited, and its new text. */
+const editing = ref<number | null>(null);
+const edited = ref("");
+
+function startEditing(draft: Draft) {
+  editing.value = draft.id;
+  edited.value = draft.body;
+}
+
+async function saveEdit(id: number) {
+  if (!edited.value.trim()) return;
+  if (await review.editDraft(id, edited.value)) editing.value = null;
+}
+</script>
+
+<template>
+  <section
+    data-testid="your-review"
+    class="space-y-2"
+  >
+    <h2 class="font-medium">
+      Your review
+      <span
+        v-if="drafts?.length"
+        class="text-muted-foreground tabular-nums"
+      >{{ drafts.length }}</span>
+    </h2>
+    <p
+      v-if="layout === 'unified'"
+      class="text-xs text-muted-foreground"
+    >
+      Click a line number to comment, or shift-click a second for a range. To comment on a deleted line, switch to Split view.
+    </p>
+    <p
+      v-else
+      class="text-xs text-muted-foreground"
+    >
+      Click a line number to comment, or shift-click a second for a range.
+    </p>
+
+    <div
+      v-if="target"
+      data-testid="comment-box"
+      class="space-y-2 rounded-md border p-2"
+    >
+      <p
+        class="truncate font-mono text-xs text-muted-foreground"
+        :title="placeOf(target.path, target.anchor)"
+      >
+        {{ placeOf(target.path, target.anchor) }}
+      </p>
+      <template v-if="target.refusal">
+        <p>{{ REFUSALS[target.refusal] }} Comment on the whole file instead?</p>
+        <div class="flex gap-2">
+          <Button
+            size="xs"
+            data-testid="comment-on-file"
+            @click="review.commentOnFile(target.path)"
+          >
+            Comment on file
+          </Button>
+          <Button
+            variant="ghost"
+            size="xs"
+            @click="review.cancelComment()"
+          >
+            Cancel
+          </Button>
+        </div>
+      </template>
+      <form
+        v-else
+        class="space-y-2"
+        @submit.prevent="save"
+      >
+        <textarea
+          v-model="body"
+          aria-label="Comment"
+          rows="4"
+          class="w-full rounded-md border bg-background px-2 py-1 font-sans text-sm"
+          placeholder="Leave a comment"
+        />
+        <div class="flex gap-2">
+          <Button
+            type="submit"
+            size="xs"
+            :disabled="saving || !body.trim()"
+          >
+            Add to review
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            @click="review.cancelComment()"
+          >
+            Cancel
+          </Button>
+        </div>
+      </form>
+    </div>
+
+    <p
+      v-if="draftsError"
+      role="alert"
+      class="break-words text-destructive"
+    >
+      {{ draftsError }}
+    </p>
+    <p
+      v-else-if="drafts && drafts.length === 0 && !target"
+      class="text-muted-foreground"
+    >
+      No pending comments.
+    </p>
+    <ol
+      v-if="drafts?.length"
+      class="space-y-2"
+    >
+      <li
+        v-for="draft in drafts"
+        :key="draft.id"
+        data-testid="draft"
+        class="space-y-1 rounded-md border p-2"
+      >
+        <div class="flex items-center gap-2">
+          <button
+            type="button"
+            class="min-w-0 flex-1 truncate text-left font-mono text-xs text-muted-foreground hover:text-foreground hover:underline"
+            :title="placeOf(draft.path, draft.anchor)"
+            @click="show(draft)"
+          >
+            {{ placeOf(draft.path, draft.anchor) }}
+          </button>
+          <span
+            v-if="draft.stale"
+            class="shrink-0 rounded-full border border-amber-600 px-1.5 text-xs text-amber-600 dark:border-amber-400 dark:text-amber-400"
+            title="Its lines changed after you wrote it. Edit or delete it before submitting."
+          >Stale</span>
+        </div>
+        <form
+          v-if="editing === draft.id"
+          class="space-y-2"
+          @submit.prevent="saveEdit(draft.id)"
+        >
+          <textarea
+            v-model="edited"
+            aria-label="Edit comment"
+            rows="4"
+            class="w-full rounded-md border bg-background px-2 py-1 font-sans text-sm"
+          />
+          <div class="flex gap-2">
+            <Button
+              type="submit"
+              size="xs"
+              :disabled="!edited.trim()"
+            >
+              Save
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              @click="editing = null"
+            >
+              Cancel
+            </Button>
+          </div>
+        </form>
+        <template v-else>
+          <p class="break-words whitespace-pre-wrap">
+            {{ draft.body }}
+          </p>
+          <div class="flex gap-2">
+            <Button
+              variant="ghost"
+              size="xs"
+              data-testid="edit-draft"
+              @click="startEditing(draft)"
+            >
+              Edit
+            </Button>
+            <Button
+              variant="ghost"
+              size="xs"
+              data-testid="delete-draft"
+              @click="review.deleteDraft(draft.id)"
+            >
+              Delete
+            </Button>
+          </div>
+        </template>
+      </li>
+    </ol>
+  </section>
+</template>
