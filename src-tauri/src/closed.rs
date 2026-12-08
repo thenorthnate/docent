@@ -15,11 +15,22 @@ pub async fn done_pulls(
     store: &Store,
 ) -> Result<Vec<RecordedPull>, CommandError> {
     let recorded = store.recorded_pulls().await?;
-    if recorded.is_empty() {
-        return Ok(Vec::new());
-    }
     let refs: Vec<PullRef> = recorded.iter().map(pull_ref).collect();
-    let answer = forge.pull_states(&refs).await;
+    let done = done_refs(forge, &refs).await;
+    Ok(recorded
+        .into_iter()
+        .filter(|pull| done.contains(&pull_ref(pull)))
+        .collect())
+}
+
+/// Those of `pulls` that the forge says are closed or merged. A PR the
+/// forge didn't answer for, on a host that failed or otherwise, isn't one,
+/// and with no PRs the forge isn't asked.
+pub async fn done_refs(forge: &impl Forge, pulls: &[PullRef]) -> Vec<PullRef> {
+    if pulls.is_empty() {
+        return Vec::new();
+    }
+    let answer = forge.pull_states(pulls).await;
     for failure in &answer.failures {
         eprintln!(
             "Could not ask {} which PRs closed: {}",
@@ -28,16 +39,12 @@ pub async fn done_pulls(
     }
     // A host that failed says nothing about its PRs, whatever came back.
     let failed = |host: &str| answer.failures.iter().any(|f| f.host == host);
-    let done: Vec<&PullRef> = answer
+    answer
         .states
         .iter()
         .filter(|(pull, state)| state.is_done() && !failed(&pull.host))
-        .map(|(pull, _)| pull)
-        .collect();
-    Ok(recorded
-        .into_iter()
-        .filter(|pull| done.contains(&&pull_ref(pull)))
-        .collect())
+        .map(|(pull, _)| pull.clone())
+        .collect()
 }
 
 fn pull_ref(pull: &RecordedPull) -> PullRef {

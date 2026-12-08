@@ -11,19 +11,23 @@ use crate::viewed::PullRef;
 /// forge to place.
 pub async fn manual_moves(store: &Store) -> Result<Vec<ManualMove>, CommandError> {
     let moves = store.waiting_moves().await?;
-    Ok(moves.into_iter().map(manual_move).collect())
+    Ok(moves
+        .iter()
+        .map(|waiting| ManualMove {
+            pull: pull_ref(waiting),
+            moved_at: waiting.moved_at.clone(),
+            head_sha: waiting.head_sha.clone(),
+        })
+        .collect())
 }
 
-fn manual_move(waiting: WaitingMove) -> ManualMove {
-    ManualMove {
-        pull: docent_forge::PullRef {
-            host: waiting.host,
-            owner: waiting.owner,
-            repo: waiting.name,
-            number: waiting.number,
-        },
-        moved_at: waiting.moved_at,
-        head_sha: waiting.head_sha,
+/// The moved PR, named by where it lives.
+fn pull_ref(waiting: &WaitingMove) -> docent_forge::PullRef {
+    docent_forge::PullRef {
+        host: waiting.host.clone(),
+        owner: waiting.owner.clone(),
+        repo: waiting.name.clone(),
+        number: waiting.number,
     }
 }
 
@@ -61,23 +65,10 @@ pub async fn back_to_inbox(store: &Store, pr: &PullRef) -> Result<(), CommandErr
 /// on a host that failed, or that the forge didn't answer for, is kept.
 pub async fn prune(forge: &impl Forge, store: &Store) -> Result<(), CommandError> {
     let waiting = store.waiting_moves().await?;
-    if waiting.is_empty() {
-        return Ok(());
-    }
-    let refs: Vec<docent_forge::PullRef> = waiting
-        .iter()
-        .cloned()
-        .map(|w| manual_move(w).pull)
-        .collect();
-    let answer = forge.pull_states(&refs).await;
-    // A host that failed says nothing about its PRs, whatever came back.
-    let failed = |host: &str| answer.failures.iter().any(|f| f.host == host);
+    let refs: Vec<docent_forge::PullRef> = waiting.iter().map(pull_ref).collect();
+    let done = crate::closed::done_refs(forge, &refs).await;
     for (waiting, pull) in waiting.iter().zip(&refs) {
-        let done = answer
-            .states
-            .iter()
-            .any(|(answered, state)| answered == pull && state.is_done() && !failed(&pull.host));
-        if done {
+        if done.contains(pull) {
             store
                 .remove_waiting(waiting.repo_id, waiting.number)
                 .await?;
