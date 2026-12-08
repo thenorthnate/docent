@@ -46,6 +46,7 @@ async function mountApp(stored: Draft[], submit: { kind: string; message: string
       case "list_drafts":
         return drafts;
       case "submit_review":
+        if (submit?.kind === "submitted_not_cleared") threads = [THREAD];
         if (submit) throw submit;
         // GitHub now has the comments as threads, and the drafts are gone.
         drafts = [];
@@ -126,5 +127,16 @@ describe("Submit review", () => {
     expect(alert.text()).toContain("https://github.com/octocat/Hello-World/pull/1347");
     expect(form().get<HTMLTextAreaElement>("textarea").element.value).toBe("Looks good.");
     expect(wrapper.get("[data-testid=review-panel]").findAll("[data-testid=draft]")).toHaveLength(1);
+  });
+
+  it("treats a review that went out but whose drafts weren't cleared as submitted, saying so", async () => {
+    const message = "The review was submitted, but its comments could not be cleared here: disk full";
+    const { wrapper, sent, submitWith } = await mountApp([draft()], { kind: "submitted_not_cleared", message });
+
+    await submitWith("approve", "");
+
+    expect(wrapper.find("[data-testid=submit-review-form]").exists()).toBe(false);
+    expect(sent.filter((s) => s.cmd === "review_threads")).toHaveLength(2);
+    expect(wrapper.get("[data-testid=review-panel]").text()).toContain(message);
   });
 });
