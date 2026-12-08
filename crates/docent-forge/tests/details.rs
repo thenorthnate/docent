@@ -48,7 +48,7 @@ async fn search(server: &MockServer) -> Vec<(u64, Option<PullDetails>)> {
     let gh = FakeGh::with_tokens(&[("github.com", TOKEN)]);
     let accounts = accounts_against(vec![("github.com", server)]);
     accounts.connect("github.com", &gh.cli()).await.unwrap();
-    let found = accounts.search(Section::ReviewRequested).await;
+    let found = accounts.search(Section::ReviewRequested, &[]).await;
     assert_eq!(found.failures, vec![]);
     found
         .pulls
@@ -132,7 +132,7 @@ async fn an_enterprise_host_is_asked_at_its_api_graphql_path() {
     let accounts = docent_forge::Accounts::with_api_base(move |_| api_base.clone());
     accounts.connect("ghe.corp.test", &gh.cli()).await.unwrap();
 
-    let found = accounts.search(Section::ReviewRequested).await;
+    let found = accounts.search(Section::ReviewRequested, &[]).await;
 
     let with_details = found.pulls.iter().filter(|p| p.details.is_some()).count();
     assert_eq!(with_details, 2);

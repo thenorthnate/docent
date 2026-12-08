@@ -5,7 +5,7 @@ use std::sync::{Mutex, PoisonError};
 
 use crate::github::RepoName;
 use crate::{
-    Forge, PullOverview, PullRef, PullStates, PullThreads, RepoError, Section, SectionPulls,
+    Forge, ManualMove, PullOverview, PullRef, PullStates, PullThreads, RepoError, Section, SectionPulls,
 };
 
 /// Answers [`Forge::search`] with the same fixed value for every section,
@@ -94,7 +94,7 @@ impl FakeForge {
 }
 
 impl Forge for FakeForge {
-    async fn search(&self, section: Section) -> SectionPulls {
+    async fn search(&self, section: Section, _moved: &[ManualMove]) -> SectionPulls {
         self.asked
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

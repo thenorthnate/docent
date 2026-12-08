@@ -114,7 +114,7 @@ async fn every_page_is_fetched_and_joined_in_order() {
     serve_chain(&api, "", pages, None).await;
     let accounts = connected(&api, "").await;
 
-    let found = accounts.search(Section::ReviewRequested).await;
+    let found = accounts.search(Section::ReviewRequested, &[]).await;
 
     assert_eq!(found.failures, vec![]);
     assert_eq!(numbers(&found), vec![1, 2, 3, 4, 5]);
@@ -140,7 +140,7 @@ async fn pages_are_followed_under_an_enterprise_api_path() {
     .await;
     let accounts = connected(&api, "/api/v3").await;
 
-    let found = accounts.search(Section::ReviewRequested).await;
+    let found = accounts.search(Section::ReviewRequested, &[]).await;
 
     assert_eq!(found.failures, vec![]);
     assert_eq!(numbers(&found), vec![1, 2]);
@@ -152,7 +152,7 @@ async fn results_github_says_are_incomplete_are_flagged() {
     serve_chain(&api, "", vec![page(&[1], 1, true)], None).await;
     let accounts = connected(&api, "").await;
 
-    let found = accounts.search(Section::ReviewRequested).await;
+    let found = accounts.search(Section::ReviewRequested, &[]).await;
 
     assert_eq!(
         numbers(&found),
@@ -169,7 +169,7 @@ async fn more_results_than_github_returns_are_flagged() {
     serve_chain(&api, "", vec![page(&[1, 2], 1_500, false)], None).await;
     let accounts = connected(&api, "").await;
 
-    let found = accounts.search(Section::ReviewRequested).await;
+    let found = accounts.search(Section::ReviewRequested, &[]).await;
 
     assert_eq!(found.incomplete, flagged());
 }
@@ -181,7 +181,7 @@ async fn a_server_that_never_stops_paging_is_cut_off_at_ten_pages() {
     serve_chain(&api, "", pages, None).await;
     let accounts = connected(&api, "").await;
 
-    let found = accounts.search(Section::ReviewRequested).await;
+    let found = accounts.search(Section::ReviewRequested, &[]).await;
 
     assert_eq!(numbers(&found), (1..=10).collect::<Vec<u64>>());
     assert_eq!(found.incomplete, flagged());
@@ -195,7 +195,7 @@ async fn a_later_page_that_fails_keeps_the_earlier_ones() {
     serve_chain(&api, "", vec![page(&[1], 2, false)], Some(next)).await;
     let accounts = connected(&api, "").await;
 
-    let found = accounts.search(Section::ReviewRequested).await;
+    let found = accounts.search(Section::ReviewRequested, &[]).await;
 
     assert_eq!(found.failures, vec![]);
     assert_eq!(numbers(&found), vec![1]);
@@ -218,7 +218,7 @@ async fn the_token_does_not_follow_a_next_link_to_another_host() {
     serve_chain(&api, "", vec![page(&[1], 2, false)], Some(next)).await;
     let accounts = connected(&api, "").await;
 
-    let found = accounts.search(Section::ReviewRequested).await;
+    let found = accounts.search(Section::ReviewRequested, &[]).await;
 
     let received = elsewhere.received_requests().await.expect("recording on");
     assert!(
@@ -244,7 +244,7 @@ async fn a_next_link_to_another_endpoint_on_the_same_host_is_not_followed() {
     serve_chain(&api, "", vec![page(&[1], 2, false)], Some(next)).await;
     let accounts = connected(&api, "").await;
 
-    let found = accounts.search(Section::ReviewRequested).await;
+    let found = accounts.search(Section::ReviewRequested, &[]).await;
 
     let received = api.received_requests().await.expect("recording on");
     let user_calls = received.iter().filter(|r| r.url.path() == "/user").count();
