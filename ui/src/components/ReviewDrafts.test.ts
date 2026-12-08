@@ -264,6 +264,19 @@ describe("Your review", () => {
     expect(created.draft.body).toContain("```suggestion\nl1\nnew\nl3\n```");
   });
 
+  it("warns when the comment moves away from the lines its suggestion was written for", async () => {
+    const { panel, select, clickLine } = await mountApp();
+    await select(0);
+    await clickLine(2);
+    await panel().get("[data-testid=insert-suggestion]").trigger("click");
+    expect(panel().find("[data-testid=suggestion-moved]").exists()).toBe(false);
+
+    await clickLine(3);
+    expect(panel().get("[data-testid=suggestion-moved]").text()).toContain("line 2");
+    await clickLine(2);
+    expect(panel().find("[data-testid=suggestion-moved]").exists()).toBe(false);
+  });
+
   it("offers no suggestion on a file comment or an old-side line", async () => {
     localStorage.setItem(DIFF_LAYOUT_KEY, "split");
     const { drawer, viewer, panel, select, clickLine } = await mountApp();
