@@ -8,7 +8,7 @@ use tokio::time::Instant;
 
 use super::nodes::{self, Nodes};
 use super::{Found, REQUESTED, REVIEWED, search_pages};
-use crate::{ConnectError, Host, PullSummary, Section, Token};
+use crate::{ConnectError, Host, PullSummary, Token};
 
 /// What placing a reviewed PR needs to know. Times are the forge's RFC 3339
 /// timestamps in UTC, which order as text.
@@ -63,18 +63,6 @@ pub(crate) fn place(activity: &Activity) -> Placement {
 pub(crate) struct Lifecycle {
     pub(crate) requested: Result<Found, ConnectError>,
     pub(crate) waiting: Result<Found, ConnectError>,
-}
-
-impl Lifecycle {
-    /// The group for `section`, which is Review requested or Waiting on
-    /// author.
-    pub(crate) fn group(&self, section: Section) -> Result<Found, ConnectError> {
-        if section == Section::WaitingOnAuthor {
-            self.waiting.clone()
-        } else {
-            self.requested.clone()
-        }
-    }
 }
 
 /// Review requested and Waiting on author on `host`, from the

@@ -416,3 +416,30 @@ async fn a_failing_requested_search_fails_both_groups_from_one_try() {
     }
     assert_eq!(found.len(), 2);
 }
+
+#[tokio::test]
+async fn a_failing_shared_activity_fetch_flags_both_groups_from_one_try() {
+    let api = github_for(TOKEN, "octocat").await;
+    search_answers(&api, REQUESTED, &[1]).await;
+    search_answers(&api, REVIEWED, &[10]).await;
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .and(body_string_contains("headRefOid"))
+        .respond_with(ResponseTemplate::new(422))
+        .expect(1)
+        .mount(&api)
+        .await;
+    let accounts = connected(&api).await;
+
+    let found = accounts
+        .search_sections(&[Section::ReviewRequested, Section::WaitingOnAuthor])
+        .await;
+
+    let [requested, waiting] = found.as_slice() else {
+        panic!("one answer per group, got {}", found.len());
+    };
+    assert_eq!(rows(requested), vec![(1, false)]);
+    assert_eq!(requested.incomplete, vec!["github.com".to_string()]);
+    assert_eq!(rows(waiting), vec![]);
+    assert_eq!(waiting.incomplete, vec!["github.com".to_string()]);
+}

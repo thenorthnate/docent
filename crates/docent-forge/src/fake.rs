@@ -9,8 +9,7 @@ use crate::{
 };
 
 /// Answers [`Forge::search_sections`] with the same fixed value for every
-/// section,
-/// [`Forge::pull_overview`] with a fixed overview for any PR, and
+/// section, [`Forge::pull_overview`] with a fixed overview for any PR, and
 /// [`Forge::pull_states`] with the fixed states of the PRs asked about,
 /// [`Forge::review_threads`] with fixed threads for any PR, and records what
 /// was asked.

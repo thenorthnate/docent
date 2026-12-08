@@ -72,6 +72,41 @@ describe("inbox store", () => {
     expect(inbox.sections.assigned).toMatchObject({ pulls: [], loaded: true });
   });
 
+  it("shows a failed lifecycle call's error in both of its groups, and only there", async () => {
+    mockIPC((cmd, args) => {
+      if (cmd === "list_watched_repos") return [watchedRepo];
+      if (cmd !== "list_sections") return null;
+      const { sections } = args as { sections: string[] };
+      if (sections.includes("review_requested")) throw "Docent's database failed: locked";
+      return sections.map(() => ({ pulls: [requested], failures: [] }));
+    });
+    setActivePinia(createPinia());
+    const inbox = useInboxStore();
+
+    await inbox.load();
+
+    expect(inbox.sections.review_requested).toMatchObject({ pulls: [], error: "Docent's database failed: locked" });
+    expect(inbox.sections.waiting_on_author).toMatchObject({ pulls: [], error: "Docent's database failed: locked" });
+    expect(inbox.sections.assigned).toMatchObject({ pulls: [requested], error: null });
+  });
+
+  it("shows an error for a section the core left without an answer", async () => {
+    mockIPC((cmd, args) => {
+      if (cmd === "list_watched_repos") return [watchedRepo];
+      if (cmd !== "list_sections") return null;
+      const { sections } = args as { sections: string[] };
+      // One answer short.
+      return sections.slice(1).map(() => ({ pulls: [], failures: [] }));
+    });
+    setActivePinia(createPinia());
+    const inbox = useInboxStore();
+
+    await inbox.load();
+
+    expect(inbox.sections.waiting_on_author.error).toBe("Docent got no answer for this section.");
+    expect(inbox.sections.review_requested.error).toBeNull();
+  });
+
   it("starts removing closed PRs' worktrees on every load, without waiting for it", async () => {
     const calls: string[] = [];
     mockIPC((cmd) => {

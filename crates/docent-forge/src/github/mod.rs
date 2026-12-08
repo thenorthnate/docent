@@ -13,8 +13,6 @@ pub use repo_name::RepoName;
 pub(crate) use states::pull_states;
 pub(crate) use threads::review_threads;
 
-use std::collections::HashSet;
-
 use octocrab::{Octocrab, Page};
 use tokio::time::Instant;
 
@@ -244,8 +242,8 @@ pub(crate) struct Found {
 
 /// The open PRs in each of `sections` on `host` for the user `login`, then
 /// their details, until `deadline`: one answer per section, in order. The
-/// review lifecycle is fetched once for all the groups that need it, and
-/// the details once for every row.
+/// review lifecycle is fetched once for all the groups that need it. The
+/// sections are searched one after another.
 pub(crate) async fn search(
     host: &Host,
     api_base: &str,
@@ -255,45 +253,67 @@ pub(crate) async fn search(
     deadline: Instant,
 ) -> Vec<Result<HostPulls, ConnectError>> {
     let mut lifecycle: Option<lifecycle::Lifecycle> = None;
-    let mut found = Vec::with_capacity(sections.len());
+    let mut answers = Vec::with_capacity(sections.len());
     for &section in sections {
-        found.push(match section {
-            Section::ReviewRequested | Section::WaitingOnAuthor => {
-                let lifecycle = match &lifecycle {
-                    Some(lifecycle) => lifecycle,
-                    None => lifecycle
-                        .insert(lifecycle::search(host, api_base, token, login, deadline).await),
-                };
-                lifecycle.group(section)
+        let found = match section {
+            Section::ReviewRequested => {
+                lifecycle_once(&mut lifecycle, host, api_base, token, login, deadline)
+                    .await
+                    .requested
+                    .clone()
+            }
+            Section::WaitingOnAuthor => {
+                lifecycle_once(&mut lifecycle, host, api_base, token, login, deadline)
+                    .await
+                    .waiting
+                    .clone()
             }
             Section::Assigned => search_pages(host, api_base, token, ASSIGNED, deadline).await,
             Section::Authored => search_pages(host, api_base, token, AUTHORED, deadline).await,
             Section::Mentioned => search_pages(host, api_base, token, MENTIONED, deadline).await,
+        };
+        answers.push(match found {
+            Ok(found) => Ok(with_details(host, api_base, token, found, deadline).await),
+            Err(err) => Err(err),
         });
     }
-    // A PR can be in more than one section, but its details are asked once.
-    let mut seen = HashSet::new();
-    let ids: Vec<&str> = found
-        .iter()
-        .flatten()
-        .flat_map(|found| found.rows.iter().filter_map(|(id, _)| id.as_deref()))
-        .filter(|id| seen.insert(*id))
-        .collect();
-    let details = details::fetch(host, api_base, token, &ids, deadline).await;
-    found
+    answers
+}
+
+/// The review lifecycle on `host`, fetched the first time it is asked for
+/// and kept in `fetched` for the groups after.
+async fn lifecycle_once<'a>(
+    fetched: &'a mut Option<lifecycle::Lifecycle>,
+    host: &Host,
+    api_base: &str,
+    token: &Token,
+    login: &str,
+    deadline: Instant,
+) -> &'a lifecycle::Lifecycle {
+    match fetched {
+        Some(lifecycle) => lifecycle,
+        None => fetched.insert(lifecycle::search(host, api_base, token, login, deadline).await),
+    }
+}
+
+/// `found`'s rows, each with its details if the forge gave them.
+async fn with_details(
+    host: &Host,
+    api_base: &str,
+    token: &Token,
+    Found { rows, incomplete }: Found,
+    deadline: Instant,
+) -> HostPulls {
+    let ids: Vec<&str> = rows.iter().filter_map(|(id, _)| id.as_deref()).collect();
+    let mut details = details::fetch(host, api_base, token, &ids, deadline).await;
+    let pulls = rows
         .into_iter()
-        .map(|found| {
-            let Found { rows, incomplete } = found?;
-            let pulls = rows
-                .into_iter()
-                .map(|(id, mut pull)| {
-                    pull.details = id.and_then(|id| details.get(&id).cloned());
-                    pull
-                })
-                .collect();
-            Ok(HostPulls { pulls, incomplete })
+        .map(|(id, mut pull)| {
+            pull.details = id.and_then(|id| details.remove(&id));
+            pull
         })
-        .collect()
+        .collect();
+    HostPulls { pulls, incomplete }
 }
 
 /// The results of the search at `first_path`, following `next` links up to

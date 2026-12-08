@@ -144,13 +144,15 @@ pub trait Forge: Sync {
     /// answer per section, in order. Each host is asked on its own, so one
     /// failing host doesn't hide the others. Sections that share a search,
     /// like the review lifecycle's groups, share one fetch per host, so ask
-    /// for them together.
+    /// for them together. A host's sections are searched one after another,
+    /// so ask for sections that share nothing in calls of their own.
     fn search_sections(
         &self,
         sections: &[Section],
     ) -> impl Future<Output = Vec<SectionPulls>> + Send;
 
-    /// The open PRs in `section`, from every connected host.
+    /// The open PRs in `section`, from every connected host: a call to
+    /// [`Forge::search_sections`] with that section alone.
     fn search(&self, section: Section) -> impl Future<Output = SectionPulls> + Send {
         async move {
             self.search_sections(&[section])
