@@ -4,6 +4,7 @@ mod clone;
 mod closed;
 mod command_error;
 mod data_folder;
+mod drafts;
 mod evict;
 mod inbox;
 mod moves;
@@ -26,7 +27,7 @@ use docent_forge::{
     AccountSummary, Accounts, GhCli, PullOverview, PullThreads, Section, SectionPulls,
 };
 use docent_git::{ChangedFile, DiffOptions, FileDiff, Git, PrMovedBlock};
-use docent_store::{OpenReview, RepoId, Store, ViewedFile, WatchedRepo};
+use docent_store::{Draft, DraftId, OpenReview, RepoId, Store, ViewedFile, WatchedRepo};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -299,6 +300,41 @@ async fn set_file_viewed(
     viewed::set_file_viewed(&store, &pr, &path, blob.as_deref(), viewed).await
 }
 
+/// A PR's pending review comments, oldest first.
+#[tauri::command]
+async fn list_drafts(
+    pr: viewed::PullRef,
+    store: State<'_, Store>,
+) -> Result<Vec<Draft>, CommandError> {
+    drafts::list_drafts(&store, &pr).await
+}
+
+/// Adds a pending comment to a PR's review.
+#[tauri::command]
+async fn create_draft(
+    pr: viewed::PullRef,
+    draft: drafts::DraftInput,
+    store: State<'_, Store>,
+) -> Result<Draft, CommandError> {
+    drafts::create_draft(&store, &pr, draft).await
+}
+
+/// Replaces a pending comment's text.
+#[tauri::command]
+async fn edit_draft(
+    id: DraftId,
+    body: String,
+    store: State<'_, Store>,
+) -> Result<Draft, CommandError> {
+    drafts::edit_draft(&store, id, &body).await
+}
+
+/// Drops a pending comment.
+#[tauri::command]
+async fn delete_draft(id: DraftId, store: State<'_, Store>) -> Result<(), CommandError> {
+    Ok(store.delete_draft(id).await?)
+}
+
 /// The folder in Docent's data folder that holds every PR worktree, and what
 /// working in it needs.
 async fn worktrees(
@@ -462,9 +498,13 @@ pub fn run() {
             changed_files,
             clone_repo,
             connect_host,
+            create_draft,
             data_and_storage,
+            delete_draft,
+            edit_draft,
             file_diff,
             list_accounts,
+            list_drafts,
             list_open_reviews,
             list_section,
             list_watched_repos,
