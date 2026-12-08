@@ -7,6 +7,7 @@ import DiffViewer from "@/components/DiffViewer.vue";
 import PrWorktree from "@/components/PrWorktree.vue";
 import PullOverview from "@/components/PullOverview.vue";
 import ReviewPanel from "@/components/ReviewPanel.vue";
+import SubmitReview from "@/components/SubmitReview.vue";
 import { Button } from "@/components/ui/button";
 import { messageOf } from "@/lib/ipc";
 import { CI_ICONS, CI_LABELS, pullKey } from "@/lib/pull";
@@ -155,6 +156,7 @@ watch(
             />
             {{ CI_LABELS[overview.ci] }}
           </span>
+          <SubmitReview />
           <Button
             variant="ghost"
             size="icon-sm"
