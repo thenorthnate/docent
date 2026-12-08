@@ -2,7 +2,7 @@ import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { messageOf } from "@/lib/ipc";
-import { SECTIONS, type Section } from "@/lib/sections";
+import { SECTION_FETCHES, SECTIONS, type Section } from "@/lib/sections";
 
 export type { Section };
 
@@ -80,7 +80,8 @@ export const useInboxStore = defineStore("inbox", () => {
   /**
    * Reads the watched repos, then, if there are any, every section at once,
    * so each count is current. Each section shows as soon as it answers, since
-   * a slow host can take its whole timeout. If another load starts meanwhile,
+   * a slow host can take its whole timeout; the review lifecycle's groups
+   * share one call, so they answer together. If another load starts meanwhile,
    * the older one's answers are dropped.
    */
   async function load() {
@@ -106,10 +107,13 @@ export const useInboxStore = defineStore("inbox", () => {
         return;
       }
       await Promise.all(
-        SECTIONS.map((section) =>
-          invoke<SectionPulls>("list_section", { section }).then(
-            (found) => write(section, found),
-            (err: unknown) => write(section, { error: messageOf(err) }),
+        SECTION_FETCHES.map((sections) =>
+          invoke<SectionPulls[]>("list_sections", { sections }).then(
+            (found) => sections.forEach((section, i) => write(section, found[i] ?? { error: "Docent got no answer for this section." })),
+            (err: unknown) => {
+              const error = messageOf(err);
+              sections.forEach((section) => write(section, { error }));
+            },
           ),
         ),
       );

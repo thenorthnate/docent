@@ -24,15 +24,10 @@ describe("inbox store", () => {
     let releaseAssigned: (value: unknown) => void = () => {};
     mockIPC((cmd, args) => {
       if (cmd === "list_watched_repos") return [watchedRepo];
-      switch ((args as { section: string }).section) {
-        case "review_requested":
-          return { pulls: [requested], failures: [] };
-        case "assigned":
-          // A host that takes its whole timeout to answer.
-          return new Promise((resolve) => (releaseAssigned = resolve));
-        default:
-          return { pulls: [], failures: [] };
-      }
+      const { sections } = args as { sections: string[] };
+      // A host that takes its whole timeout to answer Assigned.
+      if (sections.includes("assigned")) return new Promise((resolve) => (releaseAssigned = resolve));
+      return sections.map((section) => ({ pulls: section === "review_requested" ? [requested] : [], failures: [] }));
     });
     setActivePinia(createPinia());
     const inbox = useInboxStore();
@@ -44,11 +39,37 @@ describe("inbox store", () => {
     expect(inbox.sections.assigned.loaded).toBe(false);
     expect(inbox.loading).toBe(true);
 
-    releaseAssigned({ pulls: [requested], failures: [] });
+    releaseAssigned([{ pulls: [requested], failures: [] }]);
     await load;
 
     expect(inbox.sections.assigned.pulls).toEqual([requested]);
     expect(inbox.loading).toBe(false);
+  });
+
+  it("asks for the review lifecycle's groups in one call, and files each answer under its own section", async () => {
+    const asked: string[][] = [];
+    const waiting = { ...requested, number: 2, title: "Waiting" };
+    mockIPC((cmd, args) => {
+      if (cmd === "list_watched_repos") return [watchedRepo];
+      if (cmd !== "list_sections") return null;
+      const { sections } = args as { sections: string[] };
+      asked.push(sections);
+      return sections.map((section) => ({
+        pulls: section === "review_requested" ? [requested] : section === "waiting_on_author" ? [waiting] : [],
+        failures: [],
+        incomplete: [],
+      }));
+    });
+    setActivePinia(createPinia());
+    const inbox = useInboxStore();
+
+    await inbox.load();
+
+    expect(asked).toContainEqual(["review_requested", "waiting_on_author"]);
+    expect(asked.flat().sort()).toEqual(["assigned", "authored", "mentioned", "review_requested", "waiting_on_author"]);
+    expect(inbox.sections.review_requested.pulls).toEqual([requested]);
+    expect(inbox.sections.waiting_on_author.pulls).toEqual([waiting]);
+    expect(inbox.sections.assigned).toMatchObject({ pulls: [], loaded: true });
   });
 
   it("starts removing closed PRs' worktrees on every load, without waiting for it", async () => {
@@ -70,10 +91,11 @@ describe("inbox store", () => {
   });
 
   it("still loads when removing closed PRs' worktrees fails", async () => {
-    mockIPC((cmd) => {
+    mockIPC((cmd, args) => {
       if (cmd === "remove_closed_worktrees") throw new Error("database failed");
       if (cmd === "list_watched_repos") return [watchedRepo];
-      return { pulls: [requested], failures: [] };
+      const { sections } = args as { sections: string[] };
+      return sections.map(() => ({ pulls: [requested], failures: [] }));
     });
     setActivePinia(createPinia());
     const inbox = useInboxStore();
