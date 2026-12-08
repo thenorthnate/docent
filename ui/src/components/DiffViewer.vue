@@ -7,6 +7,7 @@ import { EditorView, lineNumbers } from "@codemirror/view";
 import ReviewThreadCard from "@/components/ReviewThreadCard.vue";
 import { Button } from "@/components/ui/button";
 import { lineCommentRefusal } from "@/lib/commentable";
+import { linesOf } from "@/lib/suggestion";
 import { draftMarkers, sideMarkers, unifiedMarkers } from "@/lib/draftGutter";
 import { gitDiffView, gitSplitView } from "@/lib/gitChunks";
 import { type DiffHighlighting, diffHighlighting, PLAIN } from "@/lib/highlight";
@@ -166,10 +167,13 @@ function onMousedown(event: MouseEvent) {
   if (!event.shiftKey) rangeStart = { path: file.path, side, line };
   const [start, end] = [Math.min(from, line), Math.max(from, line)];
   const counts = { old: lineCount(shown.old), new: lineCount(shown.new) };
+  const refusal = lineCommentRefusal(shown.hunks, counts, side, start, end);
   review.startComment({
     path: file.path,
     anchor: { kind: "lines", side, start, end },
-    refusal: lineCommentRefusal(shown.hunks, counts, side, start, end),
+    refusal,
+    // A suggestion replaces lines in the head, so only the new side gets one.
+    suggestable: side === "RIGHT" && !refusal ? linesOf(shown.new, start, end) : null,
   });
 }
 

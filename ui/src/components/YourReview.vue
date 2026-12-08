@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { nextTick, ref, useTemplateRef, watch } from "vue";
 import { storeToRefs } from "pinia";
+import MarkdownView from "@/components/MarkdownView.vue";
 import { Button } from "@/components/ui/button";
 import type { LineCommentRefusal } from "@/lib/commentable";
+import { insertBlock, suggestionBlock } from "@/lib/suggestion";
 import type { Draft, DraftAnchor } from "@/lib/review";
 import { useDiffViewStore } from "@/stores/diffView";
 import { useReviewStore } from "@/stores/review";
@@ -36,10 +38,28 @@ function show(draft: Draft) {
 
 const body = ref("");
 const saving = ref(false);
+/** The comment box shows its rendered Markdown instead of the text being written. */
+const previewing = ref(false);
+const textarea = useTemplateRef<HTMLTextAreaElement>("textarea");
 // Moving the comment to another line keeps its text; saving or cancelling clears it.
 watch(target, (next) => {
-  if (!next) body.value = "";
+  if (!next) {
+    body.value = "";
+    previewing.value = false;
+  }
 });
+
+/** Puts a `suggestion` block holding the commented lines at the cursor, replacing any selection. */
+async function insertSuggestion() {
+  const code = target.value?.suggestable;
+  const box = textarea.value;
+  if (code == null || !box) return;
+  const inserted = insertBlock(body.value, box.selectionStart, box.selectionEnd, suggestionBlock(code));
+  body.value = inserted.text;
+  await nextTick();
+  box.focus();
+  box.setSelectionRange(inserted.cursor, inserted.cursor);
+}
 
 async function save() {
   if (saving.value || !body.value.trim()) return;
@@ -126,7 +146,52 @@ async function saveEdit(id: number) {
         class="space-y-2"
         @submit.prevent="save"
       >
+        <div
+          role="tablist"
+          class="flex gap-1"
+        >
+          <Button
+            type="button"
+            role="tab"
+            size="xs"
+            data-testid="comment-write-tab"
+            :variant="previewing ? 'ghost' : 'secondary'"
+            :aria-selected="!previewing"
+            @click="previewing = false"
+          >
+            Write
+          </Button>
+          <Button
+            type="button"
+            role="tab"
+            size="xs"
+            data-testid="comment-preview-tab"
+            :variant="previewing ? 'secondary' : 'ghost'"
+            :aria-selected="previewing"
+            @click="previewing = true"
+          >
+            Preview
+          </Button>
+        </div>
+        <div
+          v-if="previewing"
+          data-testid="comment-preview"
+          class="min-h-24 rounded-md border px-2 py-1"
+        >
+          <MarkdownView
+            v-if="body.trim()"
+            :source="body"
+          />
+          <p
+            v-else
+            class="text-muted-foreground"
+          >
+            Nothing to preview.
+          </p>
+        </div>
         <textarea
+          v-else
+          ref="textarea"
           v-model="body"
           aria-label="Comment"
           rows="4"
@@ -134,6 +199,17 @@ async function saveEdit(id: number) {
           placeholder="Leave a comment"
         />
         <div class="flex gap-2">
+          <Button
+            v-if="target.suggestable !== null && !previewing"
+            type="button"
+            variant="outline"
+            size="xs"
+            data-testid="insert-suggestion"
+            title="Suggest a change to these lines, which the author can apply on GitHub"
+            @click="insertSuggestion"
+          >
+            Insert suggestion
+          </Button>
           <Button
             type="submit"
             size="xs"

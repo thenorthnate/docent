@@ -20,8 +20,15 @@ export type PullRange = {
 /**
  * What the comment box is for: a place in a file, or lines GitHub won't take
  * a line comment on, when the box offers a comment on the file instead.
+ * `suggestable` holds the commented lines' current text when a `suggestion`
+ * block can replace them: new-side lines GitHub takes a comment on.
  */
-export type CommentTarget = { path: string; anchor: DraftAnchor; refusal: LineCommentRefusal | null };
+export type CommentTarget = {
+  path: string;
+  anchor: DraftAnchor;
+  refusal: LineCommentRefusal | null;
+  suggestable: string | null;
+};
 
 /** The open PR's changed files, the one being viewed, and those ticked Viewed. */
 export const useReviewStore = defineStore("review", () => {
@@ -186,7 +193,7 @@ export const useReviewStore = defineStore("review", () => {
 
   /** Opens the comment box on the whole of the file at `path`. */
   function commentOnFile(path: string) {
-    startComment({ path, anchor: { kind: "file" }, refusal: null });
+    startComment({ path, anchor: { kind: "file" }, refusal: null, suggestable: null });
   }
 
   function cancelComment() {
