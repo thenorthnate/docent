@@ -6,15 +6,16 @@ use std::sync::{Mutex, PoisonError};
 use crate::github::RepoName;
 use crate::{
     Forge, ManualMove, NewReview, PullOverview, PullRef, PullStates, PullThreads, RepoError,
-    Section, SectionPulls,
+    Section, SectionPulls, ThreadComment,
 };
 
 /// Answers [`Forge::search_sections`] with the same fixed value for every
 /// section whatever the manual moves, [`Forge::pull_overview`] with a fixed
 /// overview for any PR, and [`Forge::pull_states`] with the fixed states of
 /// the PRs asked about, [`Forge::review_threads`] with fixed threads for any
-/// PR, [`Forge::submit_review`] with success or a fixed error, and records
-/// what was asked.
+/// PR, [`Forge::submit_review`] with success or a fixed error,
+/// [`Forge::reply_to_thread`] with the reply as `octocat` wrote it when there
+/// are threads, and records what was asked.
 #[derive(Debug, Default)]
 pub struct FakeForge {
     pulls: SectionPulls,
@@ -28,6 +29,7 @@ pub struct FakeForge {
     threads_asked: Mutex<Vec<String>>,
     submit_error: Option<RepoError>,
     submitted: Mutex<Vec<(String, NewReview)>>,
+    replies_asked: Mutex<Vec<String>>,
 }
 
 impl FakeForge {
@@ -86,6 +88,14 @@ impl FakeForge {
     /// The threads asked for so far, as `host/owner/name#number`.
     pub fn threads_asked(&self) -> Vec<String> {
         self.threads_asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The replies posted so far, as `host/owner/name#number comment_id: body`.
+    pub fn replies_asked(&self) -> Vec<String> {
+        self.replies_asked
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
@@ -189,6 +199,33 @@ impl Forge for FakeForge {
             .unwrap_or_else(PoisonError::into_inner)
             .push((format!("{host}/{repo}#{number}"), review.clone()));
         self.submit_error.clone().map_or(Ok(()), Err)
+    }
+
+    async fn reply_to_thread(
+        &self,
+        host: &str,
+        repo: &RepoName,
+        number: u64,
+        comment_id: u64,
+        body: &str,
+    ) -> Result<ThreadComment, RepoError> {
+        let name = repo.to_string();
+        self.replies_asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(format!("{host}/{name}#{number} {comment_id}: {body}"));
+        match self.threads {
+            Some(_) => Ok(ThreadComment {
+                author: "octocat".to_string(),
+                body: body.to_string(),
+                at: "2026-12-08T09:00:00Z".to_string(),
+            }),
+            None => Err(RepoError::PullNotFound {
+                host: host.to_string(),
+                repo: name,
+                number,
+            }),
+        }
     }
 
     async fn pull_states(&self, pulls: &[PullRef]) -> PullStates {

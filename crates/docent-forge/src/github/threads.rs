@@ -1,11 +1,11 @@
-//! A PR's review threads: one GraphQL query. Sides and subjects are matched
+//! A PR's review threads: one GraphQL query, and a REST call to reply to one. Sides and subjects are matched
 //! as strings, and a thread Docent can't read is skipped, so a value GitHub
 //! adds later can't fail the whole response.
 
 use serde::Deserialize;
 
 use super::overview::{Actor, Lenient, login, query_pull};
-use super::{ApiError, RepoName};
+use super::{ApiError, RepoName, post};
 use crate::{DiffSide, Host, PullThreads, ReviewThread, ThreadComment, ThreadSubject, Token};
 
 /// The query. It fetches the first 100 threads and the first 100 comments in
@@ -70,7 +70,10 @@ impl ThreadNode {
     fn into_thread(self) -> Option<ReviewThread> {
         let first = self.comments.nodes.first()?;
         let diff_hunk = first.diff_hunk.clone();
-        let reply_to = first.full_database_id.as_deref().and_then(|id| id.parse().ok());
+        let reply_to = first
+            .full_database_id
+            .as_deref()
+            .and_then(|id| id.parse().ok());
         Some(ReviewThread {
             reply_to,
             path: self.path,
@@ -119,5 +122,45 @@ pub(crate) async fn review_threads(
             .filter_map(ThreadNode::into_thread)
             .collect(),
         truncated: pull.review_threads.page_info.has_next_page,
+    })
+}
+
+#[derive(serde::Serialize)]
+struct Reply<'a> {
+    body: &'a str,
+}
+
+/// A reply as the REST API returns it.
+#[derive(Deserialize)]
+struct Posted {
+    user: Option<Actor>,
+    body: String,
+    created_at: String,
+}
+
+/// Posts `body` as a reply to comment `comment_id` on PR `number` in `repo`.
+/// This REST call posts it right away; GraphQL's
+/// `addPullRequestReviewThreadReply` would add it to the user's pending
+/// review if they had one. The path names the PR, so GitHub refuses a comment
+/// from any other, and every segment is a checked name or a number.
+pub(crate) async fn reply_to_thread(
+    host: &Host,
+    api_base: &str,
+    token: &Token,
+    repo: &RepoName,
+    number: u64,
+    comment_id: u64,
+    body: &str,
+) -> Result<ThreadComment, ApiError> {
+    let path = format!(
+        "/repos/{}/{}/pulls/{number}/comments/{comment_id}/replies",
+        repo.owner(),
+        repo.name()
+    );
+    let posted: Posted = post(host, api_base, token, &path, &Reply { body }).await?;
+    Ok(ThreadComment {
+        author: login(posted.user),
+        body: posted.body,
+        at: posted.created_at,
     })
 }
