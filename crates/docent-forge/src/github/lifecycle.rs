@@ -8,7 +8,7 @@ use tokio::time::Instant;
 
 use super::nodes::{self, Nodes};
 use super::{Found, REQUESTED, REVIEWED, search_pages};
-use crate::{ConnectError, Host, ManualMove, PullRef, PullSummary, Section, Token};
+use crate::{ConnectError, Host, ManualMove, PullSummary, Section, Token};
 
 /// What placing a reviewed PR needs to know. Times are the forge's RFC 3339
 /// timestamps in UTC, which order as text.
@@ -60,13 +60,6 @@ pub(crate) fn place(activity: &Activity) -> Placement {
     }
 }
 
-/// A PR moved to Waiting on author by hand: when, and at which head.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Moved {
-    pub(crate) moved_at: String,
-    pub(crate) head: String,
-}
-
 /// What placing a PR moved by hand needs to know, in the forge's RFC 3339
 /// timestamps.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,9 +76,9 @@ pub(crate) struct MovedActivity {
 /// other than the one it was moved at, or the author speaking or a review
 /// request to you after the move. A request made before the move doesn't
 /// count: it is what the move set aside.
-pub(crate) fn acted_since_move(moved: &Moved, activity: &MovedActivity) -> bool {
+pub(crate) fn acted_since_move(moved: &ManualMove, activity: &MovedActivity) -> bool {
     let after = |at: &Option<String>| at.as_deref().is_some_and(|at| at > moved.moved_at.as_str());
-    activity.head != moved.head
+    activity.head != moved.head_sha
         || after(&activity.author_last_spoke)
         || after(&activity.last_requested)
 }
@@ -121,9 +114,9 @@ pub(crate) async fn search(
         Ok(reviewed) => {
             incomplete |= reviewed.incomplete;
             let is_requested: HashSet<(String, String, u64)> =
-                placed.iter().map(|(_, pull, _)| key(pull)).collect();
+                placed.iter().map(|(_, pull, _)| pull_key(pull)).collect();
             let mut rows = reviewed.rows;
-            rows.retain(|(_, pull)| !is_requested.contains(&key(pull)));
+            rows.retain(|(_, pull)| !is_requested.contains(&pull_key(pull)));
             let ids: Vec<&str> = rows.iter().filter_map(|(id, _)| id.as_deref()).collect();
             let activity = fetch(host, api_base, token, login, &ids, deadline).await;
             for (id, pull) in rows {
@@ -141,19 +134,13 @@ pub(crate) async fn search(
 
     // A move by hand sets aside only a PR that would be in Review requested:
     // one waiting because of your review has nothing to undo.
-    let moves: HashMap<(String, String, u64), Moved> = moved
+    let moves: HashMap<(String, String, u64), &ManualMove> = moved
         .iter()
-        .map(|m| {
-            let moved = Moved {
-                moved_at: m.moved_at.clone(),
-                head: m.head_sha.clone(),
-            };
-            (ref_key(&m.pull), moved)
-        })
+        .map(|&m| (key(&m.pull.owner, &m.pull.repo, m.pull.number), m))
         .collect();
     let move_of = |pull: &PullSummary, placement: Placement| {
         (placement != Placement::WaitingOnAuthor)
-            .then(|| moves.get(&key(pull)))
+            .then(|| moves.get(&pull_key(pull)).copied())
             .flatten()
     };
     let moved_ids: Vec<&str> = placed
@@ -187,22 +174,18 @@ pub(crate) async fn search(
     Ok(Found { rows, incomplete })
 }
 
-/// A PR's identity across the two searches.
-fn key(pull: &PullSummary) -> (String, String, u64) {
+/// A PR's identity across the searches and the moves. GitHub owner and
+/// repo names ignore case.
+fn key(owner: &str, repo: &str, number: u64) -> (String, String, u64) {
     (
-        pull.owner.to_ascii_lowercase(),
-        pull.repo.to_ascii_lowercase(),
-        pull.number,
+        owner.to_ascii_lowercase(),
+        repo.to_ascii_lowercase(),
+        number,
     )
 }
 
-/// The same identity for a PR named by a move.
-fn ref_key(pull: &PullRef) -> (String, String, u64) {
-    (
-        pull.owner.to_ascii_lowercase(),
-        pull.repo.to_ascii_lowercase(),
-        pull.number,
-    )
+fn pull_key(pull: &PullSummary) -> (String, String, u64) {
+    key(&pull.owner, &pull.repo, pull.number)
 }
 
 /// Submitted reviews only: a pending draft has no `submittedAt`. `mine` is
@@ -218,13 +201,13 @@ const QUERY: &str = "query($ids: [ID!]!, $login: String!) { nodes(ids: $ids) { .
 /// What a PR moved by hand needs: its head, the author's latest words as in
 /// [`QUERY`], and the review requests to you or a team of yours. A team
 /// counts when a member's login is yours; `query` narrows its members to
-/// those that could be.
+/// those whose login or name could match, at most 100 of them.
 const MOVED_QUERY: &str = "query($ids: [ID!]!, $login: String!) { nodes(ids: $ids) { ... on PullRequest { \
     id headRefOid author { login } \
     reviews(last: 100, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) { nodes { author { login } submittedAt } } \
     comments(last: 100) { nodes { author { login } createdAt } } \
     timelineItems(last: 100, itemTypes: [REVIEW_REQUESTED_EVENT]) { nodes { ... on ReviewRequestedEvent { createdAt \
-        requestedReviewer { __typename ... on User { login } ... on Team { members(query: $login, first: 10) { nodes { login } } } } } } } } } }";
+        requestedReviewer { __typename ... on User { login } ... on Team { members(query: $login, first: 100) { nodes { login } } } } } } } } } }";
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -255,8 +238,9 @@ struct RequestNode {
 #[serde(tag = "__typename")]
 enum Reviewer {
     User(Login),
+    /// `members` is `null` when the token can't read the org's teams.
     Team {
-        members: Nodes<Login>,
+        members: Option<Nodes<Login>>,
     },
     /// A bot or mannequin, or anything GitHub adds later: never you.
     #[serde(other)]
@@ -268,8 +252,8 @@ impl Reviewer {
         match self {
             Self::User(user) => user.login.eq_ignore_ascii_case(login),
             Self::Team { members } => members
-                .nodes
                 .iter()
+                .flat_map(|members| &members.nodes)
                 .any(|member| member.login.eq_ignore_ascii_case(login)),
             Self::Other => false,
         }
@@ -461,10 +445,16 @@ mod tests {
     const BEFORE: &str = "2026-11-10T08:59:59Z";
     const AFTER: &str = "2026-11-10T09:00:01Z";
 
-    fn moved_on(head: &str) -> Moved {
-        Moved {
+    fn moved_on(head: &str) -> ManualMove {
+        ManualMove {
+            pull: crate::PullRef {
+                host: "github.com".to_string(),
+                owner: "octocat".to_string(),
+                repo: "Hello-World".to_string(),
+                number: 7,
+            },
             moved_at: MOVED_AT.to_string(),
-            head: head.to_string(),
+            head_sha: head.to_string(),
         }
     }
 

@@ -507,3 +507,32 @@ async fn a_moved_pr_whose_activity_is_unknown_stays_in_review_requested_and_is_f
     assert_eq!(rows(&waiting), vec![]);
     assert_eq!(waiting.incomplete, vec!["github.com".to_string()]);
 }
+
+#[tokio::test]
+async fn a_team_whose_members_the_token_cannot_see_does_not_hide_other_activity() {
+    let api = github_for(TOKEN, "octocat").await;
+    search_answers(&api, REQUESTED, &[1]).await;
+    search_answers(&api, REVIEWED, &[]).await;
+    // Without `read:org`, GitHub nulls a team's members and says why in
+    // `errors`; your own request after the move still counts.
+    let unseen = json!({ "createdAt": AFTER, "requestedReviewer": { "__typename": "Team", "members": null } });
+    moved_answers(
+        &api,
+        &["PR_1"],
+        vec![moved_node(
+            1,
+            "c1",
+            vec![],
+            vec![unseen, requested_you(AFTER)],
+        )],
+    )
+    .await;
+    let accounts = connected(&api).await;
+
+    let requested = accounts
+        .search(Section::ReviewRequested, &[moved(1, "c1")])
+        .await;
+
+    assert_eq!(requested.incomplete, Vec::<String>::new());
+    assert_eq!(rows(&requested), vec![(1, true)]);
+}
