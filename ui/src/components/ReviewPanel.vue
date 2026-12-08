@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
 import ReviewThreadCard from "@/components/ReviewThreadCard.vue";
+import YourReview from "@/components/YourReview.vue";
 import type { ReviewThread } from "@/lib/review";
 import { useReviewStore } from "@/stores/review";
 
 /**
- * The right-hand panel of the review page (PLAN §5.4). For now it lists the
- * threads the diff can't show; Your review and the agents' tabs join it later.
+ * The right-hand panel of the review page (PLAN §5.4): Your review, then the
+ * threads the diff can't show. The agents' tabs join it later.
  */
 const { outdated, threads, threadsError, threadsTruncated } = storeToRefs(useReviewStore());
 
@@ -31,6 +32,7 @@ function codeOf(thread: ReviewThread): string {
     data-testid="review-panel"
     class="space-y-3 text-sm"
   >
+    <YourReview />
     <p
       v-if="threadsError"
       role="alert"
