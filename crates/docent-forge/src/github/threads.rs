@@ -14,7 +14,7 @@ const QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { \
     repository(owner: $owner, name: $name) { pullRequest(number: $number) { \
     reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { \
         path diffSide line startLine originalLine subjectType isResolved \
-        comments(first: 100) { nodes { author { login } body createdAt diffHunk } } } } } } }";
+        comments(first: 100) { nodes { fullDatabaseId author { login } body createdAt diffHunk } } } } } } }";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -57,6 +57,8 @@ struct Comments {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CommentNode {
+    /// A `BigInt`, which GitHub sends as a string.
+    full_database_id: Option<String>,
     author: Option<Actor>,
     body: String,
     created_at: String,
@@ -66,8 +68,11 @@ struct CommentNode {
 impl ThreadNode {
     /// The thread, or `None` when it has no comments left to show.
     fn into_thread(self) -> Option<ReviewThread> {
-        let diff_hunk = self.comments.nodes.first()?.diff_hunk.clone();
+        let first = self.comments.nodes.first()?;
+        let diff_hunk = first.diff_hunk.clone();
+        let reply_to = first.full_database_id.as_deref().and_then(|id| id.parse().ok());
         Some(ReviewThread {
+            reply_to,
             path: self.path,
             side: match self.diff_side.as_str() {
                 "LEFT" => DiffSide::Left,

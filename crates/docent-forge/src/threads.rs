@@ -12,6 +12,9 @@ pub struct PullThreads {
 /// A conversation on a line, a range of lines or a whole file.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ReviewThread {
+    /// The first comment's ID, which a reply goes under, or `None` when the
+    /// forge didn't give one, so the thread can't be replied to.
+    pub reply_to: Option<u64>,
     /// The file's path in the PR's head, as the forge gives it.
     pub path: String,
     /// The side of the diff its lines are on: the base or the head.

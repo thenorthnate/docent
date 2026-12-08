@@ -3,7 +3,9 @@
     "repository": {
       "pullRequest": {
         "reviewThreads": {
-          "pageInfo": { "hasNextPage": false },
+          "pageInfo": {
+            "hasNextPage": false
+          },
           "nodes": [
             {
               "path": "src/greet.rs",
@@ -16,12 +18,16 @@
               "comments": {
                 "nodes": [
                   {
-                    "author": { "login": "octocat" },
+                    "fullDatabaseId": "2500000001",
+                    "author": {
+                      "login": "octocat"
+                    },
                     "body": "Should this be **pub**?",
                     "createdAt": "2026-11-11T09:00:00Z",
                     "diffHunk": "@@ -8,3 +8,5 @@\n fn a() {}\n+fn b() {}\n+fn greet() {}"
                   },
                   {
+                    "fullDatabaseId": "2500000002",
                     "author": null,
                     "body": "Yes.",
                     "createdAt": "2026-11-11T10:00:00Z",
@@ -41,7 +47,10 @@
               "comments": {
                 "nodes": [
                   {
-                    "author": { "login": "mona" },
+                    "fullDatabaseId": "1001",
+                    "author": {
+                      "login": "mona"
+                    },
                     "body": "Gone now.",
                     "createdAt": "2026-11-12T09:00:00Z",
                     "diffHunk": "@@ -1,4 +1,3 @@\n a\n b\n-c\n d"
@@ -60,7 +69,10 @@
               "comments": {
                 "nodes": [
                   {
-                    "author": { "login": "hubot" },
+                    "fullDatabaseId": "3000000003",
+                    "author": {
+                      "login": "hubot"
+                    },
                     "body": "Whole file looks good.",
                     "createdAt": "2026-11-12T10:00:00Z",
                     "diffHunk": ""
