@@ -1,4 +1,3 @@
-import type { CommentSide } from "@/lib/commentable";
 import type { CiStatus } from "@/stores/inbox";
 
 /** A PR's description, checks and timeline, as `pull_overview` reports it. Every string came from the forge. */
@@ -122,6 +121,9 @@ export type PullThreads = {
   /** There are more threads than Docent fetched. */
   truncated: boolean;
 };
+
+/** The side of the diff a line comment is on, as GitHub and the store name it. */
+export type CommentSide = "LEFT" | "RIGHT";
 
 /** Where a pending comment sits: on the whole file, or on lines `start..=end` of one side. */
 export type DraftAnchor = { kind: "file" } | { kind: "lines"; side: CommentSide; start: number; end: number };

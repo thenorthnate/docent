@@ -36,9 +36,9 @@ function show(draft: Draft) {
 
 const body = ref("");
 const saving = ref(false);
-// A new place starts a new comment.
-watch(target, () => {
-  body.value = "";
+// Moving the comment to another line keeps its text; saving or cancelling clears it.
+watch(target, (next) => {
+  if (!next) body.value = "";
 });
 
 async function save() {
@@ -49,10 +49,6 @@ async function save() {
   } finally {
     saving.value = false;
   }
-}
-
-function commentOnFile(path: string) {
-  review.startComment({ path, anchor: { kind: "file" }, refusal: null });
 }
 
 /** The draft being edited, and its new text. */
@@ -112,7 +108,7 @@ async function saveEdit(id: number) {
           <Button
             size="xs"
             data-testid="comment-on-file"
-            @click="commentOnFile(target.path)"
+            @click="review.commentOnFile(target.path)"
           >
             Comment on file
           </Button>

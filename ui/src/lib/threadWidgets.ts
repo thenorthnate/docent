@@ -50,10 +50,15 @@ export function placeUnified(threads: readonly ReviewThread[], old: Text, doc: T
     const line = thread.line ?? 0;
     if (thread.side === "right") return underLine(thread, doc, line) ?? [];
     if (!hasLine(old.lines, line)) return [];
-    const deleted = hunks.find((hunk) => hunk.old_start <= line && line < hunk.old_start + hunk.old_lines);
+    const deleted = deletedHunk(line, hunks);
     if (deleted) return { thread, at: span(doc, deleted.new_start, deleted.new_lines)[0], side: UNDER_DELETED_CHUNK };
     return underLine(thread, doc, unchangedNewLine(line, hunks)) ?? [];
   });
+}
+
+/** The hunk that deletes old line `line`, if one does. */
+export function deletedHunk(line: number, hunks: readonly Hunk[]): Hunk | undefined {
+  return hunks.find((hunk) => hunk.old_start <= line && line < hunk.old_start + hunk.old_lines);
 }
 
 /** Where unchanged old line `line` is on the new side: it moves by the lines each earlier hunk added or removed. */

@@ -127,6 +127,18 @@ describe("Your review", () => {
     expect(drawer().findAll("[data-testid=file-drafts]").map((c) => c.text())).toEqual(["1"]);
   });
 
+  it("keeps the text being written when another line number is clicked", async () => {
+    const { panel, select, clickLine } = await mountApp();
+    await select(0);
+
+    await clickLine(2);
+    await panel().get("[data-testid=comment-box] textarea").setValue("Half written");
+    await clickLine(3);
+
+    expect(panel().get("[data-testid=comment-box]").text()).toContain("src/greet.rs, line 3");
+    expect(panel().get<HTMLTextAreaElement>("[data-testid=comment-box] textarea").element.value).toBe("Half written");
+  });
+
   it("shift-clicking a second line number makes a range comment", async () => {
     const { sent, panel, select, clickLine, writeAndSave } = await mountApp();
     await select(0);
@@ -205,8 +217,10 @@ describe("Your review", () => {
     expect(panel().findAll("[data-testid=draft]").map((d) => d.text())).toEqual([expect.stringContaining("First.")]);
   });
 
-  it("flags a stale draft, which can still be edited and deleted", async () => {
-    const { panel } = await mountApp([draft({ stale: true }), draft({ id: 2, body: "Fresh." })]);
+  it("flags a stale draft, which can still be edited and deleted, with no gutter marker", async () => {
+    const { panel, viewer, select } = await mountApp([draft({ stale: true }), draft({ id: 2, body: "Fresh.", anchor: { kind: "lines", side: "RIGHT", start: 4, end: 4 } })]);
+    await select(0);
+    expect(marked(viewer())).toEqual(["4"]);
 
     const [stale, fresh] = panel().findAll("[data-testid=draft]");
     expect(stale.text()).toContain("Stale");
@@ -220,17 +234,19 @@ describe("Your review", () => {
     await select(0);
 
     await wrapper.get("[aria-label='Hide review panel']").trigger("click");
-    expect(wrapper.find("[data-testid=review-panel]").exists()).toBe(false);
+    expect(panel().isVisible()).toBe(false);
     expect(localStorage.getItem(REVIEW_PANEL_KEY)).toBe("false");
     await clickLine(2);
-    expect(panel().find("[data-testid=comment-box]").exists()).toBe(true);
+    expect(panel().isVisible()).toBe(true);
+    await panel().get("[data-testid=comment-box] textarea").setValue("Keep me");
     await wrapper.get("[aria-label='Hide review panel']").trigger("click");
     await wrapper.get("[aria-label='Show review panel']").trigger("click");
-    expect(wrapper.find("[data-testid=review-panel]").exists()).toBe(true);
+    expect(panel().isVisible()).toBe(true);
+    expect(panel().get<HTMLTextAreaElement>("[data-testid=comment-box] textarea").element.value).toBe("Keep me");
     wrapper.unmount();
 
     localStorage.setItem(REVIEW_PANEL_KEY, "false");
     const reopened = await mountApp();
-    expect(reopened.wrapper.find("[data-testid=review-panel]").exists()).toBe(false);
+    expect(reopened.panel().isVisible()).toBe(false);
   });
 });

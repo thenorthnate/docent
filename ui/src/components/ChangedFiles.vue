@@ -165,7 +165,7 @@ function describe(file: ChangedFile): string {
             size="icon-xs"
             class="mt-0.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
             :aria-label="`Comment on file: ${row.file.path}`"
-            @click="review.startComment({ path: row.file.path, anchor: { kind: 'file' }, refusal: null })"
+            @click="review.commentOnFile(row.file.path)"
           >
             <MessageSquarePlus aria-hidden="true" />
           </Button>

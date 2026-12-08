@@ -6,9 +6,8 @@
  */
 import { Compartment, type Extension, RangeSet, type Text } from "@codemirror/state";
 import { EditorView, GutterMarker, gutterLineClass } from "@codemirror/view";
-import type { CommentSide } from "@/lib/commentable";
-import type { Draft, Hunk } from "@/lib/review";
-import { hasLine, unchangedNewLine } from "@/lib/threadWidgets";
+import type { CommentSide, Draft, Hunk } from "@/lib/review";
+import { deletedHunk, hasLine, unchangedNewLine } from "@/lib/threadWidgets";
 
 /** Holds each side's markers. */
 export const draftMarkers = new Compartment();
@@ -28,9 +27,12 @@ function markLines(lines: readonly number[], doc: Text): Extension {
   return [draftTheme, gutterLineClass.of(RangeSet.of(ranges, true))];
 }
 
-/** The last line of each line draft on `side`. */
+/**
+ * The last line of each line draft on `side`. A stale draft's lines are from
+ * an older head, so it has no marker in this diff.
+ */
 function lastLines(drafts: readonly Draft[], side: CommentSide): number[] {
-  return drafts.flatMap((draft) => (draft.anchor.kind === "lines" && draft.anchor.side === side ? [draft.anchor.end] : []));
+  return drafts.flatMap((draft) => (draft.anchor.kind === "lines" && draft.anchor.side === side && !draft.stale ? [draft.anchor.end] : []));
 }
 
 /** One side of the split view's markers for `drafts`, the file's own. */
@@ -44,7 +46,6 @@ export function sideMarkers(drafts: readonly Draft[], side: CommentSide, doc: Te
  * none, as CodeMirror owns those lines' DOM.
  */
 export function unifiedMarkers(drafts: readonly Draft[], doc: Text, hunks: readonly Hunk[]): Extension {
-  const deleted = (line: number) => hunks.some((hunk) => hunk.old_start <= line && line < hunk.old_start + hunk.old_lines);
-  const left = lastLines(drafts, "LEFT").filter((line) => !deleted(line)).map((line) => unchangedNewLine(line, hunks));
+  const left = lastLines(drafts, "LEFT").filter((line) => !deletedHunk(line, hunks)).map((line) => unchangedNewLine(line, hunks));
   return markLines([...lastLines(drafts, "RIGHT"), ...left], doc);
 }

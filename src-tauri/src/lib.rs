@@ -332,7 +332,7 @@ async fn edit_draft(
 /// Drops a pending comment.
 #[tauri::command]
 async fn delete_draft(id: DraftId, store: State<'_, Store>) -> Result<(), CommandError> {
-    Ok(store.delete_draft(id).await?)
+    drafts::delete_draft(&store, id).await
 }
 
 /// The folder in Docent's data folder that holds every PR worktree, and what

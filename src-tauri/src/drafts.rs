@@ -60,6 +60,11 @@ pub async fn edit_draft(store: &Store, id: DraftId, body: &str) -> Result<Draft,
     Ok(store.edit_draft(id, body).await?)
 }
 
+/// Drops pending comment `id`.
+pub async fn delete_draft(store: &Store, id: DraftId) -> Result<(), CommandError> {
+    Ok(store.delete_draft(id).await?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,6 +126,24 @@ mod tests {
             serde_json::to_value(edited.anchor).unwrap(),
             serde_json::json!({ "kind": "lines", "side": "RIGHT", "start": 2, "end": 3 })
         );
+    }
+
+    #[tokio::test]
+    async fn a_deleted_draft_is_gone() {
+        let store = watching_hello_world().await;
+        let kept = create_draft(&store, &pr("Hello-World"), input("Keep."))
+            .await
+            .unwrap();
+        let dropped = create_draft(&store, &pr("Hello-World"), input("Drop."))
+            .await
+            .unwrap();
+
+        delete_draft(&store, dropped.id).await.expect("deletes");
+        let again = delete_draft(&store, dropped.id).await;
+
+        assert_eq!(again.unwrap_err().kind, "draft_not_found");
+        let listed = list_drafts(&store, &pr("Hello-World")).await.unwrap();
+        assert_eq!(listed, vec![kept]);
     }
 
     #[tokio::test]

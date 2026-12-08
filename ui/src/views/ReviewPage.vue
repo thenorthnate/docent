@@ -220,7 +220,7 @@ watch(
       />
     </div>
     <ReviewPanel
-      v-if="shell.reviewPanelOpen"
+      v-show="shell.reviewPanelOpen"
       id="review-panel"
       class="w-80 shrink-0"
     />

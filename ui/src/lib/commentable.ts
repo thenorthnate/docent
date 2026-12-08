@@ -5,13 +5,11 @@
  * hunk, as `git diff -U3` makes them. Docent's hunks are git's `-U0` ones,
  * so GitHub's are rebuilt from them.
  *
- * With whitespace ignored the shown hunks are a subset of GitHub's, and so
- * are the lines this accepts.
+ * With whitespace ignored the shown hunks are git's `-w` ones, which nearly
+ * always fall inside GitHub's, but `-w` can line the sides up differently,
+ * so a line this accepts may rarely be one GitHub rejects on submit.
  */
-import type { Hunk } from "@/lib/review";
-
-/** The side of the diff a line comment is on, as GitHub and the store name it. */
-export type CommentSide = "LEFT" | "RIGHT";
+import type { CommentSide, Hunk } from "@/lib/review";
 
 /** Why lines can't take a line comment: outside every hunk, or across two. */
 export type LineCommentRefusal = "outside_hunk" | "across_hunks";

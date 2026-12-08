@@ -6,13 +6,13 @@ import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView, lineNumbers } from "@codemirror/view";
 import ReviewThreadCard from "@/components/ReviewThreadCard.vue";
 import { Button } from "@/components/ui/button";
-import { type CommentSide, lineCommentRefusal } from "@/lib/commentable";
+import { lineCommentRefusal } from "@/lib/commentable";
 import { draftMarkers, sideMarkers, unifiedMarkers } from "@/lib/draftGutter";
 import { gitDiffView, gitSplitView } from "@/lib/gitChunks";
 import { type DiffHighlighting, diffHighlighting, PLAIN } from "@/lib/highlight";
 import { messageOf } from "@/lib/ipc";
 import { hasLine, placeOnSide, placeUnified, sideText, threadWidgets } from "@/lib/threadWidgets";
-import type { ChangedFile, Draft, FileDiff } from "@/lib/review";
+import type { ChangedFile, CommentSide, Draft, FileDiff } from "@/lib/review";
 import { type DiffLayout, useDiffViewStore } from "@/stores/diffView";
 import { useReviewStore } from "@/stores/review";
 
@@ -55,6 +55,8 @@ const error = ref<string | null>(null);
 const host = useTemplateRef<HTMLElement>("host");
 /** The unified view's editor, or the split view's pair. */
 let editor: { destroy(): void } | null = null;
+/** The line last clicked without shift, which a shift-click extends into a range. */
+let rangeStart: { path: string; side: CommentSide; line: number } | null = null;
 /** Each editor showing the diff, and how its draft markers are placed. */
 let markedViews: { view: EditorView; markers: (drafts: readonly Draft[]) => Extension }[] = [];
 
@@ -95,6 +97,7 @@ watch(
     editor?.destroy();
     editor = null;
     markedViews = [];
+    rangeStart = null;
     if (shown?.kind !== "text" || !parent) return;
     const basics = [lineNumbers(), EditorView.editable.of(false), highlighting.value.extension];
     const inline = shownThreads.value.inline;
@@ -143,9 +146,6 @@ function lineCount(doc: string): number {
   if (doc === "") return 0;
   return sideText(doc).lines - (doc.endsWith("\n") ? 1 : 0);
 }
-
-/** The line last clicked without shift, which a shift-click extends into a range. */
-let rangeStart: { path: string; side: CommentSide; line: number } | null = null;
 
 /**
  * A click on a line number starts a comment on that line, on the old side in

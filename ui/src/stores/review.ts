@@ -184,6 +184,11 @@ export const useReviewStore = defineStore("review", () => {
     target.value = next;
   }
 
+  /** Opens the comment box on the whole of the file at `path`. */
+  function commentOnFile(path: string) {
+    startComment({ path, anchor: { kind: "file" }, refusal: null });
+  }
+
   function cancelComment() {
     target.value = null;
   }
@@ -305,6 +310,7 @@ export const useReviewStore = defineStore("review", () => {
     draftCounts,
     target,
     startComment,
+    commentOnFile,
     cancelComment,
     saveComment,
     editDraft,
