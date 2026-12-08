@@ -13,6 +13,8 @@ pub use repo_name::RepoName;
 pub(crate) use states::pull_states;
 pub(crate) use threads::review_threads;
 
+use std::collections::HashSet;
+
 use octocrab::{Octocrab, Page};
 use tokio::time::Instant;
 
@@ -234,39 +236,65 @@ fn next_search_path(api_base: &str, next: &str) -> Option<String> {
 
 /// Search results, each row with its node ID, and whether that is all of
 /// them.
+#[derive(Clone)]
 pub(crate) struct Found {
     pub(crate) rows: Vec<(Option<String>, PullSummary)>,
     pub(crate) incomplete: bool,
 }
 
-/// The open PRs in `section` on `host` for the user `login`, then their
-/// details, until `deadline`.
+/// The open PRs in each of `sections` on `host` for the user `login`, then
+/// their details, until `deadline`: one answer per section, in order. The
+/// review lifecycle is fetched once for all the groups that need it, and
+/// the details once for every row.
 pub(crate) async fn search(
     host: &Host,
     api_base: &str,
     token: &Token,
     login: &str,
-    section: Section,
+    sections: &[Section],
     deadline: Instant,
-) -> Result<HostPulls, ConnectError> {
-    let Found { rows, incomplete } = match section {
-        Section::ReviewRequested | Section::WaitingOnAuthor => {
-            lifecycle::search(host, api_base, token, login, section, deadline).await?
-        }
-        Section::Assigned => search_pages(host, api_base, token, ASSIGNED, deadline).await?,
-        Section::Authored => search_pages(host, api_base, token, AUTHORED, deadline).await?,
-        Section::Mentioned => search_pages(host, api_base, token, MENTIONED, deadline).await?,
-    };
-    let ids: Vec<&str> = rows.iter().filter_map(|(id, _)| id.as_deref()).collect();
-    let mut details = details::fetch(host, api_base, token, &ids, deadline).await;
-    let pulls = rows
-        .into_iter()
-        .map(|(id, mut pull)| {
-            pull.details = id.and_then(|id| details.remove(&id));
-            pull
-        })
+) -> Vec<Result<HostPulls, ConnectError>> {
+    let mut lifecycle: Option<lifecycle::Lifecycle> = None;
+    let mut found = Vec::with_capacity(sections.len());
+    for &section in sections {
+        found.push(match section {
+            Section::ReviewRequested | Section::WaitingOnAuthor => {
+                let lifecycle = match &lifecycle {
+                    Some(lifecycle) => lifecycle,
+                    None => lifecycle.insert(
+                        lifecycle::search(host, api_base, token, login, deadline).await,
+                    ),
+                };
+                lifecycle.group(section)
+            }
+            Section::Assigned => search_pages(host, api_base, token, ASSIGNED, deadline).await,
+            Section::Authored => search_pages(host, api_base, token, AUTHORED, deadline).await,
+            Section::Mentioned => search_pages(host, api_base, token, MENTIONED, deadline).await,
+        });
+    }
+    // A PR can be in more than one section, but its details are asked once.
+    let mut seen = HashSet::new();
+    let ids: Vec<&str> = found
+        .iter()
+        .flatten()
+        .flat_map(|found| found.rows.iter().filter_map(|(id, _)| id.as_deref()))
+        .filter(|id| seen.insert(*id))
         .collect();
-    Ok(HostPulls { pulls, incomplete })
+    let details = details::fetch(host, api_base, token, &ids, deadline).await;
+    found
+        .into_iter()
+        .map(|found| {
+            let Found { rows, incomplete } = found?;
+            let pulls = rows
+                .into_iter()
+                .map(|(id, mut pull)| {
+                    pull.details = id.and_then(|id| details.get(&id).cloned());
+                    pull
+                })
+                .collect();
+            Ok(HostPulls { pulls, incomplete })
+        })
+        .collect()
 }
 
 /// The results of the search at `first_path`, following `next` links up to

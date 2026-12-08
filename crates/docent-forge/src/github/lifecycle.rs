@@ -59,9 +59,28 @@ pub(crate) fn place(activity: &Activity) -> Placement {
     }
 }
 
-/// The PRs in `section` (Review requested or Waiting on author) on `host`,
-/// from the review-requested and reviewed-by searches and each reviewed PR's
-/// activity, for the user `login`, until `deadline`.
+/// Review requested and Waiting on author on one host, from one fetch.
+pub(crate) struct Lifecycle {
+    pub(crate) requested: Result<Found, ConnectError>,
+    pub(crate) waiting: Result<Found, ConnectError>,
+}
+
+impl Lifecycle {
+    /// The group for `section`, which is Review requested or Waiting on
+    /// author.
+    pub(crate) fn group(&self, section: Section) -> Result<Found, ConnectError> {
+        if section == Section::WaitingOnAuthor {
+            self.waiting.clone()
+        } else {
+            self.requested.clone()
+        }
+    }
+}
+
+/// Review requested and Waiting on author on `host`, from the
+/// review-requested and reviewed-by searches and each reviewed PR's
+/// activity, for the user `login`, until `deadline`. Each search and the
+/// activity query go out once, however many groups are shown.
 ///
 /// Review requested fails only with its own search: without the reviewed-by
 /// search or a PR's activity it shows what it has and is flagged
@@ -72,19 +91,27 @@ pub(crate) async fn search(
     api_base: &str,
     token: &Token,
     login: &str,
-    section: Section,
     deadline: Instant,
-) -> Result<Found, ConnectError> {
-    let waiting = section == Section::WaitingOnAuthor;
-    let requested = search_pages(host, api_base, token, REQUESTED, deadline).await?;
+) -> Lifecycle {
+    let requested = match search_pages(host, api_base, token, REQUESTED, deadline).await {
+        Ok(requested) => requested,
+        Err(err) => {
+            return Lifecycle {
+                requested: Err(err.clone()),
+                waiting: Err(err),
+            };
+        }
+    };
     let reviewed = match search_pages(host, api_base, token, REVIEWED, deadline).await {
         Ok(reviewed) => reviewed,
-        Err(err) if waiting => return Err(err),
-        Err(_) => {
-            return Ok(Found {
-                incomplete: true,
-                ..requested
-            });
+        Err(err) => {
+            return Lifecycle {
+                requested: Ok(Found {
+                    incomplete: true,
+                    ..requested
+                }),
+                waiting: Err(err),
+            };
         }
     };
     let is_requested: HashSet<(String, String, u64)> =
@@ -98,7 +125,8 @@ pub(crate) async fn search(
     let activity = fetch(host, api_base, token, login, &ids, deadline).await;
 
     let mut incomplete = requested.incomplete || reviewed.incomplete;
-    let mut rows = if waiting { Vec::new() } else { requested.rows };
+    let mut requested_rows = requested.rows;
+    let mut waiting_rows = Vec::new();
     for (id, mut pull) in reviewed_rows {
         // A PR whose activity is unknown can't be placed, so it is left out
         // of both groups and the host flagged.
@@ -107,15 +135,23 @@ pub(crate) async fn search(
             continue;
         };
         match place(activity) {
-            Placement::UpdatedSinceReview if !waiting => {
+            Placement::UpdatedSinceReview => {
                 pull.updated_since_review = true;
-                rows.push((id, pull));
+                requested_rows.push((id, pull));
             }
-            Placement::WaitingOnAuthor if waiting => rows.push((id, pull)),
-            _ => {}
+            Placement::WaitingOnAuthor => waiting_rows.push((id, pull)),
         }
     }
-    Ok(Found { rows, incomplete })
+    Lifecycle {
+        requested: Ok(Found {
+            rows: requested_rows,
+            incomplete,
+        }),
+        waiting: Ok(Found {
+            rows: waiting_rows,
+            incomplete,
+        }),
+    }
 }
 
 /// A PR's identity across the two searches.

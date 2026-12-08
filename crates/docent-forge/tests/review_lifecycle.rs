@@ -307,3 +307,112 @@ async fn your_review_is_found_even_behind_a_hundred_others() {
 
     assert_eq!(rows(&waiting), vec![(10, false)]);
 }
+
+/// One inbox load asks for every lifecycle group together; the searches and
+/// the activity query each go out once per host, not once per group.
+#[tokio::test]
+async fn the_lifecycle_groups_share_one_fetch() {
+    let api = github_for(TOKEN, "octocat").await;
+    for (query, numbers) in [(REQUESTED, vec![1]), (REVIEWED, vec![1, 10, 11])] {
+        let items: Vec<Value> = numbers.into_iter().map(item).collect();
+        Mock::given(method("GET"))
+            .and(path("/search/issues"))
+            .and(query_param("q", query))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "items": items })))
+            .expect(1)
+            .mount(&api)
+            .await;
+    }
+    let mine = |commit: &str| review("octocat", "COMMENTED", commit, REVIEWED_AT);
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        .and(body_string_contains("headRefOid"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": { "nodes": [
+                node(10, "c10", vec![mine("c10")], vec![]),
+                node(11, "c11b", vec![mine("c11a")], vec![]),
+            ] }
+        })))
+        .expect(1)
+        .mount(&api)
+        .await;
+    let accounts = connected(&api).await;
+
+    let found = accounts
+        .search_sections(&[Section::ReviewRequested, Section::WaitingOnAuthor])
+        .await;
+
+    let [requested, waiting] = found.as_slice() else {
+        panic!("one answer per group, got {}", found.len());
+    };
+    assert_eq!(rows(requested), vec![(1, false), (11, true)]);
+    assert_eq!(rows(waiting), vec![(10, false)]);
+    assert_eq!(requested.failures, vec![]);
+    assert_eq!(waiting.failures, vec![]);
+}
+
+#[tokio::test]
+async fn a_shared_fetch_fails_and_flags_the_groups_as_separate_fetches_did() {
+    let api = github_for(TOKEN, "octocat").await;
+    search_answers(&api, REQUESTED, &[1]).await;
+    Mock::given(method("GET"))
+        .and(path("/search/issues"))
+        .and(query_param("q", REVIEWED))
+        .respond_with(ResponseTemplate::new(422))
+        .expect(1)
+        .mount(&api)
+        .await;
+    let accounts = connected(&api).await;
+
+    let found = accounts
+        .search_sections(&[Section::ReviewRequested, Section::WaitingOnAuthor])
+        .await;
+
+    let [requested, waiting] = found.as_slice() else {
+        panic!("one answer per group, got {}", found.len());
+    };
+    assert_eq!(rows(requested), vec![(1, false)]);
+    assert_eq!(requested.failures, vec![]);
+    assert_eq!(requested.incomplete, vec!["github.com".to_string()]);
+    assert_eq!(waiting.pulls, vec![]);
+    assert_eq!(
+        waiting.failures,
+        vec![HostFailure {
+            host: "github.com".to_string(),
+            error: ConnectError::HttpStatus {
+                host: "github.com".to_string(),
+                status: 422,
+            },
+        }]
+    );
+}
+
+#[tokio::test]
+async fn a_failing_requested_search_fails_both_groups_from_one_try() {
+    let api = github_for(TOKEN, "octocat").await;
+    Mock::given(method("GET"))
+        .and(path("/search/issues"))
+        .and(query_param("q", REQUESTED))
+        .respond_with(ResponseTemplate::new(422))
+        .expect(1)
+        .mount(&api)
+        .await;
+    let accounts = connected(&api).await;
+
+    let found = accounts
+        .search_sections(&[Section::ReviewRequested, Section::WaitingOnAuthor])
+        .await;
+
+    let failure = HostFailure {
+        host: "github.com".to_string(),
+        error: ConnectError::HttpStatus {
+            host: "github.com".to_string(),
+            status: 422,
+        },
+    };
+    for group in &found {
+        assert_eq!(group.pulls, vec![]);
+        assert_eq!(group.failures, vec![failure.clone()]);
+    }
+    assert_eq!(found.len(), 2);
+}
