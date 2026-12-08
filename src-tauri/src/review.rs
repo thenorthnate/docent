@@ -10,7 +10,7 @@ use crate::inbox::find_watched;
 /// A watched repo's name, parsed from `owner/repo` like typed input, since
 /// the names come from the page's URL. A repo that isn't watched is refused,
 /// as in the inbox, so the forge is never asked about it.
-async fn watched_repo(
+pub(crate) async fn watched_repo(
     store: &Store,
     host: &str,
     owner: &str,
