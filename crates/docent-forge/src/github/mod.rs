@@ -261,9 +261,8 @@ pub(crate) async fn search(
             Section::ReviewRequested | Section::WaitingOnAuthor => {
                 let lifecycle = match &lifecycle {
                     Some(lifecycle) => lifecycle,
-                    None => lifecycle.insert(
-                        lifecycle::search(host, api_base, token, login, deadline).await,
-                    ),
+                    None => lifecycle
+                        .insert(lifecycle::search(host, api_base, token, login, deadline).await),
                 };
                 lifecycle.group(section)
             }
