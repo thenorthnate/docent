@@ -1,19 +1,21 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from "vue";
+import { computed, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { storeToRefs } from "pinia";
 import { invoke } from "@tauri-apps/api/core";
 import { EditorState } from "@codemirror/state";
 import { EditorView, lineNumbers } from "@codemirror/view";
+import ReviewThreadCard from "@/components/ReviewThreadCard.vue";
 import { Button } from "@/components/ui/button";
 import { gitDiffView, gitSplitView } from "@/lib/gitChunks";
 import { type DiffHighlighting, diffHighlighting, PLAIN } from "@/lib/highlight";
 import { messageOf } from "@/lib/ipc";
+import { hasLine, placeOnSide, placeUnified, sideText, threadWidgets } from "@/lib/threadWidgets";
 import type { ChangedFile, FileDiff } from "@/lib/review";
 import { type DiffLayout, useDiffViewStore } from "@/stores/diffView";
 import { useReviewStore } from "@/stores/review";
 
 const review = useReviewStore();
-const { range, currentFile } = storeToRefs(review);
+const { range, currentFile, threads } = storeToRefs(review);
 const view = useDiffViewStore();
 const { layout, ignoreWhitespace, collapseUnchanged } = storeToRefs(view);
 
@@ -28,6 +30,23 @@ const unchangedLineOptions: { collapse: boolean; label: string }[] = [
 ];
 
 const diff = shallowRef<FileDiff | null>(null);
+/** The shown file's threads: on the whole file, and under their lines. */
+const shownThreads = computed(() => (currentFile.value ? review.threadsIn(currentFile.value) : { onFile: [], inline: [] }));
+
+/**
+ * Line threads that can't go under their line, so they're listed at the top
+ * with it: the file's diff isn't shown as text, or the line isn't in it.
+ */
+const unplaced = computed(() => {
+  const { inline } = shownThreads.value;
+  const file = currentFile.value;
+  if (file && isSubmodule(file)) return inline;
+  const shown = diff.value;
+  if (!shown) return [];
+  if (shown.kind !== "text") return inline;
+  const lines = { left: sideText(shown.old).lines, right: sideText(shown.new).lines };
+  return inline.filter((thread) => !hasLine(lines[thread.side], thread.line ?? 0));
+});
 /** The shown diff's highlighting, set with it. */
 const highlighting = shallowRef<DiffHighlighting>(PLAIN);
 const error = ref<string | null>(null);
@@ -61,19 +80,34 @@ async function load() {
 // Ignoring whitespace changes git's hunks, so the core is asked again.
 watch([currentFile, ignoreWhitespace], load, { immediate: true });
 
-// The editor is made once its element is in the page, and remade for each diff, layout and collapse choice.
+// The editor is made once its element is in the page, and remade for each
+// diff, layout and collapse choice, and when the threads arrive.
 watch(
-  [diff, host, layout, collapseUnchanged],
+  [diff, host, layout, collapseUnchanged, threads],
   ([shown, parent, shape, collapse]) => {
     editor?.destroy();
     editor = null;
     if (shown?.kind !== "text" || !parent) return;
     const basics = [lineNumbers(), EditorView.editable.of(false), highlighting.value.extension];
+    const inline = shownThreads.value.inline;
+    const oldText = sideText(shown.old);
+    const newText = sideText(shown.new);
     if (shape === "split") {
-      editor = gitSplitView({ old: shown.old, new: shown.new, hunks: shown.hunks, extensions: basics, parent, collapse });
+      const onSide = (side: string) => inline.filter((thread) => thread.side === side);
+      editor = gitSplitView({
+        old: shown.old,
+        new: shown.new,
+        hunks: shown.hunks,
+        extensions: basics,
+        oldExtensions: threadWidgets(placeOnSide(onSide("left"), oldText)),
+        newExtensions: threadWidgets(placeOnSide(onSide("right"), newText)),
+        parent,
+        collapse,
+      });
       return;
     }
-    const extensions = [basics, gitDiffView(shown.old, shown.hunks, { collapse })];
+    const threadsShown = threadWidgets(placeUnified(inline, oldText, newText, shown.hunks));
+    const extensions = [basics, gitDiffView(shown.old, shown.hunks, { collapse }), threadsShown];
     editor = new EditorView({ parent, state: EditorState.create({ doc: shown.new, extensions }) });
   },
   { flush: "post" },
@@ -175,6 +209,23 @@ function isSubmodule(file: ChangedFile): boolean {
         >
         Viewed
       </label>
+    </div>
+    <div
+      v-if="shownThreads.onFile.length || unplaced.length"
+      data-testid="file-threads"
+      class="mb-2 space-y-2"
+    >
+      <ReviewThreadCard
+        v-for="(thread, i) in shownThreads.onFile"
+        :key="`file-${i}`"
+        :thread="thread"
+      />
+      <ReviewThreadCard
+        v-for="(thread, i) in unplaced"
+        :key="`line-${i}`"
+        :thread="thread"
+        with-line
+      />
     </div>
     <p
       v-if="!currentFile"

@@ -3,7 +3,7 @@
 //! later can't fail the whole response.
 
 use serde::Deserialize;
-use serde::de::IgnoredAny;
+use serde::de::{DeserializeOwned, IgnoredAny};
 
 use super::{ApiError, RepoName, ci_status, graphql_base, post};
 use crate::{
@@ -41,21 +41,23 @@ struct Variables<'a> {
 }
 
 #[derive(Deserialize)]
-struct Response {
+#[serde(bound = "P: DeserializeOwned")]
+struct Response<P> {
     /// `null` when the whole query failed.
-    data: Option<Data>,
+    data: Option<Data<P>>,
 }
 
 #[derive(Deserialize)]
-struct Data {
+#[serde(bound = "P: DeserializeOwned")]
+struct Data<P> {
     /// `null` when the repo isn't there or the token can't see it.
-    repository: Option<Repository>,
+    repository: Option<Repository<P>>,
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Repository {
-    pull_request: Option<PullNode>,
+#[serde(rename_all = "camelCase", bound = "P: DeserializeOwned")]
+struct Repository<P> {
+    pull_request: Option<P>,
 }
 
 #[derive(Deserialize)]
@@ -70,12 +72,12 @@ struct PullNode {
 }
 
 #[derive(Deserialize)]
-struct Actor {
+pub(super) struct Actor {
     login: String,
 }
 
 /// A login, or `ghost` when the account is gone.
-fn login(actor: Option<Actor>) -> String {
+pub(super) fn login(actor: Option<Actor>) -> String {
     actor.map_or_else(|| GHOST.to_string(), |actor| actor.login)
 }
 
@@ -93,13 +95,13 @@ struct Nodes<T> {
 /// missing a field), which is skipped rather than failing the response.
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum Lenient<T> {
+pub(super) enum Lenient<T> {
     Known(T),
     Other(IgnoredAny),
 }
 
 impl<T> Lenient<T> {
-    fn known(self) -> Option<T> {
+    pub(super) fn known(self) -> Option<T> {
         match self {
             Self::Known(node) => Some(node),
             Self::Other(_) => None,
@@ -307,9 +309,7 @@ impl PullNode {
     }
 }
 
-/// The overview of PR `number` in `repo`. A repo or PR GitHub doesn't show
-/// this token is [`ApiError::NotFound`]; a query that failed as a whole is
-/// unreachable, without GitHub's message, which the server controls.
+/// The overview of PR `number` in `repo`.
 pub(crate) async fn pull_overview(
     host: &Host,
     api_base: &str,
@@ -317,15 +317,32 @@ pub(crate) async fn pull_overview(
     repo: &RepoName,
     number: u64,
 ) -> Result<PullOverview, ApiError> {
+    query_pull::<PullNode>(host, api_base, token, QUERY, repo, number)
+        .await
+        .map(PullNode::into_overview)
+}
+
+/// Runs `query`, which takes `$owner`, `$name` and `$number`, and reads
+/// `repository.pullRequest` as `P`. A repo or PR GitHub doesn't show this
+/// token is [`ApiError::NotFound`]; a query that failed as a whole is
+/// unreachable, without GitHub's message, which the server controls.
+pub(super) async fn query_pull<P: DeserializeOwned>(
+    host: &Host,
+    api_base: &str,
+    token: &Token,
+    query: &'static str,
+    repo: &RepoName,
+    number: u64,
+) -> Result<P, ApiError> {
     let request = Request {
-        query: QUERY,
+        query,
         variables: Variables {
             owner: repo.owner(),
             name: repo.name(),
             number,
         },
     };
-    let response: Response =
+    let response: Response<P> =
         post(host, graphql_base(api_base), token, "/graphql", &request).await?;
     let Some(data) = response.data else {
         return Err(ApiError::Connect(ConnectError::Unreachable {
@@ -335,6 +352,5 @@ pub(crate) async fn pull_overview(
     };
     data.repository
         .and_then(|repo| repo.pull_request)
-        .map(PullNode::into_overview)
         .ok_or(ApiError::NotFound)
 }

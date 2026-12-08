@@ -4,12 +4,15 @@
 use std::sync::{Mutex, PoisonError};
 
 use crate::github::RepoName;
-use crate::{Forge, PullOverview, PullRef, PullStates, RepoError, Section, SectionPulls};
+use crate::{
+    Forge, PullOverview, PullRef, PullStates, PullThreads, RepoError, Section, SectionPulls,
+};
 
 /// Answers [`Forge::search`] with the same fixed value for every section,
 /// [`Forge::pull_overview`] with a fixed overview for any PR, and
-/// [`Forge::pull_states`] with the fixed states of the PRs asked about, and
-/// records what was asked.
+/// [`Forge::pull_states`] with the fixed states of the PRs asked about,
+/// [`Forge::review_threads`] with fixed threads for any PR, and records what
+/// was asked.
 #[derive(Debug, Default)]
 pub struct FakeForge {
     pulls: SectionPulls,
@@ -18,6 +21,8 @@ pub struct FakeForge {
     overviews_asked: Mutex<Vec<String>>,
     states: PullStates,
     states_asked: Mutex<Vec<Vec<PullRef>>>,
+    threads: Option<PullThreads>,
+    threads_asked: Mutex<Vec<String>>,
 }
 
 impl FakeForge {
@@ -44,6 +49,23 @@ impl FakeForge {
             states,
             ..Self::default()
         }
+    }
+
+    /// A forge that answers every PR's threads with `threads`. Without them,
+    /// every PR is not found.
+    pub fn with_threads(threads: PullThreads) -> Self {
+        Self {
+            threads: Some(threads),
+            ..Self::default()
+        }
+    }
+
+    /// The threads asked for so far, as `host/owner/name#number`.
+    pub fn threads_asked(&self) -> Vec<String> {
+        self.threads_asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// The PRs each call to [`Forge::pull_states`] asked about, in order.
@@ -92,6 +114,24 @@ impl Forge for FakeForge {
             .unwrap_or_else(PoisonError::into_inner)
             .push(format!("{host}/{name}#{number}"));
         self.overview.clone().ok_or(RepoError::PullNotFound {
+            host: host.to_string(),
+            repo: name,
+            number,
+        })
+    }
+
+    async fn review_threads(
+        &self,
+        host: &str,
+        repo: &RepoName,
+        number: u64,
+    ) -> Result<PullThreads, RepoError> {
+        let name = repo.to_string();
+        self.threads_asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(format!("{host}/{name}#{number}"));
+        self.threads.clone().ok_or(RepoError::PullNotFound {
             host: host.to_string(),
             repo: name,
             number,

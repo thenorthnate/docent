@@ -11,6 +11,7 @@ pub mod github;
 mod host;
 mod overview;
 mod repo;
+mod threads;
 mod token;
 
 pub use accounts::{AccountSummary, Accounts};
@@ -25,4 +26,5 @@ pub use gh::GhCli;
 pub use host::Host;
 pub use overview::{Check, CheckState, PullOverview, ReviewVerdict, TimelineItem};
 pub use repo::{ForgeRepo, RepoError};
+pub use threads::{DiffSide, PullThreads, ReviewThread, ThreadComment, ThreadSubject};
 pub use token::Token;

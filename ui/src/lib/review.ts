@@ -90,3 +90,34 @@ export type OpenReview = {
   /** `null` for a worktree recorded before Docent kept titles. */
   title: string | null;
 };
+
+/** The side of a diff a thread's lines are on: the base or the head. */
+export type DiffSide = "left" | "right";
+
+/** One comment in a review thread. Everything came from the forge, so it's shown as text or escaped Markdown. */
+export type ThreadComment = { author: string; body: string; at: string };
+
+/** A review thread, as `review_threads` reports it. */
+export type ReviewThread = {
+  /** The file's path in the PR's head. */
+  path: string;
+  side: DiffSide;
+  /** The line in the current diff, counted from 1; `null` when it's outdated or on the file. */
+  line: number | null;
+  /** The first line of a range comment. */
+  start_line: number | null;
+  /** The line it was written on, in the diff it was written against. */
+  original_line: number | null;
+  subject: "line" | "file";
+  resolved: boolean;
+  /** The first comment's diff hunk, ending at the line it was written on. */
+  diff_hunk: string;
+  comments: ThreadComment[];
+};
+
+/** A PR's review threads, as `review_threads` reports them. */
+export type PullThreads = {
+  threads: ReviewThread[];
+  /** There are more threads than Docent fetched. */
+  truncated: boolean;
+};

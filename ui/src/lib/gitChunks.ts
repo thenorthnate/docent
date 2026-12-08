@@ -29,7 +29,7 @@ Chunk.build = (a, b, conf) => {
  * document, as `Chunk` has it. A side with no lines is the point after line
  * `start`.
  */
-function span(doc: Text, start: number, lines: number): [number, number] {
+export function span(doc: Text, start: number, lines: number): [number, number] {
   if (lines === 0) {
     const at = start < doc.lines ? doc.line(start + 1).from : doc.length;
     return [at, at];
@@ -117,7 +117,8 @@ export function gitDiffView(old: string, hunks: readonly Hunk[], { collapse = fa
 
 /**
  * A read-only side-by-side view of `old` and `new`, lined up on git's
- * `hunks` between them. `extensions` are added to both sides.
+ * `hunks` between them. `extensions` are added to both sides,
+ * `oldExtensions` to the old side only and `newExtensions` to the new.
  */
 export function gitSplitView(
   diff: {
@@ -125,13 +126,15 @@ export function gitSplitView(
     new: string;
     hunks: readonly Hunk[];
     extensions?: Extension;
+    oldExtensions?: Extension;
+    newExtensions?: Extension;
     parent?: Element;
   } & CollapseOption,
 ): MergeView {
-  const side = (doc: string) => ({ doc, extensions: [sideBasics, diff.extensions ?? []] });
+  const side = (doc: string, own: Extension = []) => ({ doc, extensions: [sideBasics, diff.extensions ?? [], own] });
   return new MergeView({
-    a: side(diff.old),
-    b: side(diff.new),
+    a: side(diff.old, diff.oldExtensions),
+    b: side(diff.new, diff.newExtensions),
     parent: diff.parent,
     diffConfig: gitConfig(diff.hunks),
     collapseUnchanged: diff.collapse ? COLLAPSE : undefined,
