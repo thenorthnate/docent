@@ -22,6 +22,8 @@ export type PullSummary = {
   details: PullDetails | null;
   /** In Review requested because you reviewed it and the author has acted since, not because of a request. */
   updated_since_review: boolean;
+  /** In Waiting on author only because you moved it there by hand, so Back to inbox can undo it. */
+  moved_by_hand: boolean;
 };
 
 /** The combined state of the checks on a PR's head commit. */
@@ -40,6 +42,8 @@ export type PullDetails = {
   additions: number;
   deletions: number;
   changed_files: number;
+  /** The head commit, which a move to Waiting on author records. */
+  head_sha: string;
 };
 
 /** A host that couldn't be asked, with the core's `{ kind, message }`. */
@@ -71,6 +75,9 @@ export const useInboxStore = defineStore("inbox", () => {
   const loading = ref(false);
   /** Whether any repo is watched; `null` until the first load. */
   const hasWatchedRepos = ref<boolean | null>(null);
+
+  /** Why the last move to Waiting on author, or back, failed; `null` if it didn't. */
+  const moveError = ref<string | null>(null);
 
   const selectedSection = computed(() => sections.value[selected.value]);
 
@@ -125,5 +132,41 @@ export const useInboxStore = defineStore("inbox", () => {
     selected.value = section;
   }
 
-  return { sections, selected, selectedSection, hasWatchedRepos, loading, load, select };
+  /** The PR as the core's commands name it. */
+  const prRef = (pr: PullSummary) => ({ host: pr.host, owner: pr.owner, repo: pr.repo, number: pr.number });
+
+  /** Runs a move, then reloads so the PR shows in its new place. */
+  async function move(cmd: string, args: Record<string, unknown>) {
+    moveError.value = null;
+    try {
+      await invoke(cmd, args);
+    } catch (err) {
+      moveError.value = messageOf(err);
+      return;
+    }
+    await load();
+  }
+
+  /** Moves `pr` to Waiting on author by hand, at its head commit. The record stays on this machine. */
+  function waitOnAuthor(pr: PullSummary, head: string) {
+    return move("wait_on_author", { pr: prRef(pr), head });
+  }
+
+  /** Back to inbox: undoes a move to Waiting on author by hand. */
+  function backToInbox(pr: PullSummary) {
+    return move("back_to_inbox", { pr: prRef(pr) });
+  }
+
+  return {
+    sections,
+    selected,
+    selectedSection,
+    hasWatchedRepos,
+    loading,
+    moveError,
+    load,
+    select,
+    waitOnAuthor,
+    backToInbox,
+  };
 });
