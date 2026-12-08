@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use crate::github::{self, RepoName};
 use crate::{
-    ConnectError, Forge, ForgeRepo, GhCli, Host, HostFailure, ManualMove, PullOverview, PullRef,
+    ConnectError, Forge, ForgeRepo, GhCli, Host, HostFailure, ManualMove, NewReview, PullOverview, PullRef,
     PullStates, PullThreads, RepoError, Section, SectionPulls, Token,
 };
 
@@ -345,6 +345,29 @@ impl Forge for Accounts {
             github::review_threads(&host, &api_base, &token, repo, number).await
         })
         .await
+    }
+
+    async fn submit_review(
+        &self,
+        host: &str,
+        repo: &RepoName,
+        number: u64,
+        review: &NewReview,
+    ) -> Result<(), RepoError> {
+        let submitted = self
+            .ask_about_pull(host, repo, number, |host, api_base, token| async move {
+                github::submit_review(&host, &api_base, &token, repo, number, review).await
+            })
+            .await?;
+        match submitted {
+            github::Submitted::Accepted => Ok(()),
+            github::Submitted::PendingReview => Err(RepoError::PendingReview {
+                host: host.to_string(),
+                repo: repo.to_string(),
+                number,
+            }),
+            github::Submitted::Rejected => Err(RepoError::ReviewRejected(host.to_string())),
+        }
     }
 
     async fn pull_states(&self, pulls: &[PullRef]) -> PullStates {
