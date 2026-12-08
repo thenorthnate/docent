@@ -1,5 +1,5 @@
 //! Docent's local state in SQLite: connected accounts, watched repos, PR
-//! worktrees and the files ticked Viewed.
+//! worktrees, the files ticked Viewed and PRs moved to Waiting on author.
 //!
 //! Queries are plain SQL checked at runtime, so building needs no database.
 //! The schema lives in `migrations/`, which run every time a store opens.
@@ -91,6 +91,23 @@ pub struct OpenReview {
 pub struct ViewedFile {
     pub path: String,
     pub blob_id: Option<String>,
+}
+
+/// A PR moved to Waiting on author by hand, with its repo's name on the
+/// forge. Local only: never written to the forge.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct WaitingMove {
+    pub repo_id: RepoId,
+    pub host: String,
+    pub owner: String,
+    pub name: String,
+    #[sqlx(try_from = "i64")]
+    pub number: u64,
+    /// When it was moved: RFC 3339 in UTC to the second, as the forge's
+    /// timestamps are, so the two compare as text.
+    pub moved_at: String,
+    /// The PR's head commit when it was moved.
+    pub head_sha: String,
 }
 
 /// How many bytes PR worktrees may use until the user chooses.
@@ -525,6 +542,56 @@ impl Store {
         .fetch_all(&self.pool)
         .await?;
         Ok(files)
+    }
+
+    /// Moves PR `number` to Waiting on author by hand, now, at head commit
+    /// `head_sha`, replacing any earlier move.
+    pub async fn move_to_waiting(
+        &self,
+        repo: RepoId,
+        number: u64,
+        head_sha: &str,
+    ) -> Result<(), StoreError> {
+        sqlx::query(
+            "INSERT INTO waiting_on_author (repo_id, number, moved_at, head_sha) \
+             VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), ?3) \
+             ON CONFLICT (repo_id, number) DO UPDATE SET \
+                 moved_at = excluded.moved_at, head_sha = excluded.head_sha",
+        )
+        .bind(repo)
+        .bind(pr_number(number)?)
+        .bind(head_sha)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Drops the manual move of PR `number`, for **Back to inbox** or once
+    /// the PR is closed. A PR that wasn't moved is left alone.
+    pub async fn remove_waiting(&self, repo: RepoId, number: u64) -> Result<(), StoreError> {
+        sqlx::query("DELETE FROM waiting_on_author WHERE repo_id = ?1 AND number = ?2")
+            .bind(repo)
+            .bind(pr_number(number)?)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// The PRs in watched repos moved to Waiting on author by hand, sorted
+    /// by host, owner, name and number.
+    pub async fn waiting_moves(&self) -> Result<Vec<WaitingMove>, StoreError> {
+        let moves = sqlx::query_as(
+            "SELECT waiting_on_author.repo_id, accounts.host, repos.owner, repos.name, \
+                 waiting_on_author.number, waiting_on_author.moved_at, waiting_on_author.head_sha \
+             FROM waiting_on_author \
+             JOIN repos ON repos.id = waiting_on_author.repo_id \
+             JOIN accounts ON accounts.id = repos.account_id \
+             WHERE repos.watched = 1 \
+             ORDER BY accounts.host, repos.owner, repos.name, waiting_on_author.number",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(moves)
     }
 
     /// How many bytes PR worktrees may use.
