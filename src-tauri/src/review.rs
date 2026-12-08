@@ -1,7 +1,8 @@
-//! The review page: a PR's overview and review threads, for watched repos only.
+//! The review page: a PR's overview and review threads, and replies to
+//! them, for watched repos only.
 
 use docent_forge::github::RepoName;
-use docent_forge::{Forge, PullOverview, PullThreads};
+use docent_forge::{Forge, PullOverview, PullThreads, ThreadComment};
 use docent_store::{Store, WatchedRepo};
 
 use crate::command_error::CommandError;
@@ -62,6 +63,32 @@ pub async fn review_threads(
 ) -> Result<PullThreads, CommandError> {
     let (name, _) = watched_repo(store, host, owner, repo).await?;
     Ok(forge.review_threads(host, &name, number).await?)
+}
+
+/// Posts `body` as a reply to review comment `comment_id` on PR `number` in
+/// `owner/repo` on `host`, a watched repo, and returns it as posted. A blank
+/// reply is refused, as GitHub would.
+#[allow(clippy::too_many_arguments)]
+pub async fn reply_to_thread(
+    forge: &impl Forge,
+    store: &Store,
+    host: &str,
+    owner: &str,
+    repo: &str,
+    number: u64,
+    comment_id: u64,
+    body: &str,
+) -> Result<ThreadComment, CommandError> {
+    let (name, _) = watched_repo(store, host, owner, repo).await?;
+    if body.trim().is_empty() {
+        return Err(CommandError {
+            kind: "empty_reply",
+            message: "Write a reply first.".to_string(),
+        });
+    }
+    Ok(forge
+        .reply_to_thread(host, &name, number, comment_id, body)
+        .await?)
 }
 
 #[cfg(test)]
@@ -208,6 +235,76 @@ mod tests {
             );
         }
         assert_eq!(forge.threads_asked(), Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn a_reply_to_a_watched_repos_thread_is_posted() {
+        let store = watching("github.com", "octocat", "Hello-World").await;
+        let forge = FakeForge::with_threads(PullThreads::default());
+
+        let posted = reply_to_thread(
+            &forge,
+            &store,
+            "github.com",
+            "OctoCat",
+            "hello-world",
+            1347,
+            7,
+            "Done.",
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(posted.body, "Done.");
+        assert_eq!(
+            forge.replies_asked(),
+            vec!["github.com/OctoCat/hello-world#1347 7: Done."]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reply_to_an_unwatched_repo_is_refused_without_asking_the_forge() {
+        let store = watching("github.com", "octocat", "Hello-World").await;
+        let forge = FakeForge::with_threads(PullThreads::default());
+
+        for (host, owner, repo) in [
+            ("github.com", "octocat", "Spoon-Knife"),
+            ("ghe.corp.test", "octocat", "Hello-World"),
+            ("github.com", "..", "Hello-World"),
+        ] {
+            let err = reply_to_thread(&forge, &store, host, owner, repo, 1347, 7, "Done.")
+                .await
+                .unwrap_err();
+
+            assert!(
+                ["not_watched", "invalid_name"].contains(&err.kind),
+                "{host}/{owner}/{repo}: {}",
+                err.kind
+            );
+        }
+        assert_eq!(forge.replies_asked(), Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn a_blank_reply_is_refused_without_asking_the_forge() {
+        let store = watching("github.com", "octocat", "Hello-World").await;
+        let forge = FakeForge::with_threads(PullThreads::default());
+
+        let err = reply_to_thread(
+            &forge,
+            &store,
+            "github.com",
+            "octocat",
+            "Hello-World",
+            1347,
+            7,
+            " \n\t",
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(err.kind, "empty_reply");
+        assert_eq!(forge.replies_asked(), Vec::<String>::new());
     }
 
     #[tokio::test]

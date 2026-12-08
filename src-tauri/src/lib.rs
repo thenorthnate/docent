@@ -27,6 +27,7 @@ use command_error::CommandError;
 use data_folder::{DataAndStorage, DataFolder, SystemDirs};
 use docent_forge::{
     AccountSummary, Accounts, GhCli, PullOverview, PullThreads, Section, SectionPulls,
+    ThreadComment,
 };
 use docent_git::{ChangedFile, DiffOptions, FileDiff, Git, PrMovedBlock};
 use docent_store::{Draft, DraftId, OpenReview, RepoId, Store, ViewedFile, WatchedRepo};
@@ -492,6 +493,27 @@ async fn review_threads(
     review::review_threads(accounts, &store, &host, &owner, &repo, number).await
 }
 
+/// Posts `body` as a reply to review comment `comment_id` on PR `number` in
+/// `owner/repo` on `host`, right away. Watched repos only.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn reply_to_thread(
+    host: String,
+    owner: String,
+    repo: String,
+    number: u64,
+    comment_id: u64,
+    body: String,
+    state: State<'_, AppState>,
+    store: State<'_, Store>,
+) -> Result<ThreadComment, CommandError> {
+    let accounts = state.accounts(&store).await;
+    review::reply_to_thread(
+        accounts, &store, &host, &owner, &repo, number, comment_id, &body,
+    )
+    .await
+}
+
 /// The app version, shown in the UI so a bug report can name it.
 ///
 /// `env!` reads `CARGO_PKG_VERSION` at compile time. Cargo sets it from the
@@ -553,6 +575,7 @@ pub fn run() {
             open_pr_worktree,
             pull_overview,
             review_threads,
+            reply_to_thread,
             remove_closed_worktrees,
             reveal_data_folder,
             set_file_viewed,
