@@ -1,4 +1,5 @@
-//! A PR's review threads: one GraphQL query, and a REST call to reply to one. Sides and subjects are matched
+//! A PR's review threads: one GraphQL query, and a REST call to reply to
+//! one. Sides and subjects are matched
 //! as strings, and a thread Docent can't read is skipped, so a value GitHub
 //! adds later can't fail the whole response.
 
@@ -126,13 +127,13 @@ pub(crate) async fn review_threads(
 }
 
 #[derive(serde::Serialize)]
-struct Reply<'a> {
+struct ReplyBody<'a> {
     body: &'a str,
 }
 
 /// A reply as the REST API returns it.
 #[derive(Deserialize)]
-struct Posted {
+struct PostedReply {
     user: Option<Actor>,
     body: String,
     created_at: String,
@@ -157,7 +158,7 @@ pub(crate) async fn reply_to_thread(
         repo.owner(),
         repo.name()
     );
-    let posted: Posted = post(host, api_base, token, &path, &Reply { body }).await?;
+    let posted: PostedReply = post(host, api_base, token, &path, &ReplyBody { body }).await?;
     Ok(ThreadComment {
         author: login(posted.user),
         body: posted.body,

@@ -14,8 +14,8 @@ use crate::{
 /// overview for any PR, and [`Forge::pull_states`] with the fixed states of
 /// the PRs asked about, [`Forge::review_threads`] with fixed threads for any
 /// PR, [`Forge::submit_review`] with success or a fixed error,
-/// [`Forge::reply_to_thread`] with the reply as `octocat` wrote it when there
-/// are threads, and records what was asked.
+/// [`Forge::reply_to_thread`] with the reply as `octocat` posted it, and
+/// records what was asked.
 #[derive(Debug, Default)]
 pub struct FakeForge {
     pulls: SectionPulls,
@@ -209,23 +209,15 @@ impl Forge for FakeForge {
         comment_id: u64,
         body: &str,
     ) -> Result<ThreadComment, RepoError> {
-        let name = repo.to_string();
         self.replies_asked
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(format!("{host}/{name}#{number} {comment_id}: {body}"));
-        match self.threads {
-            Some(_) => Ok(ThreadComment {
-                author: "octocat".to_string(),
-                body: body.to_string(),
-                at: "2026-12-08T09:00:00Z".to_string(),
-            }),
-            None => Err(RepoError::PullNotFound {
-                host: host.to_string(),
-                repo: name,
-                number,
-            }),
-        }
+            .push(format!("{host}/{repo}#{number} {comment_id}: {body}"));
+        Ok(ThreadComment {
+            author: "octocat".to_string(),
+            body: body.to_string(),
+            at: "2026-12-08T09:00:00Z".to_string(),
+        })
     }
 
     async fn pull_states(&self, pulls: &[PullRef]) -> PullStates {

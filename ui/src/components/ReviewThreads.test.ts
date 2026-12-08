@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
+import { type DOMWrapper, enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { createPinia } from "pinia";
 import { createMemoryHistory } from "vue-router";
@@ -233,7 +233,7 @@ describe("review threads", () => {
 
 describe("replying to a thread", () => {
   /** Types `body` into `card`'s reply box and sends it. */
-  async function replyIn(card: ReturnType<ReturnType<Awaited<ReturnType<typeof mountApp>>["viewer"]>["get"]>, body: string) {
+  async function replyIn(card: Omit<DOMWrapper<Element>, "exists">, body: string) {
     await card.get("[data-testid=reply-box] textarea").setValue(body);
     await card.get("[data-testid=reply-box] button[type=submit]").trigger("submit");
     await flushPromises();

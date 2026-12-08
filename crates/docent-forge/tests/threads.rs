@@ -138,6 +138,11 @@ async fn many_threads_are_marked_truncated_and_unreadable_ones_skipped() {
               "originalLine": 1, "subjectType": "SYMBOL", "isResolved": false,
               "comments": { "nodes": [comment] } },
             // No comments left to show.
+            // A comment ID that isn't a number, which can't be replied under.
+            { "path": "c.rs", "diffSide": "RIGHT", "line": 1, "startLine": null,
+              "originalLine": 1, "subjectType": "LINE", "isResolved": false,
+              "comments": { "nodes": [{ "fullDatabaseId": "not-a-number", "author": null,
+                "body": "Hm.", "createdAt": "2026-11-12T09:00:00Z", "diffHunk": "" }] } },
             { "path": "b.rs", "diffSide": "RIGHT", "line": 1, "startLine": null,
               "originalLine": 1, "subjectType": "LINE", "isResolved": false,
               "comments": { "nodes": [] } },
@@ -154,9 +159,16 @@ async fn many_threads_are_marked_truncated_and_unreadable_ones_skipped() {
         .iter()
         .map(|thread| (thread.path.as_str(), thread.side, thread.subject))
         .collect();
-    assert_eq!(read, vec![("a.rs", DiffSide::Right, ThreadSubject::Line)]);
-    // GitHub gave no comment ID, so there's nothing to reply under.
-    assert_eq!(found.threads[0].reply_to, None);
+    assert_eq!(
+        read,
+        vec![
+            ("a.rs", DiffSide::Right, ThreadSubject::Line),
+            ("c.rs", DiffSide::Right, ThreadSubject::Line),
+        ]
+    );
+    // No comment ID, or one that isn't a number: nothing to reply under.
+    let reply_to: Vec<_> = found.threads.iter().map(|t| t.reply_to).collect();
+    assert_eq!(reply_to, vec![None, None]);
 }
 
 #[tokio::test]
