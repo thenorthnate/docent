@@ -5,8 +5,8 @@ use std::sync::{Mutex, PoisonError};
 
 use crate::github::RepoName;
 use crate::{
-    Forge, ManualMove, NewReview, PullOverview, PullRef, PullStates, PullThreads, RepoError, Section,
-    SectionPulls,
+    Forge, ManualMove, NewReview, PullOverview, PullRef, PullStates, PullThreads, RepoError,
+    Section, SectionPulls,
 };
 
 /// Answers [`Forge::search_sections`] with the same fixed value for every

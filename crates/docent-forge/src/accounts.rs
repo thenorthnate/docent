@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use crate::github::{self, RepoName};
 use crate::{
-    ConnectError, Forge, ForgeRepo, GhCli, Host, HostFailure, ManualMove, NewReview, PullOverview, PullRef,
-    PullStates, PullThreads, RepoError, Section, SectionPulls, Token,
+    ConnectError, Forge, ForgeRepo, GhCli, Host, HostFailure, ManualMove, NewReview, PullOverview,
+    PullRef, PullStates, PullThreads, RepoError, Section, SectionPulls, Token,
 };
 
 type ApiBase = Box<dyn Fn(&Host) -> String + Send + Sync>;

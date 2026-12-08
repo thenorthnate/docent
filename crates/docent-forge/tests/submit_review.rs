@@ -36,9 +36,11 @@ async fn pull_answers(server: &MockServer, response: ResponseTemplate) {
 
 /// The PR exists and you have `pending` reviews on it already.
 fn pull(pending: u64) -> ResponseTemplate {
-    ok(serde_json::json!({ "data": { "repository": { "pullRequest": {
+    ok(
+        serde_json::json!({ "data": { "repository": { "pullRequest": {
         "id": PR_ID, "reviews": { "totalCount": pending },
-    } } } }))
+    } } } }),
+    )
 }
 
 /// The mutation answers with `response`, whatever its input.
@@ -99,7 +101,12 @@ async fn mutations_sent(server: &MockServer) -> Vec<serde_json::Value> {
         .iter()
         .filter(|request| request.url.path() == "/graphql")
         .map(|request| serde_json::from_slice::<serde_json::Value>(&request.body).unwrap())
-        .filter(|body| body["query"].as_str().unwrap().contains("addPullRequestReview"))
+        .filter(|body| {
+            body["query"]
+                .as_str()
+                .unwrap()
+                .contains("addPullRequestReview")
+        })
         .map(|body| body["variables"]["input"].clone())
         .collect()
 }

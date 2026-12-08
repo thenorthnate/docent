@@ -332,7 +332,7 @@ describe("ReviewPage worktree", () => {
     ];
     core = (cmd) => {
       if (cmd === "open_pr_worktree") return answers.shift();
-      if (cmd === "viewed_files") return [];
+      if (cmd === "viewed_files" || cmd === "list_drafts") return [];
       return { ...repo, local_path: "/Users/me/code/Hello-World" };
     };
     const status = await open();

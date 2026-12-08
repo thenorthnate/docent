@@ -38,5 +38,9 @@ pub enum CommentPlace {
     /// On the file as a whole.
     File,
     /// On lines `start..=end` of one side, counting from 1.
-    Lines { side: DiffSide, start: u64, end: u64 },
+    Lines {
+        side: DiffSide,
+        start: u64,
+        end: u64,
+    },
 }
