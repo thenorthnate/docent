@@ -12,6 +12,7 @@ mod remember;
 mod review;
 mod shell_env;
 mod viewed;
+mod waiting;
 mod watch;
 mod worktree;
 mod worktrees;
@@ -300,6 +301,23 @@ async fn set_file_viewed(
     viewed::set_file_viewed(&store, &pr, &path, blob.as_deref(), viewed).await
 }
 
+/// Moves a PR to Waiting on author by hand, at its head commit `head`. The
+/// record stays on this machine.
+#[tauri::command]
+async fn wait_on_author(
+    pr: viewed::PullRef,
+    head: String,
+    store: State<'_, Store>,
+) -> Result<(), CommandError> {
+    waiting::wait_on_author(&store, &pr, &head).await
+}
+
+/// **Back to inbox**: undoes a PR's move to Waiting on author by hand.
+#[tauri::command]
+async fn back_to_inbox(pr: viewed::PullRef, store: State<'_, Store>) -> Result<(), CommandError> {
+    waiting::back_to_inbox(&store, &pr).await
+}
+
 /// A PR's pending review comments, oldest first.
 #[tauri::command]
 async fn list_drafts(
@@ -479,7 +497,8 @@ pub fn run() {
             app.manage(store);
             // Reconnect remembered hosts now, off the main thread, so the
             // window opens without waiting on `gh` or the network. Then
-            // remove the worktrees of PRs that closed since the last launch.
+            // remove the worktrees and manual moves of PRs that closed since
+            // the last launch.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let state = handle.state::<AppState>();
@@ -489,11 +508,15 @@ pub fn run() {
                     Ok(worktrees) => worktrees.remove_done(accounts).await,
                     Err(err) => eprintln!("Could not check for closed PRs: {}", err.message),
                 }
+                if let Err(err) = waiting::prune(accounts, &store).await {
+                    eprintln!("Could not drop closed PRs' manual moves: {}", err.message);
+                }
             });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             app_version,
+            back_to_inbox,
             bind_repo,
             changed_files,
             clone_repo,
@@ -517,6 +540,7 @@ pub fn run() {
             set_file_viewed,
             unwatch_repo,
             viewed_files,
+            wait_on_author,
             watch_repo
         ])
         .run(tauri::generate_context!())

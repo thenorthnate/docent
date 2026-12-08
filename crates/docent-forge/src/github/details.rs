@@ -1,4 +1,4 @@
-//! CI status, review state and size for inbox rows: one GraphQL query per
+//! CI status, review state, size and head commit for inbox rows: one GraphQL query per
 //! 100 PRs, by the node IDs the search returned.
 
 use std::collections::HashMap;
@@ -10,13 +10,14 @@ use super::nodes::{self, Nodes};
 use crate::{Host, PullDetails, ReviewState, Token};
 
 const QUERY: &str = "query($ids: [ID!]!) { nodes(ids: $ids) { ... on PullRequest { \
-    id additions deletions changedFiles reviewDecision reviews(first: 0, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) { totalCount } \
+    id headRefOid additions deletions changedFiles reviewDecision reviews(first: 0, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) { totalCount } \
     commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } } }";
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PullNode {
     id: String,
+    head_ref_oid: String,
     additions: u64,
     deletions: u64,
     changed_files: u64,
@@ -70,6 +71,7 @@ impl PullNode {
             additions: self.additions,
             deletions: self.deletions,
             changed_files: self.changed_files,
+            head_sha: self.head_ref_oid.clone(),
         }
     }
 }

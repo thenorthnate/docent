@@ -34,6 +34,7 @@ function pull(title: string, number = 1): PullSummary {
     body: null,
     details: null,
     updated_since_review: false,
+    moved_by_hand: false,
   };
 }
 

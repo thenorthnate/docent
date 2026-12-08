@@ -29,6 +29,9 @@ pub struct PullSummary {
     /// In Review requested because you reviewed it and the author has acted
     /// since, not because your review is requested now.
     pub updated_since_review: bool,
+    /// In Waiting on author only because you moved it there by hand, so
+    /// **Back to inbox** can undo it.
+    pub moved_by_hand: bool,
 }
 
 /// What an inbox row shows beyond the search result.
@@ -40,6 +43,8 @@ pub struct PullDetails {
     pub additions: u64,
     pub deletions: u64,
     pub changed_files: u64,
+    /// The head commit, which a manual move to Waiting on author records.
+    pub head_sha: String,
 }
 
 /// The combined state of the checks on a PR's head commit.
@@ -113,6 +118,17 @@ pub struct PullRef {
     pub number: u64,
 }
 
+/// A PR the user moved to Waiting on author by hand. Docent keeps these
+/// locally; the forge never hears of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManualMove {
+    pub pull: PullRef,
+    /// When it was moved, as an RFC 3339 timestamp in UTC.
+    pub moved_at: String,
+    /// The PR's head commit when it was moved.
+    pub head_sha: String,
+}
+
 /// Whether a PR is still open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PullState {
@@ -142,7 +158,13 @@ pub struct PullStates {
 pub trait Forge: Sync {
     /// The open PRs in `section`, from every connected host. Each host is
     /// asked on its own, so one failing host doesn't hide the others.
-    fn search(&self, section: Section) -> impl Future<Output = SectionPulls> + Send;
+    /// `moved` are the PRs moved to Waiting on author by hand, which place
+    /// PRs in Review requested and Waiting on author.
+    fn search(
+        &self,
+        section: Section,
+        moved: &[ManualMove],
+    ) -> impl Future<Output = SectionPulls> + Send;
 
     /// The description, checks and timeline of PR `number` in `repo` on
     /// `host`, for the review page's Overview tab.
@@ -185,6 +207,7 @@ mod tests {
                 body: Some("Say hello properly.".to_string()),
                 details: None,
                 updated_since_review: true,
+                moved_by_hand: false,
             }],
             failures: vec![HostFailure {
                 host: "ghe.corp.test".to_string(),
@@ -210,6 +233,7 @@ mod tests {
                     "body": "Say hello properly.",
                     "details": null,
                     "updated_since_review": true,
+                    "moved_by_hand": false,
                 }],
                 "failures": [{
                     "host": "ghe.corp.test",

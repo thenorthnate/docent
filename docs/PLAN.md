@@ -466,7 +466,7 @@ trust(id, repo_id, scope, ref NULL, pr_id NULL, head_sha NULL, granted_at)   -- 
 pull_requests(id, repo_id, number, title, author, state, is_draft, is_fork, head_sha, base_sha, updated_at, raw_json)
 review_state(pr_id, last_reviewed_sha, last_seen_event_at)
 viewed_files(repo_id, number, path, blob_id NULL, viewed_at)   -- local Viewed (5.4); viewed while blob_id matches the head; NULL = deleted
-waiting_on_author(pr_id, moved_at, head_sha)                  -- manual "Waiting on author" (5.2); local only
+waiting_on_author(repo_id, number, moved_at, head_sha)        -- manual "Waiting on author" (5.2); local only
 events(id, pr_id, kind, actor, created_at, seen BOOL)          -- commits, comments, reviews, CI
 agent_profiles(id, name, command, args_json, env_json, mcp_allowlist_json,
                permission_mode, allow_writes BOOL, allow_shell BOOL, allow_web_search BOOL, allow_web_fetch BOOL)

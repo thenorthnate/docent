@@ -5,10 +5,12 @@ use std::sync::{Mutex, PoisonError};
 
 use crate::github::RepoName;
 use crate::{
-    Forge, PullOverview, PullRef, PullStates, PullThreads, RepoError, Section, SectionPulls,
+    Forge, ManualMove, PullOverview, PullRef, PullStates, PullThreads, RepoError, Section,
+    SectionPulls,
 };
 
-/// Answers [`Forge::search`] with the same fixed value for every section,
+/// Answers [`Forge::search`] with the same fixed value for every section
+/// whatever the manual moves,
 /// [`Forge::pull_overview`] with a fixed overview for any PR, and
 /// [`Forge::pull_states`] with the fixed states of the PRs asked about,
 /// [`Forge::review_threads`] with fixed threads for any PR, and records what
@@ -18,6 +20,7 @@ pub struct FakeForge {
     pulls: SectionPulls,
     overview: Option<PullOverview>,
     asked: Mutex<Vec<Section>>,
+    moves_asked: Mutex<Vec<Vec<ManualMove>>>,
     overviews_asked: Mutex<Vec<String>>,
     states: PullStates,
     states_asked: Mutex<Vec<Vec<PullRef>>>,
@@ -84,6 +87,14 @@ impl FakeForge {
             .clone()
     }
 
+    /// The manual moves each search was given, in order.
+    pub fn moves_asked(&self) -> Vec<Vec<ManualMove>> {
+        self.moves_asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
     /// The overviews asked for so far, as `host/owner/name#number`.
     pub fn overviews_asked(&self) -> Vec<String> {
         self.overviews_asked
@@ -94,11 +105,15 @@ impl FakeForge {
 }
 
 impl Forge for FakeForge {
-    async fn search(&self, section: Section) -> SectionPulls {
+    async fn search(&self, section: Section, moved: &[ManualMove]) -> SectionPulls {
         self.asked
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(section);
+        self.moves_asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(moved.to_vec());
         self.pulls.clone()
     }
 
