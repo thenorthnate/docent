@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use crate::github::{self, RepoName};
 use crate::{
-    ConnectError, Forge, ForgeRepo, GhCli, Host, HostFailure, PullOverview, PullRef, PullStates,
-    PullThreads, RepoError, Section, SectionPulls, Token,
+    ConnectError, Forge, ForgeRepo, GhCli, Host, HostFailure, ManualMove, PullOverview, PullRef,
+    PullStates, PullThreads, RepoError, Section, SectionPulls, Token,
 };
 
 type ApiBase = Box<dyn Fn(&Host) -> String + Send + Sync>;
@@ -270,7 +270,11 @@ impl Accounts {
 }
 
 impl Forge for Accounts {
-    async fn search_sections(&self, sections: &[Section]) -> Vec<SectionPulls> {
+    async fn search_sections(
+        &self,
+        sections: &[Section],
+        moved: &[ManualMove],
+    ) -> Vec<SectionPulls> {
         let mut found = vec![SectionPulls::default(); sections.len()];
         // Copy what each host needs, so no lock is held across an API call.
         type Login = (String, Arc<Token>);
@@ -292,7 +296,12 @@ impl Forge for Accounts {
                 Ok((login, token)) => {
                     let api_base = (self.api_base)(&host);
                     let deadline = tokio::time::Instant::now() + self.request_timeout;
-                    github::search(&host, &api_base, &token, &login, sections, deadline).await
+                    let moved: Vec<&ManualMove> = moved
+                        .iter()
+                        .filter(|m| m.pull.host.eq_ignore_ascii_case(host.as_str()))
+                        .collect();
+                    github::search(&host, &api_base, &token, &login, sections, &moved, deadline)
+                        .await
                 }
                 Err(error) => sections.iter().map(|_| Err(error.clone())).collect(),
             };

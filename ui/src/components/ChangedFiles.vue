@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { storeToRefs } from "pinia";
+import { MessageSquarePlus } from "@lucide/vue";
 import { Button } from "@/components/ui/button";
 import { fileTreeRows } from "@/lib/fileTree";
 import { FILE_STATUSES, type ChangedFile } from "@/lib/review";
@@ -8,7 +9,7 @@ import { viewedSummary } from "@/lib/viewed";
 import { useReviewStore } from "@/stores/review";
 
 const review = useReviewStore();
-const { range, files, error, currentFile, viewed, viewedError } = storeToRefs(review);
+const { range, files, error, currentFile, viewed, viewedError, draftCounts } = storeToRefs(review);
 
 const rows = computed(() => fileTreeRows(files.value ?? []));
 const summary = computed(() => viewedSummary(files.value ?? [], viewed.value));
@@ -112,7 +113,7 @@ function describe(file: ChangedFile): string {
         </div>
         <div
           v-else
-          class="flex items-start gap-1.5"
+          class="group flex items-start gap-1.5"
           :style="indent(row.depth)"
         >
           <input
@@ -140,6 +141,12 @@ function describe(file: ChangedFile): string {
                 class="min-w-0 flex-1 truncate"
               >{{ row.name }}</span>
               <span
+                v-if="draftCounts.get(row.file.path)"
+                data-testid="file-drafts"
+                class="shrink-0 rounded-full bg-primary/10 px-1.5 text-xs text-primary tabular-nums"
+                :title="`Pending comments: ${draftCounts.get(row.file.path)}`"
+              >{{ draftCounts.get(row.file.path) }}</span>
+              <span
                 data-testid="file-lines"
                 class="shrink-0 text-xs text-muted-foreground tabular-nums"
               >{{ row.file.lines ? `+${row.file.lines.added} −${row.file.lines.deleted}` : "binary" }}</span>
@@ -153,6 +160,15 @@ function describe(file: ChangedFile): string {
               class="block pl-4 text-xs text-amber-600 dark:text-amber-400"
             >changed since viewed</span>
           </button>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            class="mt-0.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+            :aria-label="`Comment on file: ${row.file.path}`"
+            @click="review.commentOnFile(row.file.path)"
+          >
+            <MessageSquarePlus aria-hidden="true" />
+          </Button>
         </div>
       </li>
     </ul>

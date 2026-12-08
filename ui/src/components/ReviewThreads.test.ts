@@ -60,6 +60,7 @@ async function mountApp(threads: ReviewThread[] | string) {
       case "file_diff":
         return (args as { blobs: { new_blob: string } }).blobs.new_blob === FILES[2].new_blob ? { kind: "binary" } : DIFF;
       case "viewed_files":
+      case "list_drafts":
         return [];
       case "review_threads":
         if (typeof threads === "string") throw { kind: "unreachable", message: threads };

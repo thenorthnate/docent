@@ -228,6 +228,9 @@ GitHub's `review-requested:@me` drops a PR once you review it, and team requests
 | Precedence | Review requested, then Waiting on author, then Could review. Each PR in exactly one; other sections may repeat it |
 | Merged or closed | Leaves every group |
 | Manual "Waiting on author" | Local only, never written to GitHub. Comes back on author commits, author comments, or a fresh review request after the move. **Back to inbox** undoes it |
+| Manual move record (#40) | Keyed by repo and number, like `viewed_files`, not a `pull_requests` row, which doesn't exist yet. Pruned at startup once the PR is closed or merged |
+| Manual move time (#40) | Docent's own clock, compared with GitHub's timestamps. A skewed clock can shift what counts as "after the move" by that much; accepted rather than asking GitHub for the time |
+| "Your team" for a fresh request (#40) | A team that has a member with your login, found with `members(query: <login>)`. Without `read:org` the team can't be seen, so only requests to you count |
 | "Updated since your review" marker | In M1, without counts. The counted badge stays in M4 |
 | Parked idea E3 (re-review on author reply) | Partly taken up: a reply brings the PR back to the inbox. Re-running lenses on a reply stays parked |
 

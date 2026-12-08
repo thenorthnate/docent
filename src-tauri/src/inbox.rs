@@ -37,9 +37,10 @@ pub async fn sections_pulls(
     if watched.is_empty() {
         return Ok(vec![SectionPulls::default(); sections.len()]);
     }
+    let moved = crate::waiting::manual_moves(store).await?;
     // A host with nothing watched on it has nothing to miss.
     let has_watched = |host: &str| watched.iter().any(|w| w.host.eq_ignore_ascii_case(host));
-    let mut found = forge.search_sections(sections).await;
+    let mut found = forge.search_sections(sections, &moved).await;
     for found in &mut found {
         found
             .pulls
@@ -97,6 +98,7 @@ mod tests {
             body: None,
             details: None,
             updated_since_review: false,
+            moved_by_hand: false,
         }
     }
 
@@ -270,6 +272,30 @@ mod tests {
             .unwrap();
 
         assert_eq!(found.incomplete, vec!["GitHub.com".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn the_forge_is_given_the_moves_in_watched_repos() {
+        let store = watching(&[("github.com", "octocat/Hello-World")]).await;
+        let hello = store
+            .watched_repo_named("github.com", "octocat", "Hello-World")
+            .await
+            .unwrap();
+        let head = "3b18e512dba79e4c8300dd08aeb37f8e728b8dad";
+        store.move_to_waiting(hello.id, 7, head).await.unwrap();
+        let forge = forge(vec![], vec![]);
+
+        section_pulls(&forge, &store, Section::WaitingOnAuthor)
+            .await
+            .unwrap();
+
+        let asked = forge.moves_asked();
+        let numbers: Vec<Vec<u64>> = asked
+            .iter()
+            .map(|moves| moves.iter().map(|m| m.pull.number).collect())
+            .collect();
+        assert_eq!(numbers, vec![vec![7]]);
+        assert_eq!(asked[0][0].head_sha, head);
     }
 
     #[tokio::test]

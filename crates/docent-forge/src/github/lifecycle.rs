@@ -1,6 +1,6 @@
-//! The review lifecycle (PLAN §5.2): where a PR you reviewed goes, Review
-//! requested or Waiting on author, from your latest review and what the
-//! author did since.
+//! The review lifecycle (PLAN §5.2): where a PR you reviewed or moved by
+//! hand goes, Review requested or Waiting on author, from your latest review
+//! or the move and what the author did since.
 
 use std::collections::{HashMap, HashSet};
 
@@ -8,7 +8,7 @@ use tokio::time::Instant;
 
 use super::nodes::{self, Nodes};
 use super::{Found, REQUESTED, REVIEWED, search_pages};
-use crate::{ConnectError, Host, PullSummary, Token};
+use crate::{ConnectError, Host, ManualMove, PullSummary, Token};
 
 /// What placing a reviewed PR needs to know. Times are the forge's RFC 3339
 /// timestamps in UTC, which order as text.
@@ -30,10 +30,11 @@ pub(crate) struct YourReview {
     pub(crate) submitted_at: String,
 }
 
-/// Where a reviewed PR goes in the inbox's review lifecycle. A live review
-/// request overrides both: those PRs are in Review requested with no marker.
+/// Where a PR goes in the inbox's review lifecycle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Placement {
+    /// Review requested, because your review is requested now: no marker.
+    Requested,
     /// Review requested, marked "updated since your review".
     UpdatedSinceReview,
     WaitingOnAuthor,
@@ -59,6 +60,29 @@ pub(crate) fn place(activity: &Activity) -> Placement {
     }
 }
 
+/// What placing a PR moved by hand needs to know, in the forge's RFC 3339
+/// timestamps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MovedActivity {
+    /// The PR's head commit now.
+    pub(crate) head: String,
+    /// When the author last commented, replied or reviewed, if ever.
+    pub(crate) author_last_spoke: Option<String>,
+    /// When your review, or a team of yours, was last requested, if ever.
+    pub(crate) last_requested: Option<String>,
+}
+
+/// Whether the author has acted since the PR was moved by hand: a head
+/// other than the one it was moved at, or the author speaking or a review
+/// request to you after the move. A request made before the move doesn't
+/// count: it is what the move set aside.
+pub(crate) fn acted_since_move(moved: &ManualMove, activity: &MovedActivity) -> bool {
+    let after = |at: &Option<String>| at.as_deref().is_some_and(|at| at > moved.moved_at.as_str());
+    activity.head != moved.head_sha
+        || after(&activity.author_last_spoke)
+        || after(&activity.last_requested)
+}
+
 /// Review requested and Waiting on author on one host, from one fetch.
 pub(crate) struct Lifecycle {
     pub(crate) requested: Result<Found, ConnectError>,
@@ -66,9 +90,9 @@ pub(crate) struct Lifecycle {
 }
 
 /// Review requested and Waiting on author on `host`, from the
-/// review-requested and reviewed-by searches and each reviewed PR's
-/// activity, for the user `login`, until `deadline`. Each search and the
-/// activity query go out once, however many groups are shown.
+/// review-requested and reviewed-by searches, each reviewed PR's activity
+/// and the PRs `moved` by hand, for the user `login`, until `deadline`.
+/// Each search and query goes out once for both groups.
 ///
 /// Review requested fails only with its own search: without the reviewed-by
 /// search or a PR's activity it shows what it has and is flagged
@@ -79,6 +103,7 @@ pub(crate) async fn search(
     api_base: &str,
     token: &Token,
     login: &str,
+    moved: &[&ManualMove],
     deadline: Instant,
 ) -> Lifecycle {
     let requested = match search_pages(host, api_base, token, REQUESTED, deadline).await {
@@ -90,44 +115,78 @@ pub(crate) async fn search(
             };
         }
     };
-    let reviewed = match search_pages(host, api_base, token, REVIEWED, deadline).await {
-        Ok(reviewed) => reviewed,
-        Err(err) => {
-            return Lifecycle {
-                requested: Ok(Found {
-                    incomplete: true,
-                    ..requested
-                }),
-                waiting: Err(err),
-            };
-        }
-    };
-    let is_requested: HashSet<(String, String, u64)> =
-        requested.rows.iter().map(|(_, pull)| key(pull)).collect();
-    let mut reviewed_rows = reviewed.rows;
-    reviewed_rows.retain(|(_, pull)| !is_requested.contains(&key(pull)));
-    let ids: Vec<&str> = reviewed_rows
-        .iter()
-        .filter_map(|(id, _)| id.as_deref())
+    let mut incomplete = requested.incomplete;
+    // Each PR with the place its request or your review alone gives it.
+    let mut placed: Vec<(Option<String>, PullSummary, Placement)> = requested
+        .rows
+        .into_iter()
+        .map(|(id, pull)| (id, pull, Placement::Requested))
         .collect();
-    let activity = fetch(host, api_base, token, login, &ids, deadline).await;
-
-    let mut incomplete = requested.incomplete || reviewed.incomplete;
-    let mut requested_rows = requested.rows;
-    let mut waiting_rows = Vec::new();
-    for (id, mut pull) in reviewed_rows {
-        // A PR whose activity is unknown can't be placed, so it is left out
-        // of both groups and the host flagged.
-        let Some(activity) = id.as_deref().and_then(|id| activity.get(id)) else {
-            incomplete = true;
-            continue;
-        };
-        match place(activity) {
-            Placement::UpdatedSinceReview => {
-                pull.updated_since_review = true;
-                requested_rows.push((id, pull));
+    // Waiting on author fails with the reviewed-by search.
+    let mut reviewed_failed = None;
+    match search_pages(host, api_base, token, REVIEWED, deadline).await {
+        Ok(reviewed) => {
+            incomplete |= reviewed.incomplete;
+            let is_requested: HashSet<(String, String, u64)> =
+                placed.iter().map(|(_, pull, _)| pull_key(pull)).collect();
+            let mut rows = reviewed.rows;
+            rows.retain(|(_, pull)| !is_requested.contains(&pull_key(pull)));
+            let ids: Vec<&str> = rows.iter().filter_map(|(id, _)| id.as_deref()).collect();
+            let activity = fetch(host, api_base, token, login, &ids, deadline).await;
+            for (id, pull) in rows {
+                // A PR whose activity is unknown can't be placed, so it is
+                // left out of both groups and the host flagged.
+                match id.as_deref().and_then(|id| activity.get(id)) {
+                    Some(activity) => placed.push((id, pull, place(activity))),
+                    None => incomplete = true,
+                }
             }
-            Placement::WaitingOnAuthor => waiting_rows.push((id, pull)),
+        }
+        Err(err) => {
+            incomplete = true;
+            reviewed_failed = Some(err);
+        }
+    }
+
+    // A move by hand sets aside only a PR that would be in Review requested:
+    // one waiting because of your review has nothing to undo.
+    let moves: HashMap<(String, String, u64), &ManualMove> = moved
+        .iter()
+        .map(|&m| (key(&m.pull.owner, &m.pull.repo, m.pull.number), m))
+        .collect();
+    let move_of = |pull: &PullSummary, placement: Placement| {
+        (placement != Placement::WaitingOnAuthor)
+            .then(|| moves.get(&pull_key(pull)).copied())
+            .flatten()
+    };
+    let moved_ids: Vec<&str> = placed
+        .iter()
+        .filter(|(_, pull, placement)| move_of(pull, *placement).is_some())
+        .filter_map(|(id, _, _)| id.as_deref())
+        .collect();
+    let since_move = fetch_moved(host, api_base, token, login, &moved_ids, deadline).await;
+
+    let (mut requested_rows, mut waiting_rows) = (Vec::new(), Vec::new());
+    for (id, mut pull, mut placement) in placed {
+        if let Some(moved) = move_of(&pull, placement) {
+            // Unknown, it stays in Review requested: shown rather than risk
+            // hiding a PR that needs you.
+            match id.as_deref().and_then(|id| since_move.get(id)) {
+                None => incomplete = true,
+                Some(activity) if acted_since_move(moved, activity) => {
+                    placement = Placement::UpdatedSinceReview;
+                }
+                Some(_) => {
+                    placement = Placement::WaitingOnAuthor;
+                    pull.moved_by_hand = true;
+                }
+            }
+        }
+        pull.updated_since_review = placement == Placement::UpdatedSinceReview;
+        if placement == Placement::WaitingOnAuthor {
+            waiting_rows.push((id, pull));
+        } else {
+            requested_rows.push((id, pull));
         }
     }
     Lifecycle {
@@ -135,20 +194,28 @@ pub(crate) async fn search(
             rows: requested_rows,
             incomplete,
         }),
-        waiting: Ok(Found {
-            rows: waiting_rows,
-            incomplete,
-        }),
+        waiting: match reviewed_failed {
+            Some(err) => Err(err),
+            None => Ok(Found {
+                rows: waiting_rows,
+                incomplete,
+            }),
+        },
     }
 }
 
-/// A PR's identity across the two searches.
-fn key(pull: &PullSummary) -> (String, String, u64) {
+/// A PR's identity across the searches and the moves. GitHub owner and
+/// repo names ignore case.
+fn key(owner: &str, repo: &str, number: u64) -> (String, String, u64) {
     (
-        pull.owner.to_ascii_lowercase(),
-        pull.repo.to_ascii_lowercase(),
-        pull.number,
+        owner.to_ascii_lowercase(),
+        repo.to_ascii_lowercase(),
+        number,
     )
+}
+
+fn pull_key(pull: &PullSummary) -> (String, String, u64) {
+    key(&pull.owner, &pull.repo, pull.number)
 }
 
 /// Submitted reviews only: a pending draft has no `submittedAt`. `mine` is
@@ -161,6 +228,17 @@ const QUERY: &str = "query($ids: [ID!]!, $login: String!) { nodes(ids: $ids) { .
     reviews(last: 100, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) { nodes { author { login } submittedAt } } \
     comments(last: 100) { nodes { author { login } createdAt } } } } }";
 
+/// What a PR moved by hand needs: its head, the author's latest words as in
+/// [`QUERY`], and the review requests to you or a team of yours. A team
+/// counts when a member's login is yours; `query` narrows its members to
+/// those whose login or name could match, at most 100 of them.
+const MOVED_QUERY: &str = "query($ids: [ID!]!, $login: String!) { nodes(ids: $ids) { ... on PullRequest { \
+    id headRefOid author { login } \
+    reviews(last: 100, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) { nodes { author { login } submittedAt } } \
+    comments(last: 100) { nodes { author { login } createdAt } } \
+    timelineItems(last: 100, itemTypes: [REVIEW_REQUESTED_EVENT]) { nodes { ... on ReviewRequestedEvent { createdAt \
+        requestedReviewer { __typename ... on User { login } ... on Team { members(query: $login, first: 100) { nodes { login } } } } } } } } } }";
+
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PullNode {
@@ -168,10 +246,48 @@ struct PullNode {
     head_ref_oid: String,
     /// `null` for a deleted account.
     author: Option<Login>,
-    /// Your latest review.
-    mine: Nodes<ReviewNode>,
+    /// Your latest review. Not asked for about PRs moved by hand.
+    #[serde(default)]
+    mine: Option<Nodes<ReviewNode>>,
     reviews: Nodes<ReviewNode>,
     comments: Nodes<CommentNode>,
+    /// Review requests, asked for only about PRs moved by hand.
+    #[serde(default)]
+    timeline_items: Option<Nodes<RequestNode>>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RequestNode {
+    created_at: Option<String>,
+    /// `null` when the reviewer is gone.
+    requested_reviewer: Option<Reviewer>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "__typename")]
+enum Reviewer {
+    User(Login),
+    /// `members` is `null` when the token can't read the org's teams.
+    Team {
+        members: Option<Nodes<Login>>,
+    },
+    /// A bot or mannequin, or anything GitHub adds later: never you.
+    #[serde(other)]
+    Other,
+}
+
+impl Reviewer {
+    fn is(&self, login: &str) -> bool {
+        match self {
+            Self::User(user) => user.login.eq_ignore_ascii_case(login),
+            Self::Team { members } => members
+                .iter()
+                .flat_map(|members| &members.nodes)
+                .any(|member| member.login.eq_ignore_ascii_case(login)),
+            Self::Other => false,
+        }
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -209,14 +325,43 @@ fn authored_by(author: Option<&Login>, login: &str) -> bool {
 
 impl PullNode {
     fn activity(&self) -> Activity {
-        let your_review = self.mine.nodes.last().and_then(|review| {
+        let mine = self.mine.as_ref().and_then(|mine| mine.nodes.last());
+        let your_review = mine.and_then(|review| {
             Some(YourReview {
                 commit: review.commit.as_ref().map(|commit| commit.oid.clone()),
                 submitted_at: review.submitted_at.clone()?,
             })
         });
+        Activity {
+            your_review,
+            head: self.head_ref_oid.clone(),
+            author_last_spoke: self.author_last_spoke(),
+        }
+    }
+
+    /// What a PR moved by hand needs, for the user `login`.
+    fn since_move(&self, login: &str) -> MovedActivity {
+        let requests = self.timeline_items.iter().flat_map(|items| &items.nodes);
+        let last_requested = requests
+            .filter(|request| {
+                request
+                    .requested_reviewer
+                    .as_ref()
+                    .is_some_and(|reviewer| reviewer.is(login))
+            })
+            .filter_map(|request| request.created_at.clone())
+            .max();
+        MovedActivity {
+            head: self.head_ref_oid.clone(),
+            author_last_spoke: self.author_last_spoke(),
+            last_requested,
+        }
+    }
+
+    /// When the author last commented, replied or reviewed, if ever.
+    fn author_last_spoke(&self) -> Option<String> {
         // Without an author there is nobody whose activity could count.
-        let author_last_spoke = self.author.as_ref().and_then(|author| {
+        self.author.as_ref().and_then(|author| {
             let reviews = self
                 .reviews
                 .nodes
@@ -230,12 +375,7 @@ impl PullNode {
                 .filter(|comment| authored_by(comment.author.as_ref(), &author.login))
                 .map(|comment| comment.created_at.clone());
             reviews.chain(comments).max()
-        });
-        Activity {
-            your_review,
-            head: self.head_ref_oid.clone(),
-            author_last_spoke,
-        }
+        })
     }
 }
 
@@ -254,6 +394,32 @@ async fn fetch(
         .into_iter()
         .map(|pull| (pull.id.clone(), pull.activity()))
         .collect()
+}
+
+/// What happened since the move to each PR moved by hand with node IDs
+/// `ids`, keyed by ID, until `deadline`. PRs left without it are for the
+/// caller to flag.
+async fn fetch_moved(
+    host: &Host,
+    api_base: &str,
+    token: &Token,
+    login: &str,
+    ids: &[&str],
+    deadline: Instant,
+) -> HashMap<String, MovedActivity> {
+    nodes::pulls::<PullNode>(
+        host,
+        api_base,
+        token,
+        MOVED_QUERY,
+        ids,
+        Some(login),
+        deadline,
+    )
+    .await
+    .into_iter()
+    .map(|pull| (pull.id.clone(), pull.since_move(login)))
+    .collect()
 }
 
 #[cfg(test)]
@@ -303,5 +469,61 @@ mod tests {
         };
 
         assert_eq!(place(&activity), Placement::UpdatedSinceReview);
+    }
+
+    const MOVED_AT: &str = "2026-11-10T09:00:00Z";
+    const BEFORE: &str = "2026-11-10T08:59:59Z";
+    const AFTER: &str = "2026-11-10T09:00:01Z";
+
+    fn moved_on(head: &str) -> ManualMove {
+        ManualMove {
+            pull: crate::PullRef {
+                host: "github.com".to_string(),
+                owner: "octocat".to_string(),
+                repo: "Hello-World".to_string(),
+                number: 7,
+            },
+            moved_at: MOVED_AT.to_string(),
+            head_sha: head.to_string(),
+        }
+    }
+
+    fn since_move(head: &str, spoke: Option<&str>, requested: Option<&str>) -> MovedActivity {
+        MovedActivity {
+            head: head.to_string(),
+            author_last_spoke: spoke.map(str::to_string),
+            last_requested: requested.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn a_moved_pr_the_author_has_not_touched_keeps_waiting() {
+        let activity = since_move("abc", Some(BEFORE), Some(BEFORE));
+
+        assert!(!acted_since_move(&moved_on("abc"), &activity));
+    }
+
+    #[test]
+    fn a_commit_after_the_move_brings_it_back() {
+        assert!(acted_since_move(
+            &moved_on("abc"),
+            &since_move("def", None, None)
+        ));
+    }
+
+    #[test]
+    fn the_author_speaking_after_the_move_brings_it_back() {
+        assert!(acted_since_move(
+            &moved_on("abc"),
+            &since_move("abc", Some(AFTER), None)
+        ));
+    }
+
+    #[test]
+    fn a_review_request_after_the_move_brings_it_back() {
+        assert!(acted_since_move(
+            &moved_on("abc"),
+            &since_move("abc", None, Some(AFTER))
+        ));
     }
 }

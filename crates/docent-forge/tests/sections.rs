@@ -49,7 +49,7 @@ async fn each_section_sends_its_own_search() {
         let accounts = accounts_against(vec![("github.com", &api)]);
         accounts.connect("github.com", &gh.cli()).await.unwrap();
 
-        let found = accounts.search(section).await;
+        let found = accounts.search(section, &[]).await;
 
         assert_eq!(found.failures, vec![], "{section:?}");
         let numbers: Vec<u64> = found.pulls.iter().map(|p| p.number).collect();

@@ -4,6 +4,7 @@ mod clone;
 mod closed;
 mod command_error;
 mod data_folder;
+mod drafts;
 mod evict;
 mod inbox;
 mod moves;
@@ -11,6 +12,7 @@ mod remember;
 mod review;
 mod shell_env;
 mod viewed;
+mod waiting;
 mod watch;
 mod worktree;
 mod worktrees;
@@ -26,7 +28,7 @@ use docent_forge::{
     AccountSummary, Accounts, GhCli, PullOverview, PullThreads, Section, SectionPulls,
 };
 use docent_git::{ChangedFile, DiffOptions, FileDiff, Git, PrMovedBlock};
-use docent_store::{OpenReview, RepoId, Store, ViewedFile, WatchedRepo};
+use docent_store::{Draft, DraftId, OpenReview, RepoId, Store, ViewedFile, WatchedRepo};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -299,6 +301,58 @@ async fn set_file_viewed(
     viewed::set_file_viewed(&store, &pr, &path, blob.as_deref(), viewed).await
 }
 
+/// Moves a PR to Waiting on author by hand, at its head commit `head`. The
+/// record stays on this machine.
+#[tauri::command]
+async fn wait_on_author(
+    pr: viewed::PullRef,
+    head: String,
+    store: State<'_, Store>,
+) -> Result<(), CommandError> {
+    waiting::wait_on_author(&store, &pr, &head).await
+}
+
+/// **Back to inbox**: undoes a PR's move to Waiting on author by hand.
+#[tauri::command]
+async fn back_to_inbox(pr: viewed::PullRef, store: State<'_, Store>) -> Result<(), CommandError> {
+    waiting::back_to_inbox(&store, &pr).await
+}
+
+/// A PR's pending review comments, oldest first.
+#[tauri::command]
+async fn list_drafts(
+    pr: viewed::PullRef,
+    store: State<'_, Store>,
+) -> Result<Vec<Draft>, CommandError> {
+    drafts::list_drafts(&store, &pr).await
+}
+
+/// Adds a pending comment to a PR's review.
+#[tauri::command]
+async fn create_draft(
+    pr: viewed::PullRef,
+    draft: drafts::DraftInput,
+    store: State<'_, Store>,
+) -> Result<Draft, CommandError> {
+    drafts::create_draft(&store, &pr, draft).await
+}
+
+/// Replaces a pending comment's text.
+#[tauri::command]
+async fn edit_draft(
+    id: DraftId,
+    body: String,
+    store: State<'_, Store>,
+) -> Result<Draft, CommandError> {
+    drafts::edit_draft(&store, id, &body).await
+}
+
+/// Drops a pending comment.
+#[tauri::command]
+async fn delete_draft(id: DraftId, store: State<'_, Store>) -> Result<(), CommandError> {
+    drafts::delete_draft(&store, id).await
+}
+
 /// The folder in Docent's data folder that holds every PR worktree, and what
 /// working in it needs.
 async fn worktrees(
@@ -446,7 +500,8 @@ pub fn run() {
             app.manage(store);
             // Reconnect remembered hosts now, off the main thread, so the
             // window opens without waiting on `gh` or the network. Then
-            // remove the worktrees of PRs that closed since the last launch.
+            // remove the worktrees and manual moves of PRs that closed since
+            // the last launch.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let state = handle.state::<AppState>();
@@ -456,18 +511,26 @@ pub fn run() {
                     Ok(worktrees) => worktrees.remove_done(accounts).await,
                     Err(err) => eprintln!("Could not check for closed PRs: {}", err.message),
                 }
+                if let Err(err) = waiting::prune(accounts, &store).await {
+                    eprintln!("Could not drop closed PRs' manual moves: {}", err.message);
+                }
             });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             app_version,
+            back_to_inbox,
             bind_repo,
             changed_files,
             clone_repo,
             connect_host,
+            create_draft,
             data_and_storage,
+            delete_draft,
+            edit_draft,
             file_diff,
             list_accounts,
+            list_drafts,
             list_open_reviews,
             list_sections,
             list_watched_repos,
@@ -480,6 +543,7 @@ pub fn run() {
             set_file_viewed,
             unwatch_repo,
             viewed_files,
+            wait_on_author,
             watch_repo
         ])
         .run(tauri::generate_context!())

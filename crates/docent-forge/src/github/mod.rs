@@ -16,7 +16,7 @@ pub(crate) use threads::review_threads;
 use octocrab::{Octocrab, Page};
 use tokio::time::Instant;
 
-use crate::{CiStatus, ConnectError, Host, PullSummary, Section, Token};
+use crate::{CiStatus, ConnectError, Host, ManualMove, PullSummary, Section, Token};
 
 #[derive(serde::Deserialize)]
 struct User {
@@ -208,6 +208,7 @@ impl SearchItem {
             body: self.body,
             details: None,
             updated_since_review: false,
+            moved_by_hand: false,
         })
     }
 }
@@ -240,34 +241,34 @@ pub(crate) struct Found {
     pub(crate) incomplete: bool,
 }
 
-/// The open PRs in each of `sections` on `host` for the user `login`, then
-/// their details, until `deadline`: one answer per section, in order. The
-/// review lifecycle is fetched once for all the groups that need it. The
-/// sections are searched one after another.
+/// The open PRs in each of `sections` on `host` for the user `login`, with
+/// the PRs on this host `moved` to Waiting on author by hand, then their
+/// details, until `deadline`: one answer per section, in order. The review
+/// lifecycle is fetched once for all the groups that need it. The sections
+/// are searched one after another.
 pub(crate) async fn search(
     host: &Host,
     api_base: &str,
     token: &Token,
     login: &str,
     sections: &[Section],
+    moved: &[&ManualMove],
     deadline: Instant,
 ) -> Vec<Result<HostPulls, ConnectError>> {
+    let ask = Asked {
+        host,
+        api_base,
+        token,
+        login,
+        moved,
+        deadline,
+    };
     let mut lifecycle: Option<lifecycle::Lifecycle> = None;
     let mut answers = Vec::with_capacity(sections.len());
     for &section in sections {
         let found = match section {
-            Section::ReviewRequested => {
-                lifecycle_once(&mut lifecycle, host, api_base, token, login, deadline)
-                    .await
-                    .requested
-                    .clone()
-            }
-            Section::WaitingOnAuthor => {
-                lifecycle_once(&mut lifecycle, host, api_base, token, login, deadline)
-                    .await
-                    .waiting
-                    .clone()
-            }
+            Section::ReviewRequested => ask.lifecycle(&mut lifecycle).await.requested.clone(),
+            Section::WaitingOnAuthor => ask.lifecycle(&mut lifecycle).await.waiting.clone(),
             Section::Assigned => search_pages(host, api_base, token, ASSIGNED, deadline).await,
             Section::Authored => search_pages(host, api_base, token, AUTHORED, deadline).await,
             Section::Mentioned => search_pages(host, api_base, token, MENTIONED, deadline).await,
@@ -280,19 +281,37 @@ pub(crate) async fn search(
     answers
 }
 
-/// The review lifecycle on `host`, fetched the first time it is asked for
-/// and kept in `fetched` for the groups after.
-async fn lifecycle_once<'a>(
-    fetched: &'a mut Option<lifecycle::Lifecycle>,
-    host: &Host,
-    api_base: &str,
-    token: &Token,
-    login: &str,
+/// What one host's search was asked with.
+struct Asked<'a> {
+    host: &'a Host,
+    api_base: &'a str,
+    token: &'a Token,
+    login: &'a str,
+    moved: &'a [&'a ManualMove],
     deadline: Instant,
-) -> &'a lifecycle::Lifecycle {
-    match fetched {
-        Some(lifecycle) => lifecycle,
-        None => fetched.insert(lifecycle::search(host, api_base, token, login, deadline).await),
+}
+
+impl Asked<'_> {
+    /// The review lifecycle, fetched the first time it is asked for and kept
+    /// in `fetched` for the groups after.
+    async fn lifecycle<'f>(
+        &self,
+        fetched: &'f mut Option<lifecycle::Lifecycle>,
+    ) -> &'f lifecycle::Lifecycle {
+        match fetched {
+            Some(lifecycle) => lifecycle,
+            None => fetched.insert(
+                lifecycle::search(
+                    self.host,
+                    self.api_base,
+                    self.token,
+                    self.login,
+                    self.moved,
+                    self.deadline,
+                )
+                .await,
+            ),
+        }
     }
 }
 
