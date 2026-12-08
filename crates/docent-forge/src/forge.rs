@@ -40,6 +40,8 @@ pub struct PullDetails {
     pub additions: u64,
     pub deletions: u64,
     pub changed_files: u64,
+    /// The head commit, which a manual move to Waiting on author records.
+    pub head_sha: String,
 }
 
 /// The combined state of the checks on a PR's head commit.

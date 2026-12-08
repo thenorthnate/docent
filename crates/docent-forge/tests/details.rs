@@ -76,6 +76,7 @@ async fn rows_carry_ci_status_review_state_and_size() {
                     additions: 120,
                     deletions: 30,
                     changed_files: 4,
+                    head_sha: "6dcb09b5b57875f334f61aebed695e2e4193db5e".to_string(),
                 })
             ),
             (
@@ -86,6 +87,7 @@ async fn rows_carry_ci_status_review_state_and_size() {
                     additions: 3,
                     deletions: 0,
                     changed_files: 1,
+                    head_sha: "e5bd3914e2e596debea16f433f57875b5b90bcd6".to_string(),
                 })
             ),
         ]
@@ -140,6 +142,7 @@ async fn an_enterprise_host_is_asked_at_its_api_graphql_path() {
 fn node(id: &str, decision: Option<&str>, reviews: u64, ci: Option<&str>) -> serde_json::Value {
     serde_json::json!({
         "id": id,
+        "headRefOid": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
         "additions": 0,
         "deletions": 0,
         "changedFiles": 0,
