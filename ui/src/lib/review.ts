@@ -99,6 +99,8 @@ export type ThreadComment = { author: string; body: string; at: string };
 
 /** A review thread, as `review_threads` reports it. */
 export type ReviewThread = {
+  /** The first comment's ID, which a reply goes under; `null` when the forge gave none, so it can't be replied to. */
+  reply_to: number | null;
   /** The file's path in the PR's head. */
   path: string;
   side: DiffSide;
@@ -114,6 +116,12 @@ export type ReviewThread = {
   diff_hunk: string;
   comments: ThreadComment[];
 };
+
+/** A posted reply, or why it couldn't be posted. */
+export type ReplyResult = { ok: true; comment: ThreadComment } | { ok: false; error: string };
+
+/** Posts `body` as a reply to `thread` right away. */
+export type ReplyToThread = (thread: ReviewThread, body: string) => Promise<ReplyResult>;
 
 /** A PR's review threads, as `review_threads` reports them. */
 export type PullThreads = {

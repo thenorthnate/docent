@@ -32,6 +32,7 @@ const DIFF: FileDiff = {
 function thread(overrides: Partial<ReviewThread> & { body: string }): ReviewThread {
   const { body, ...rest } = overrides;
   return {
+    reply_to: 100,
     path: "src/greet.rs",
     side: "right",
     line: 2,
@@ -45,8 +46,13 @@ function thread(overrides: Partial<ReviewThread> & { body: string }): ReviewThre
   };
 }
 
-/** The app at the PR, over a fake core whose `review_threads` answers `threads`, or fails when it's a string. */
-async function mountApp(threads: ReviewThread[] | string) {
+type ReplyArgs = { host: string; owner: string; repo: string; number: number; commentId: number; body: string };
+
+/**
+ * The app at the PR, over a fake core whose `review_threads` answers `threads`, or fails when it's a string.
+ * `reply_to_thread` answers with `reply`, which by default posts as octocat.
+ */
+async function mountApp(threads: ReviewThread[] | string, reply: (args: ReplyArgs) => unknown = ({ body }) => ({ author: "octocat", body, at: "2026-12-08T09:00:00Z" })) {
   mockIPC((cmd, args) => {
     switch (cmd) {
       case "list_watched_repos":
@@ -65,6 +71,8 @@ async function mountApp(threads: ReviewThread[] | string) {
       case "review_threads":
         if (typeof threads === "string") throw { kind: "unreachable", message: threads };
         return { threads, truncated: false } satisfies PullThreads;
+      case "reply_to_thread":
+        return reply(args as ReplyArgs);
     }
     throw new Error(`unexpected command: ${cmd}`);
   });
@@ -220,5 +228,99 @@ describe("review threads", () => {
 
     const failing = await mountApp("github.com could not be reached.");
     expect(failing.panel().get("[role=alert]").text()).toBe("github.com could not be reached.");
+  });
+});
+
+describe("replying to a thread", () => {
+  /** Types `body` into `card`'s reply box and sends it. */
+  async function replyIn(card: ReturnType<ReturnType<Awaited<ReturnType<typeof mountApp>>["viewer"]>["get"]>, body: string) {
+    await card.get("[data-testid=reply-box] textarea").setValue(body);
+    await card.get("[data-testid=reply-box] button[type=submit]").trigger("submit");
+    await flushPromises();
+  }
+
+  it("posts a reply to an inline thread and shows it", async () => {
+    const posted: ReplyArgs[] = [];
+    const { select, viewer } = await mountApp([thread({ body: "Should this be pub?", reply_to: 2500000001 })], (args) => {
+      posted.push(args);
+      return { author: "octocat", body: args.body, at: "2026-12-08T09:00:00Z" };
+    });
+    await select(0);
+
+    const card = viewer().get("[data-testid=review-thread]");
+    await replyIn(card, "Yes, fixed.");
+
+    expect(posted).toEqual([{ host: "github.com", owner: "octocat", repo: "Hello-World", number: 1347, commentId: 2500000001, body: "Yes, fixed." }]);
+    const latest = viewer().get("[data-testid=review-thread]");
+    expect(latest.findAll("[data-testid=thread-author]").map((a) => a.text())).toEqual(["octocat", "octocat"]);
+    expect(latest.text()).toContain("Yes, fixed.");
+    expect(latest.get<HTMLTextAreaElement>("[data-testid=reply-box] textarea").element.value).toBe("");
+  });
+
+  it("posts a reply to an outdated thread in the panel", async () => {
+    const posted: ReplyArgs[] = [];
+    const { panel, select } = await mountApp([thread({ body: "Was on c.", side: "left", line: null, original_line: 4, reply_to: 7 })], (args) => {
+      posted.push(args);
+      return { author: "mona", body: args.body, at: "2026-12-08T09:00:00Z" };
+    });
+    await select(0);
+
+    await replyIn(panel().get("[data-testid=outdated-thread]"), "Still relevant?");
+
+    expect(posted.map((args) => [args.commentId, args.body])).toEqual([[7, "Still relevant?"]]);
+    expect(panel().get("[data-testid=outdated-thread]").text()).toContain("Still relevant?");
+  });
+
+  it("keeps the reply and shows why when it can't be posted", async () => {
+    const { select, viewer } = await mountApp([thread({ body: "Hm." })], () => {
+      throw { kind: "http_status", message: "github.com answered with HTTP 422." };
+    });
+    await select(0);
+
+    const card = viewer().get("[data-testid=review-thread]");
+    await replyIn(card, "My careful reply.");
+
+    expect(card.get("[role=alert]").text()).toBe("github.com answered with HTTP 422.");
+    expect(card.get<HTMLTextAreaElement>("[data-testid=reply-box] textarea").element.value).toBe("My careful reply.");
+    expect(card.findAll("[data-testid=thread-author]")).toHaveLength(1);
+  });
+
+  it("still shows a posted reply after leaving the file and coming back", async () => {
+    const { select, viewer } = await mountApp([thread({ body: "Hm." })]);
+    await select(0);
+    await replyIn(viewer().get("[data-testid=review-thread]"), "Answered.");
+
+    await select(1);
+    await select(0);
+
+    expect(viewer().get("[data-testid=review-thread]").text()).toContain("Answered.");
+  });
+
+  it("shows each file's own thread when moving between files with a reply in progress", async () => {
+    const onFile = { subject: "file" as const, line: null, original_line: null, diff_hunk: "" };
+    const { select, viewer } = await mountApp([
+      thread({ body: "About greet.", ...onFile }),
+      thread({ body: "About other.", path: "src/other.rs", ...onFile }),
+    ]);
+    await select(0);
+    const files = () => viewer().get("[data-testid=file-threads]");
+    await replyIn(files(), "Replied on greet.");
+    await files().get("[data-testid=reply-box] textarea").setValue("Half-written.");
+
+    await select(1);
+
+    expect(files().text()).toContain("About other.");
+    expect(files().text()).not.toContain("Replied on greet.");
+    expect(files().get<HTMLTextAreaElement>("[data-testid=reply-box] textarea").element.value).toBe("");
+  });
+
+  it("offers no reply box on a thread the forge gave no comment ID for, or for a blank reply", async () => {
+    const { select, viewer } = await mountApp([thread({ body: "No ID.", reply_to: null }), thread({ body: "Has one.", line: 4 })]);
+    await select(0);
+
+    const [withoutId, withId] = viewer().findAll("[data-testid=review-thread]");
+    expect(withoutId.find("[data-testid=reply-box]").exists()).toBe(false);
+    await withId.get("[data-testid=reply-box] textarea").setValue("   ");
+    expect(withId.get("[data-testid=reply-box] button[type=submit]").attributes("disabled")).toBeDefined();
   });
 });
