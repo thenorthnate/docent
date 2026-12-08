@@ -432,16 +432,19 @@ async fn remove_closed_worktrees(
     Ok(())
 }
 
-/// The open PRs in an inbox section (`review_requested`, `assigned`,
-/// `authored` or `mentioned`), in watched repos, from every connected host,
-/// newest first. Hosts that couldn't be asked are listed with their errors.
+/// The open PRs in each of the inbox's `sections` (`review_requested`,
+/// `waiting_on_author`, `assigned`, `authored` or `mentioned`), in watched
+/// repos, from every connected host, newest first: one answer per section,
+/// in order. Hosts that couldn't be asked are listed with their errors.
+/// Sections asked together share the forge's fetches, so the review
+/// lifecycle's groups are asked for in one call.
 #[tauri::command]
-async fn list_section(
-    section: Section,
+async fn list_sections(
+    sections: Vec<Section>,
     state: State<'_, AppState>,
     store: State<'_, Store>,
-) -> Result<SectionPulls, CommandError> {
-    inbox::section_pulls(state.accounts(&store).await, &store, section).await
+) -> Result<Vec<SectionPulls>, CommandError> {
+    inbox::sections_pulls(state.accounts(&store).await, &store, &sections).await
 }
 
 /// The description, checks and timeline of PR `number` in `owner/repo` on
@@ -529,7 +532,7 @@ pub fn run() {
             list_accounts,
             list_drafts,
             list_open_reviews,
-            list_section,
+            list_sections,
             list_watched_repos,
             moved_blocks,
             open_pr_worktree,

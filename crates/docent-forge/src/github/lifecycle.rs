@@ -8,7 +8,7 @@ use tokio::time::Instant;
 
 use super::nodes::{self, Nodes};
 use super::{Found, REQUESTED, REVIEWED, search_pages};
-use crate::{ConnectError, Host, ManualMove, PullSummary, Section, Token};
+use crate::{ConnectError, Host, ManualMove, PullSummary, Token};
 
 /// What placing a reviewed PR needs to know. Times are the forge's RFC 3339
 /// timestamps in UTC, which order as text.
@@ -83,10 +83,16 @@ pub(crate) fn acted_since_move(moved: &ManualMove, activity: &MovedActivity) -> 
         || after(&activity.last_requested)
 }
 
-/// The PRs in `section` (Review requested or Waiting on author) on `host`,
-/// from the review-requested and reviewed-by searches, each reviewed PR's
-/// activity and the PRs `moved` by hand, for the user `login`, until
-/// `deadline`.
+/// Review requested and Waiting on author on one host, from one fetch.
+pub(crate) struct Lifecycle {
+    pub(crate) requested: Result<Found, ConnectError>,
+    pub(crate) waiting: Result<Found, ConnectError>,
+}
+
+/// Review requested and Waiting on author on `host`, from the
+/// review-requested and reviewed-by searches, each reviewed PR's activity
+/// and the PRs `moved` by hand, for the user `login`, until `deadline`.
+/// Each search and query goes out once for both groups.
 ///
 /// Review requested fails only with its own search: without the reviewed-by
 /// search or a PR's activity it shows what it has and is flagged
@@ -97,12 +103,18 @@ pub(crate) async fn search(
     api_base: &str,
     token: &Token,
     login: &str,
-    section: Section,
     moved: &[&ManualMove],
     deadline: Instant,
-) -> Result<Found, ConnectError> {
-    let waiting = section == Section::WaitingOnAuthor;
-    let requested = search_pages(host, api_base, token, REQUESTED, deadline).await?;
+) -> Lifecycle {
+    let requested = match search_pages(host, api_base, token, REQUESTED, deadline).await {
+        Ok(requested) => requested,
+        Err(err) => {
+            return Lifecycle {
+                requested: Err(err.clone()),
+                waiting: Err(err),
+            };
+        }
+    };
     let mut incomplete = requested.incomplete;
     // Each PR with the place its request or your review alone gives it.
     let mut placed: Vec<(Option<String>, PullSummary, Placement)> = requested
@@ -110,6 +122,8 @@ pub(crate) async fn search(
         .into_iter()
         .map(|(id, pull)| (id, pull, Placement::Requested))
         .collect();
+    // Waiting on author fails with the reviewed-by search.
+    let mut reviewed_failed = None;
     match search_pages(host, api_base, token, REVIEWED, deadline).await {
         Ok(reviewed) => {
             incomplete |= reviewed.incomplete;
@@ -128,8 +142,10 @@ pub(crate) async fn search(
                 }
             }
         }
-        Err(err) if waiting => return Err(err),
-        Err(_) => incomplete = true,
+        Err(err) => {
+            incomplete = true;
+            reviewed_failed = Some(err);
+        }
     }
 
     // A move by hand sets aside only a PR that would be in Review requested:
@@ -150,7 +166,7 @@ pub(crate) async fn search(
         .collect();
     let since_move = fetch_moved(host, api_base, token, login, &moved_ids, deadline).await;
 
-    let mut rows = Vec::new();
+    let (mut requested_rows, mut waiting_rows) = (Vec::new(), Vec::new());
     for (id, mut pull, mut placement) in placed {
         if let Some(moved) = move_of(&pull, placement) {
             // Unknown, it stays in Review requested: shown rather than risk
@@ -167,11 +183,25 @@ pub(crate) async fn search(
             }
         }
         pull.updated_since_review = placement == Placement::UpdatedSinceReview;
-        if (placement == Placement::WaitingOnAuthor) == waiting {
-            rows.push((id, pull));
+        if placement == Placement::WaitingOnAuthor {
+            waiting_rows.push((id, pull));
+        } else {
+            requested_rows.push((id, pull));
         }
     }
-    Ok(Found { rows, incomplete })
+    Lifecycle {
+        requested: Ok(Found {
+            rows: requested_rows,
+            incomplete,
+        }),
+        waiting: match reviewed_failed {
+            Some(err) => Err(err),
+            None => Ok(Found {
+                rows: waiting_rows,
+                incomplete,
+            }),
+        },
+    }
 }
 
 /// A PR's identity across the searches and the moves. GitHub owner and

@@ -9,17 +9,16 @@ use crate::{
     SectionPulls,
 };
 
-/// Answers [`Forge::search`] with the same fixed value for every section
-/// whatever the manual moves,
-/// [`Forge::pull_overview`] with a fixed overview for any PR, and
-/// [`Forge::pull_states`] with the fixed states of the PRs asked about,
-/// [`Forge::review_threads`] with fixed threads for any PR, and records what
-/// was asked.
+/// Answers [`Forge::search_sections`] with the same fixed value for every
+/// section whatever the manual moves, [`Forge::pull_overview`] with a fixed
+/// overview for any PR, and [`Forge::pull_states`] with the fixed states of
+/// the PRs asked about, [`Forge::review_threads`] with fixed threads for any
+/// PR, and records what was asked.
 #[derive(Debug, Default)]
 pub struct FakeForge {
     pulls: SectionPulls,
     overview: Option<PullOverview>,
-    asked: Mutex<Vec<Section>>,
+    asked: Mutex<Vec<Vec<Section>>>,
     moves_asked: Mutex<Vec<Vec<ManualMove>>>,
     overviews_asked: Mutex<Vec<String>>,
     states: PullStates,
@@ -79,8 +78,8 @@ impl FakeForge {
             .clone()
     }
 
-    /// The sections searched so far, in order.
-    pub fn asked(&self) -> Vec<Section> {
+    /// The sections each search asked for together, in order.
+    pub fn asked(&self) -> Vec<Vec<Section>> {
         self.asked
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -105,16 +104,20 @@ impl FakeForge {
 }
 
 impl Forge for FakeForge {
-    async fn search(&self, section: Section, moved: &[ManualMove]) -> SectionPulls {
+    async fn search_sections(
+        &self,
+        sections: &[Section],
+        moved: &[ManualMove],
+    ) -> Vec<SectionPulls> {
         self.asked
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(section);
+            .push(sections.to_vec());
         self.moves_asked
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(moved.to_vec());
-        self.pulls.clone()
+        vec![self.pulls.clone(); sections.len()]
     }
 
     async fn pull_overview(

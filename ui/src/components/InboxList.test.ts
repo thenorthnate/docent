@@ -71,14 +71,14 @@ function mockCore(state: {
   mockIPC((cmd, args) => {
     calls.push(cmd);
     switch (cmd) {
-      case "list_section":
-        if ((args as { section: string }).section === "waiting_on_author")
-          return { pulls: state.waiting ?? [], failures: [], incomplete: [] };
-        // These cases are about Review requested; the other sections stay empty.
-        if ((args as { section: string }).section !== "review_requested")
-          return { pulls: [], failures: [], incomplete: [] };
-        if (state.fail) throw state.fail;
-        return { pulls: state.pulls ?? [], failures: state.failures ?? [], incomplete: state.incomplete ?? [] };
+      case "list_sections":
+        return (args as { sections: string[] }).sections.map((section) => {
+          if (section === "waiting_on_author") return { pulls: state.waiting ?? [], failures: [], incomplete: [] };
+          // These cases are about Review requested; the other sections stay empty.
+          if (section !== "review_requested") return { pulls: [], failures: [], incomplete: [] };
+          if (state.fail) throw state.fail;
+          return { pulls: state.pulls ?? [], failures: state.failures ?? [], incomplete: state.incomplete ?? [] };
+        });
       case "list_watched_repos":
         return state.repos ?? [];
       case "wait_on_author":
@@ -226,7 +226,7 @@ describe("InboxList", () => {
     expect(empty.text()).toContain("Watch a repo");
     expect(empty.get("a").attributes("href")).toBe("/settings/repositories");
     expect(empty.get("a").text()).toBe("Settings → Repositories");
-    expect(calls).not.toContain("list_section");
+    expect(calls).not.toContain("list_sections");
   });
 
   it("says nothing is waiting when watched repos have no review requests", async () => {
@@ -304,7 +304,7 @@ describe("InboxList", () => {
     ["unwatching", "unwatch"],
   ])("reloads after %s a repo in Settings", async (_case, action) => {
     const repos: Repo[] = action === "watch" ? [] : [watchedRepo];
-    mockIPC((cmd) => {
+    mockIPC((cmd, args) => {
       switch (cmd) {
         case "list_accounts":
           return [{ host: "github.com", login: "octocat", error: null }];
@@ -316,8 +316,8 @@ describe("InboxList", () => {
         case "unwatch_repo":
           repos.pop();
           return null;
-        case "list_section":
-          return { pulls: [pull()], failures: [] };
+        case "list_sections":
+          return (args as { sections: string[] }).sections.map(() => ({ pulls: [pull()], failures: [] }));
         default:
           throw new Error(`unexpected command: ${cmd}`);
       }
@@ -344,11 +344,13 @@ describe("InboxList", () => {
     let call = 0;
     mockIPC((cmd, args) => {
       if (cmd === "list_watched_repos") return [watchedRepo];
-      if ((args as { section: string }).section !== "review_requested") return { pulls: [], failures: [] };
+      const { sections } = args as { sections: string[] };
+      const answer = (pulls: unknown[]) => sections.map((s) => ({ pulls: s === "review_requested" ? pulls : [], failures: [] }));
+      if (!sections.includes("review_requested")) return answer([]);
       call += 1;
-      if (call === 1) return { pulls: [], failures: [] };
-      if (call === 2) return new Promise((resolve) => (releaseSlow = resolve));
-      return { pulls: [pull({ title: "Newest" })], failures: [] };
+      if (call === 1) return answer([]);
+      if (call === 2) return new Promise((resolve) => (releaseSlow = () => resolve(answer([pull({ title: "Stale" })]))));
+      return answer([pull({ title: "Newest" })]);
     });
     const wrapper = await mountList();
     const refresh = () => useInboxStore().load();
@@ -356,7 +358,7 @@ describe("InboxList", () => {
     const slow = refresh();
     await flushPromises();
     await refresh();
-    releaseSlow({ pulls: [pull({ title: "Stale" })], failures: [] });
+    releaseSlow(null);
     await slow;
     await flushPromises();
 
@@ -399,13 +401,13 @@ describe("InboxList", () => {
     it("moves a requested PR at its head commit, then asks again", async () => {
       const calls = mockCore({ repos: [watchedRepo], pulls: [pull({ details: { ...details, head_sha: HEAD } })] });
       const wrapper = await mountList();
-      const listed = calls.filter((cmd) => cmd === "list_section").length;
+      const listed = calls.filter((cmd) => cmd === "list_sections").length;
 
       await rows(wrapper)[0].get("[data-testid=row-wait]").trigger("click");
       await flushPromises();
 
       expect(moves).toEqual([{ cmd: "wait_on_author", args: { pr: prRef, head: HEAD } }]);
-      expect(calls.filter((cmd) => cmd === "list_section").length).toBeGreaterThan(listed);
+      expect(calls.filter((cmd) => cmd === "list_sections").length).toBeGreaterThan(listed);
     });
 
     it("can't move a PR whose head the forge didn't give", async () => {
@@ -424,7 +426,7 @@ describe("InboxList", () => {
       const wrapper = await mountList();
       useInboxStore().select("waiting_on_author");
       await flushPromises();
-      const listed = calls.filter((cmd) => cmd === "list_section").length;
+      const listed = calls.filter((cmd) => cmd === "list_sections").length;
 
       const back = rows(wrapper).map((row) => row.find("[data-testid=row-back]"));
       expect(back[1].exists()).toBe(false);
@@ -433,7 +435,7 @@ describe("InboxList", () => {
       await flushPromises();
 
       expect(moves).toEqual([{ cmd: "back_to_inbox", args: { pr: prRef } }]);
-      expect(calls.filter((cmd) => cmd === "list_section").length).toBeGreaterThan(listed);
+      expect(calls.filter((cmd) => cmd === "list_sections").length).toBeGreaterThan(listed);
     });
 
     it("says why a move failed", async () => {

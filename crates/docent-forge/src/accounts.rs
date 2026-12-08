@@ -270,8 +270,12 @@ impl Accounts {
 }
 
 impl Forge for Accounts {
-    async fn search(&self, section: Section, moved: &[ManualMove]) -> SectionPulls {
-        let mut found = SectionPulls::default();
+    async fn search_sections(
+        &self,
+        sections: &[Section],
+        moved: &[ManualMove],
+    ) -> Vec<SectionPulls> {
+        let mut found = vec![SectionPulls::default(); sections.len()];
         // Copy what each host needs, so no lock is held across an API call.
         type Login = (String, Arc<Token>);
         let hosts: Vec<(Host, Result<Login, ConnectError>)> = self
@@ -288,7 +292,7 @@ impl Forge for Accounts {
             })
             .collect();
         for (host, account) in hosts {
-            let result = match account {
+            let results = match account {
                 Ok((login, token)) => {
                     let api_base = (self.api_base)(&host);
                     let deadline = tokio::time::Instant::now() + self.request_timeout;
@@ -296,22 +300,24 @@ impl Forge for Accounts {
                         .iter()
                         .filter(|m| m.pull.host.eq_ignore_ascii_case(host.as_str()))
                         .collect();
-                    github::search(&host, &api_base, &token, &login, section, &moved, deadline)
+                    github::search(&host, &api_base, &token, &login, sections, &moved, deadline)
                         .await
                 }
-                Err(error) => Err(error),
+                Err(error) => sections.iter().map(|_| Err(error.clone())).collect(),
             };
-            match result {
-                Ok(host_pulls) => {
-                    if host_pulls.incomplete {
-                        found.incomplete.push(host.as_str().to_string());
+            for (found, result) in found.iter_mut().zip(results) {
+                match result {
+                    Ok(host_pulls) => {
+                        if host_pulls.incomplete {
+                            found.incomplete.push(host.as_str().to_string());
+                        }
+                        found.pulls.extend(host_pulls.pulls);
                     }
-                    found.pulls.extend(host_pulls.pulls);
+                    Err(error) => found.failures.push(HostFailure {
+                        host: host.as_str().to_string(),
+                        error,
+                    }),
                 }
-                Err(error) => found.failures.push(HostFailure {
-                    host: host.as_str().to_string(),
-                    error,
-                }),
             }
         }
         found

@@ -85,8 +85,8 @@ function mockCore(accounts: Account[], options: CoreOptions = {}) {
       }
       case "clone_repo":
         return options.clone?.(args) ?? null;
-      case "list_section":
-        return { pulls: [], failures: [] };
+      case "list_sections":
+        return (args as { sections: string[] }).sections.map(() => ({ pulls: [], failures: [] }));
       default:
         throw new Error(`unexpected command: ${cmd}`);
     }

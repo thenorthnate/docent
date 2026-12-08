@@ -156,15 +156,36 @@ pub struct PullStates {
 
 /// A forge, across every connected host.
 pub trait Forge: Sync {
-    /// The open PRs in `section`, from every connected host. Each host is
-    /// asked on its own, so one failing host doesn't hide the others.
-    /// `moved` are the PRs moved to Waiting on author by hand, which place
-    /// PRs in Review requested and Waiting on author.
+    /// The open PRs in each of `sections`, from every connected host: one
+    /// answer per section, in order. Each host is asked on its own, so one
+    /// failing host doesn't hide the others. `moved` are the PRs moved to
+    /// Waiting on author by hand, which place PRs in Review requested and
+    /// Waiting on author.
+    ///
+    /// Sections that share a search, like the review lifecycle's groups,
+    /// share one fetch per host, so ask for them together. A host's sections
+    /// are searched one after another, so ask for sections that share
+    /// nothing in calls of their own.
+    fn search_sections(
+        &self,
+        sections: &[Section],
+        moved: &[ManualMove],
+    ) -> impl Future<Output = Vec<SectionPulls>> + Send;
+
+    /// The open PRs in `section`, from every connected host: a call to
+    /// [`Forge::search_sections`] with that section alone.
     fn search(
         &self,
         section: Section,
         moved: &[ManualMove],
-    ) -> impl Future<Output = SectionPulls> + Send;
+    ) -> impl Future<Output = SectionPulls> + Send {
+        async move {
+            self.search_sections(&[section], moved)
+                .await
+                .pop()
+                .unwrap_or_default()
+        }
+    }
 
     /// The description, checks and timeline of PR `number` in `repo` on
     /// `host`, for the review page's Overview tab.

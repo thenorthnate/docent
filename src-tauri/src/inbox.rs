@@ -25,27 +25,31 @@ pub fn find_watched<'a>(
     })
 }
 
-/// The open PRs in `section`, in watched repos only.
-pub async fn section_pulls(
+/// The open PRs in each of `sections`, in watched repos only: one answer
+/// per section, in order. Sections asked together share the forge's
+/// fetches where they can.
+pub async fn sections_pulls(
     forge: &impl Forge,
     store: &Store,
-    section: Section,
-) -> Result<SectionPulls, CommandError> {
+    sections: &[Section],
+) -> Result<Vec<SectionPulls>, CommandError> {
     let watched = store.watched_repos().await?;
     if watched.is_empty() {
-        return Ok(SectionPulls::default());
+        return Ok(vec![SectionPulls::default(); sections.len()]);
     }
     let moved = crate::waiting::manual_moves(store).await?;
-    let mut found = forge.search(section, &moved).await;
-    found
-        .pulls
-        .retain(|pull| is_watched(&watched, &pull.host, &pull.owner, &pull.repo));
-    // RFC 3339 timestamps in UTC sort as text.
-    found.pulls.sort_by(|a, b| b.created_at.cmp(&a.created_at));
     // A host with nothing watched on it has nothing to miss.
     let has_watched = |host: &str| watched.iter().any(|w| w.host.eq_ignore_ascii_case(host));
-    found.failures.retain(|failure| has_watched(&failure.host));
-    found.incomplete.retain(|host| has_watched(host));
+    let mut found = forge.search_sections(sections, &moved).await;
+    for found in &mut found {
+        found
+            .pulls
+            .retain(|pull| is_watched(&watched, &pull.host, &pull.owner, &pull.repo));
+        // RFC 3339 timestamps in UTC sort as text.
+        found.pulls.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        found.failures.retain(|failure| has_watched(&failure.host));
+        found.incomplete.retain(|host| has_watched(host));
+    }
     Ok(found)
 }
 
@@ -54,6 +58,17 @@ mod tests {
     use super::*;
     use docent_forge::{ConnectError, FakeForge, HostFailure, PullSummary, Section};
     use docent_store::NewRepo;
+
+    /// One section, asked on its own.
+    async fn section_pulls(
+        forge: &FakeForge,
+        store: &Store,
+        section: Section,
+    ) -> Result<SectionPulls, CommandError> {
+        let mut found = sections_pulls(forge, store, &[section]).await?;
+        assert_eq!(found.len(), 1, "one answer for one section");
+        Ok(found.remove(0))
+    }
 
     async fn watching(repos: &[(&str, &str)]) -> Store {
         let store = Store::open_in_memory().await.expect("store");
@@ -226,7 +241,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(found, SectionPulls::default());
-        assert_eq!(forge.asked(), vec![]);
+        assert_eq!(forge.asked(), Vec::<Vec<Section>>::new());
     }
 
     #[tokio::test]
@@ -313,9 +328,42 @@ mod tests {
 
             let found = section_pulls(&forge, &store, asked).await.unwrap();
 
-            assert_eq!(forge.asked(), vec![asked]);
+            assert_eq!(forge.asked(), vec![vec![asked]]);
             let numbers: Vec<u64> = found.pulls.iter().map(|p| p.number).collect();
             assert_eq!(numbers, vec![1], "{asked:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn sections_asked_together_reach_the_forge_together() {
+        let store = watching(&[("github.com", "octocat/Hello-World")]).await;
+        let forge = forge(
+            vec![
+                pull(
+                    "github.com",
+                    "octocat/Spoon-Knife",
+                    2,
+                    "2026-11-12T00:00:00Z",
+                ),
+                pull(
+                    "github.com",
+                    "octocat/Hello-World",
+                    1,
+                    "2026-11-01T00:00:00Z",
+                ),
+            ],
+            vec![failure("github.com"), failure("ghe.corp.test")],
+        );
+        let together = [Section::ReviewRequested, Section::WaitingOnAuthor];
+
+        let found = sections_pulls(&forge, &store, &together).await.unwrap();
+
+        assert_eq!(forge.asked(), vec![together.to_vec()]);
+        assert_eq!(found.len(), 2);
+        for group in found {
+            let numbers: Vec<u64> = group.pulls.iter().map(|p| p.number).collect();
+            assert_eq!(numbers, vec![1]);
+            assert_eq!(group.failures, vec![failure("github.com")]);
         }
     }
 }
