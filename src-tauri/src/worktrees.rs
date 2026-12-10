@@ -19,8 +19,9 @@ use crate::reanchor;
 use crate::worktree::{self, OpenedPr};
 
 /// Read while a PR's worktree is being opened, its files listed, diffed or
-/// searched for moves, or its comments re-anchored, written while worktrees are evicted or those of
-/// closed PRs removed, so one is never removed while it is in use.
+/// searched for moves, or its comments re-anchored; written while worktrees
+/// are evicted or those of closed PRs removed. So one is never removed while
+/// it is in use.
 /// Whatever reads it must end with `evict_soon`.
 pub type InUse = Arc<RwLock<()>>;
 

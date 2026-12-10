@@ -114,6 +114,10 @@ impl Fixture {
         Ok(files)
     }
 
+    async fn has(&self, sha: &str) -> Result<bool, GitError> {
+        git().has_commit(&self.clone, &self.dest(), sha).await
+    }
+
     async fn diff(&self, file: &ChangedFile) -> Result<FileDiff, GitError> {
         self.diff_with(file, DiffOptions::default()).await
     }
@@ -288,6 +292,7 @@ async fn listing_runs_none_of_the_clones_configured_commands() {
     }
 
     f.changed(&base, &head).await.expect("lists");
+    f.has(&head).await.expect("looks");
 
     assert!(!marker.exists(), "a clone-configured command ran");
 }
@@ -306,6 +311,8 @@ async fn anything_but_a_full_sha_is_refused() {
             let err = f.changed(base, head).await.unwrap_err();
             assert_eq!(err, GitError::InvalidSha(bad.to_string()));
         }
+        let err = f.has(bad).await.unwrap_err();
+        assert_eq!(err, GitError::InvalidSha(bad.to_string()));
     }
 }
 
@@ -320,6 +327,7 @@ async fn a_symlinked_worktree_is_refused() {
     let err = f.changed(&f.main(), &head).await.unwrap_err();
 
     assert_eq!(err.kind(), "outside_worktrees");
+    assert_eq!(f.has(&head).await.unwrap_err(), err);
 }
 
 /// A commit that is gone is an answer, not a failure; anything git couldn't
@@ -329,18 +337,11 @@ async fn a_missing_commit_is_told_apart_from_a_failed_look() {
     let f = Fixture::new(&[("a.txt", b"a\n")]);
     f.write("pr.txt", b"pr\n");
     let head = f.open_pr().await;
-    let (git, dest) = (git(), f.dest());
-    let has = |sha: String| {
-        let (git, clone, dest) = (&git, &f.clone, &dest);
-        async move { git.has_commit(clone, dest, &sha).await }
-    };
 
-    assert_eq!(has(head.clone()).await, Ok(true));
-    assert_eq!(has("1".repeat(40)).await, Ok(false));
-    let short = has(head[..7].to_string()).await.unwrap_err();
-    assert_eq!(short.kind(), "invalid_sha");
+    assert_eq!(f.has(&head).await, Ok(true));
+    assert_eq!(f.has(&"1".repeat(40)).await, Ok(false));
     std::fs::write(f.clone.join(".git/config"), "[broken").unwrap();
-    assert_eq!(has(head).await.unwrap_err().kind(), "git_failed");
+    assert_eq!(f.has(&head).await.unwrap_err().kind(), "git_failed");
 }
 
 /// A missing folder must not be reported as a missing `git`.
@@ -366,6 +367,7 @@ async fn a_folder_that_is_not_the_prs_worktree_is_refused() {
     let err = f.changed(&f.main(), &head).await.unwrap_err();
 
     assert_eq!(err.kind(), "worktree_missing");
+    assert_eq!(f.has(&head).await.unwrap_err(), err);
 }
 
 /// Git's own `-U0` hunks for `paths` between two commits, from the test
