@@ -5,6 +5,7 @@ import { kindOf, messageOf } from "@/lib/ipc";
 import { fileTreeRows } from "@/lib/fileTree";
 import type { LineCommentRefusal } from "@/lib/commentable";
 import type { ChangedFile, Draft, DraftAnchor, MovedBlock, PullThreads, ReviewEvent, ReviewThread } from "@/lib/review";
+import { useInboxStore } from "@/stores/inbox";
 import { type ViewedFile, type ViewedState, viewedState } from "@/lib/viewed";
 
 /** The PR being reviewed, and the commits its diff compares. */
@@ -277,6 +278,8 @@ export const useReviewStore = defineStore("review", () => {
     } finally {
       submitting.value = false;
     }
+    // The PR now waits on its author.
+    useInboxStore().markStale();
     if (range.value !== at) return true;
     await Promise.all([loadDrafts(latest, at), loadThreads(latest, at)]);
     if (notCleared && range.value === at) draftsError.value = notCleared;

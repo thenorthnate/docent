@@ -25,11 +25,19 @@ function pull(number: number, title: string): PullSummary {
   };
 }
 
+type Fake = {
+  /** Searches don't answer until this does. */
+  hold?: Promise<void>;
+  connectFails?: boolean;
+  /** What submitting a review fails with. */
+  submitFails?: { kind: string; message: string };
+};
+
 /**
  * The app at the inbox, over a fake core listing `listed`, which the test can
- * change, under Review requested. Searches don't answer until `hold` does.
+ * change, under Review requested.
  */
-async function mountApp(hold: Promise<void> | null = null) {
+async function mountApp({ hold, connectFails, submitFails }: Fake = {}) {
   const listed = [pull(1347, "Fix the greeting"), pull(7, "Sharpen the knife")];
   const calls: string[] = [];
   mockIPC((cmd, args) => {
@@ -49,6 +57,13 @@ async function mountApp(hold: Promise<void> | null = null) {
         return { status: "ready", path: "/w", head_sha: "a".repeat(40) };
       case "pull_overview":
         return { title: "Sharpen the knife", author: "mona", body: null, base_sha: "b".repeat(40), ci: "passing", checks: [], timeline: [], timeline_truncated: false };
+      case "connect_host":
+        if (connectFails) throw { kind: "not_saved", message: "Connected, but the host could not be saved." };
+        return { host: "github.com", login: "octocat", error: null };
+      case "submit_review":
+        if (submitFails) throw submitFails;
+        return null;
+      case "list_accounts":
       case "list_open_reviews":
       case "changed_files":
       case "viewed_files":
@@ -156,7 +171,7 @@ describe("coming back to the inbox", () => {
 
   it("waits for a load still running instead of starting another, even a slow one", async () => {
     let release: () => void = () => {};
-    const { go, count, rows } = await mountApp(new Promise((resolve) => (release = resolve)));
+    const { go, count, rows } = await mountApp({ hold: new Promise((resolve) => (release = resolve)) });
     const searches = count("list_sections");
 
     await go(REVIEW);
@@ -178,5 +193,56 @@ describe("coming back to the inbox", () => {
     await go("/inbox");
 
     expect(scrolled.mock.contexts).toEqual([selectedRow().element]);
+  });
+
+  async function submitReview(wrapper: Awaited<ReturnType<typeof mountApp>>["wrapper"]) {
+    await wrapper.get("[data-testid=submit-review]").trigger("click");
+    await flushPromises();
+    await wrapper.get("[data-testid=submit-review-form] textarea").setValue("Looks good.");
+    await wrapper.get("[data-testid=submit-review-form]").trigger("submit");
+    await flushPromises();
+  }
+
+  it.each([
+    ["submitting a review", undefined],
+    ["submitting one whose drafts weren't cleared", { kind: "submitted_not_cleared", message: "disk full" }],
+  ])("searches again after %s, which moves the PR", async (_case, submitFails) => {
+    const { wrapper, listed, go, rows } = await mountApp({ submitFails });
+    await go(REVIEW);
+    await submitReview(wrapper);
+    listed.pop();
+
+    await go("/inbox");
+
+    expect(rows()).toEqual(["Fix the greeting"]);
+  });
+
+  it("doesn't search again after a review that wasn't submitted", async () => {
+    const { wrapper, go, count } = await mountApp({ submitFails: { kind: "pending_review", message: "Already pending." } });
+    const searches = count("list_sections");
+    await go(REVIEW);
+    await submitReview(wrapper);
+    expect(count("submit_review")).toBe(1);
+
+    await go("/inbox");
+
+    expect(count("list_sections")).toBe(searches);
+  });
+
+  // A host can connect but fail to be saved, so a failure counts too.
+  it.each([
+    ["connecting a host", false],
+    ["a connect that failed", true],
+  ])("searches again after %s in Settings", async (_case, connectFails) => {
+    const { wrapper, listed, go, rows } = await mountApp({ connectFails });
+    await go("/settings/accounts");
+    await wrapper.get("#account-host").setValue("github.com");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+    listed.unshift(pull(9, "From the new host"));
+
+    await go("/inbox");
+
+    expect(rows()).toContain("From the new host");
   });
 });

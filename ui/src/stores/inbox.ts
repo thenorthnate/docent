@@ -88,7 +88,7 @@ export const useInboxStore = defineStore("inbox", () => {
 
   /** Counts loads, so only the latest one started may write its answer. */
   let latest = 0;
-  /** When the last load started, as `Date.now()`; `null` before the first. */
+  /** When the last load started, as `Date.now()`; `null` before the first, or once it is out of date. */
   let startedAt: number | null = null;
 
   /**
@@ -150,6 +150,11 @@ export const useInboxStore = defineStore("inbox", () => {
     await load();
   }
 
+  /** Says something changed what the inbox lists, so opening it next loads again however recent the last load. */
+  function markStale() {
+    startedAt = null;
+  }
+
   function select(section: Section) {
     selected.value = section;
   }
@@ -189,6 +194,7 @@ export const useInboxStore = defineStore("inbox", () => {
     moveError,
     load,
     loadIfStale,
+    markStale,
     select,
     waitOnAuthor,
     backToInbox,
