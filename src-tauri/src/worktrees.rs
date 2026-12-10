@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use docent_forge::Forge;
 use docent_git::{ChangedFile, DiffOptions, FileDiff, Git, PrMovedBlock};
-use docent_store::Store;
+use docent_store::{Draft, Store};
 use tauri::async_runtime::JoinHandle;
 use tokio::sync::RwLock;
 
@@ -15,10 +15,11 @@ use crate::closed;
 use crate::command_error::CommandError;
 use crate::evict::evict;
 use crate::moves::MovesCache;
+use crate::reanchor;
 use crate::worktree::{self, OpenedPr};
 
-/// Read while a PR's worktree is being opened or its files listed, diffed
-/// or searched for moves, written while worktrees are evicted or those of
+/// Read while a PR's worktree is being opened, its files listed, diffed or
+/// searched for moves, or its comments re-anchored, written while worktrees are evicted or those of
 /// closed PRs removed, so one is never removed while it is in use.
 /// Whatever reads it must end with `evict_soon`.
 pub type InUse = Arc<RwLock<()>>;
@@ -102,6 +103,20 @@ impl Worktrees {
             changed_files::moved_blocks(&self.store, &self.git, &self.root, range, cache).await
         };
         (moves, self.evict_soon())
+    }
+
+    /// Moves a PR's pending comments to its current head, read in its open
+    /// worktree, then enforces the disk cap in the background, as a listing
+    /// does.
+    pub async fn reanchor_drafts(
+        &self,
+        range: &PullRange,
+    ) -> (Result<Vec<Draft>, CommandError>, JoinHandle<()>) {
+        let drafts = {
+            let _reading = self.in_use.read().await;
+            reanchor::reanchor_drafts(&self.store, &self.git, &self.root, range).await
+        };
+        (drafts, self.evict_soon())
     }
 
     /// Removes the worktrees and pins of PRs the forge says are closed or

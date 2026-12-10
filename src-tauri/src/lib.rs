@@ -8,6 +8,7 @@ mod drafts;
 mod evict;
 mod inbox;
 mod moves;
+mod reanchor;
 mod remember;
 mod review;
 mod shell_env;
@@ -329,6 +330,22 @@ async fn list_drafts(
     drafts::list_drafts(&store, &pr).await
 }
 
+/// Moves a PR's pending comments to the head its worktree is open at, marks
+/// those whose lines changed stale, and returns them all, oldest first. The
+/// review page asks on opening a PR. A failure changes none of them.
+#[tauri::command]
+async fn reanchor_drafts(
+    range: changed_files::PullRange,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    store: State<'_, Store>,
+) -> Result<Vec<Draft>, CommandError> {
+    let worktrees = worktrees(&app, &state, &store).await?;
+    // The eviction carries on in the background.
+    let (drafts, _evicting) = worktrees.reanchor_drafts(&range).await;
+    drafts
+}
+
 /// Adds a pending comment to a PR's review.
 #[tauri::command]
 async fn create_draft(
@@ -574,6 +591,7 @@ pub fn run() {
             moved_blocks,
             open_pr_worktree,
             pull_overview,
+            reanchor_drafts,
             review_threads,
             reply_to_thread,
             remove_closed_worktrees,

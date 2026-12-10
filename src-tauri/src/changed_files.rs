@@ -82,7 +82,7 @@ pub async fn moved_blocks(
 
 /// The clone and worktree of `range`'s PR. Watched and bound repos only; the
 /// bound clone is checked again first, as on opening.
-async fn pr_worktree(
+pub(crate) async fn pr_worktree(
     store: &Store,
     git: &Git,
     worktrees: &Path,
