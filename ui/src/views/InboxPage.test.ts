@@ -28,6 +28,7 @@ function pull(number: number, title: string, overrides: Partial<PullSummary> = {
     body: null,
     details: null,
     updated_since_review: false,
+    moved_by_hand: false,
     ...overrides,
   };
 }
@@ -44,8 +45,11 @@ async function mountPage(listed: PullSummary[] = pulls, bySection: Partial<Recor
     switch (cmd) {
       case "list_watched_repos":
         return [watchedRepo];
-      case "list_section":
-        return { pulls: bySection[(args as { section: Section }).section] ?? listed, failures: [] };
+      case "list_sections":
+        return (args as { sections: Section[] }).sections.map((section) => ({
+          pulls: bySection[section] ?? listed,
+          failures: [],
+        }));
       default:
         throw new Error(`unexpected command: ${cmd}`);
     }

@@ -2,7 +2,7 @@ import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { messageOf } from "@/lib/ipc";
-import { SECTIONS, type Section } from "@/lib/sections";
+import { SECTION_FETCHES, SECTIONS, type Section } from "@/lib/sections";
 
 export type { Section };
 
@@ -22,6 +22,8 @@ export type PullSummary = {
   details: PullDetails | null;
   /** In Review requested because you reviewed it and the author has acted since, not because of a request. */
   updated_since_review: boolean;
+  /** In Waiting on author only because you moved it there by hand, so Back to inbox can undo it. */
+  moved_by_hand: boolean;
 };
 
 /** The combined state of the checks on a PR's head commit. */
@@ -40,6 +42,8 @@ export type PullDetails = {
   additions: number;
   deletions: number;
   changed_files: number;
+  /** The head commit, which a move to Waiting on author records. */
+  head_sha: string;
 };
 
 /** A host that couldn't be asked, with the core's `{ kind, message }`. */
@@ -72,6 +76,9 @@ export const useInboxStore = defineStore("inbox", () => {
   /** Whether any repo is watched; `null` until the first load. */
   const hasWatchedRepos = ref<boolean | null>(null);
 
+  /** Why the last move to Waiting on author, or back, failed; `null` if it didn't. */
+  const moveError = ref<string | null>(null);
+
   const selectedSection = computed(() => sections.value[selected.value]);
 
   /** Counts loads, so only the latest one started may write its answer. */
@@ -80,7 +87,8 @@ export const useInboxStore = defineStore("inbox", () => {
   /**
    * Reads the watched repos, then, if there are any, every section at once,
    * so each count is current. Each section shows as soon as it answers, since
-   * a slow host can take its whole timeout. If another load starts meanwhile,
+   * a slow host can take its whole timeout; the review lifecycle's groups
+   * share one call, so they answer together. If another load starts meanwhile,
    * the older one's answers are dropped.
    */
   async function load() {
@@ -106,10 +114,13 @@ export const useInboxStore = defineStore("inbox", () => {
         return;
       }
       await Promise.all(
-        SECTIONS.map((section) =>
-          invoke<SectionPulls>("list_section", { section }).then(
-            (found) => write(section, found),
-            (err: unknown) => write(section, { error: messageOf(err) }),
+        SECTION_FETCHES.map((sections) =>
+          invoke<SectionPulls[]>("list_sections", { sections }).then(
+            (found) => sections.forEach((section, i) => write(section, found[i] ?? { error: "Docent got no answer for this section." })),
+            (err: unknown) => {
+              const error = messageOf(err);
+              sections.forEach((section) => write(section, { error }));
+            },
           ),
         ),
       );
@@ -125,5 +136,41 @@ export const useInboxStore = defineStore("inbox", () => {
     selected.value = section;
   }
 
-  return { sections, selected, selectedSection, hasWatchedRepos, loading, load, select };
+  /** The PR as the core's commands name it. */
+  const prRef = (pr: PullSummary) => ({ host: pr.host, owner: pr.owner, repo: pr.repo, number: pr.number });
+
+  /** Runs a move, then reloads so the PR shows in its new place. */
+  async function move(cmd: string, args: Record<string, unknown>) {
+    moveError.value = null;
+    try {
+      await invoke(cmd, args);
+    } catch (err) {
+      moveError.value = messageOf(err);
+      return;
+    }
+    await load();
+  }
+
+  /** Moves `pr` to Waiting on author by hand, at its head commit. The record stays on this machine. */
+  function waitOnAuthor(pr: PullSummary, head: string) {
+    return move("wait_on_author", { pr: prRef(pr), head });
+  }
+
+  /** Back to inbox: undoes a move to Waiting on author by hand. */
+  function backToInbox(pr: PullSummary) {
+    return move("back_to_inbox", { pr: prRef(pr) });
+  }
+
+  return {
+    sections,
+    selected,
+    selectedSection,
+    hasWatchedRepos,
+    loading,
+    moveError,
+    load,
+    select,
+    waitOnAuthor,
+    backToInbox,
+  };
 });

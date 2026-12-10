@@ -12,6 +12,7 @@ mod remember;
 mod review;
 mod shell_env;
 mod viewed;
+mod waiting;
 mod watch;
 mod worktree;
 mod worktrees;
@@ -300,6 +301,23 @@ async fn set_file_viewed(
     viewed::set_file_viewed(&store, &pr, &path, blob.as_deref(), viewed).await
 }
 
+/// Moves a PR to Waiting on author by hand, at its head commit `head`. The
+/// record stays on this machine.
+#[tauri::command]
+async fn wait_on_author(
+    pr: viewed::PullRef,
+    head: String,
+    store: State<'_, Store>,
+) -> Result<(), CommandError> {
+    waiting::wait_on_author(&store, &pr, &head).await
+}
+
+/// **Back to inbox**: undoes a PR's move to Waiting on author by hand.
+#[tauri::command]
+async fn back_to_inbox(pr: viewed::PullRef, store: State<'_, Store>) -> Result<(), CommandError> {
+    waiting::back_to_inbox(&store, &pr).await
+}
+
 /// A PR's pending review comments, oldest first.
 #[tauri::command]
 async fn list_drafts(
@@ -414,16 +432,19 @@ async fn remove_closed_worktrees(
     Ok(())
 }
 
-/// The open PRs in an inbox section (`review_requested`, `assigned`,
-/// `authored` or `mentioned`), in watched repos, from every connected host,
-/// newest first. Hosts that couldn't be asked are listed with their errors.
+/// The open PRs in each of the inbox's `sections` (`review_requested`,
+/// `waiting_on_author`, `assigned`, `authored` or `mentioned`), in watched
+/// repos, from every connected host, newest first: one answer per section,
+/// in order. Hosts that couldn't be asked are listed with their errors.
+/// Sections asked together share the forge's fetches, so the review
+/// lifecycle's groups are asked for in one call.
 #[tauri::command]
-async fn list_section(
-    section: Section,
+async fn list_sections(
+    sections: Vec<Section>,
     state: State<'_, AppState>,
     store: State<'_, Store>,
-) -> Result<SectionPulls, CommandError> {
-    inbox::section_pulls(state.accounts(&store).await, &store, section).await
+) -> Result<Vec<SectionPulls>, CommandError> {
+    inbox::sections_pulls(state.accounts(&store).await, &store, &sections).await
 }
 
 /// The description, checks and timeline of PR `number` in `owner/repo` on
@@ -479,7 +500,8 @@ pub fn run() {
             app.manage(store);
             // Reconnect remembered hosts now, off the main thread, so the
             // window opens without waiting on `gh` or the network. Then
-            // remove the worktrees of PRs that closed since the last launch.
+            // remove the worktrees and manual moves of PRs that closed since
+            // the last launch.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let state = handle.state::<AppState>();
@@ -489,11 +511,15 @@ pub fn run() {
                     Ok(worktrees) => worktrees.remove_done(accounts).await,
                     Err(err) => eprintln!("Could not check for closed PRs: {}", err.message),
                 }
+                if let Err(err) = waiting::prune(accounts, &store).await {
+                    eprintln!("Could not drop closed PRs' manual moves: {}", err.message);
+                }
             });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             app_version,
+            back_to_inbox,
             bind_repo,
             changed_files,
             clone_repo,
@@ -506,7 +532,7 @@ pub fn run() {
             list_accounts,
             list_drafts,
             list_open_reviews,
-            list_section,
+            list_sections,
             list_watched_repos,
             moved_blocks,
             open_pr_worktree,
@@ -517,6 +543,7 @@ pub fn run() {
             set_file_viewed,
             unwatch_repo,
             viewed_files,
+            wait_on_author,
             watch_repo
         ])
         .run(tauri::generate_context!())

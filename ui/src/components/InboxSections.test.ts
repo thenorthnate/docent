@@ -34,6 +34,7 @@ function pull(title: string, number = 1): PullSummary {
     body: null,
     details: null,
     updated_since_review: false,
+    moved_by_hand: false,
   };
 }
 
@@ -43,11 +44,12 @@ function mockCore(sections: Partial<Record<Section, SectionState>>, repos: unkno
     switch (cmd) {
       case "list_watched_repos":
         return [...repos];
-      case "list_section": {
-        const state = sections[(args as { section: Section }).section] ?? {};
-        if (state.fail) throw state.fail;
-        return { pulls: state.pulls ?? [], failures: state.failures ?? [], incomplete: state.incomplete ?? [] };
-      }
+      case "list_sections":
+        return (args as { sections: Section[] }).sections.map((section) => {
+          const state = sections[section] ?? {};
+          if (state.fail) throw state.fail;
+          return { pulls: state.pulls ?? [], failures: state.failures ?? [], incomplete: state.incomplete ?? [] };
+        });
       default:
         throw new Error(`unexpected command: ${cmd}`);
     }
@@ -214,12 +216,13 @@ describe("InboxSections", () => {
         case "unwatch_repo":
           repos.pop();
           return null;
-        case "list_section": {
-          // The real core answers nothing while no repo is watched.
-          if (!repos.length) return { pulls: [], failures: [] };
-          const n = SECTIONS.indexOf((args as { section: Section }).section) + 1;
-          return { pulls: Array.from({ length: n }, (_, i) => pull(`PR ${i}`, i)), failures: [] };
-        }
+        case "list_sections":
+          return (args as { sections: Section[] }).sections.map((section) => {
+            // The real core answers nothing while no repo is watched.
+            if (!repos.length) return { pulls: [], failures: [] };
+            const n = SECTIONS.indexOf(section) + 1;
+            return { pulls: Array.from({ length: n }, (_, i) => pull(`PR ${i}`, i)), failures: [] };
+          });
         default:
           throw new Error(`unexpected command: ${cmd}`);
       }

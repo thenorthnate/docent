@@ -20,6 +20,7 @@ type Pull = {
   created_at: string;
   details?: Details | null;
   updated_since_review?: boolean;
+  moved_by_hand?: boolean;
 };
 type Details = {
   ci: string;
@@ -27,6 +28,7 @@ type Details = {
   additions: number;
   deletions: number;
   changed_files: number;
+  head_sha?: string;
 };
 type Failure = { host: string; error: { kind: string; message: string } };
 type Repo = { id: number; host: string; owner: string; name: string; default_branch: string; local_path: null };
@@ -60,25 +62,39 @@ function mockCore(state: {
   incomplete?: string[];
   repos?: Repo[];
   fail?: Failure["error"];
+  /** Waiting on author's PRs; the other sections stay empty. */
+  waiting?: Pull[];
+  /** What moving a PR, or bringing it back, fails with. */
+  moveFails?: Failure["error"];
 }) {
   const calls: string[] = [];
   mockIPC((cmd, args) => {
     calls.push(cmd);
     switch (cmd) {
-      case "list_section":
-        // These cases are about Review requested; the other sections stay empty.
-        if ((args as { section: string }).section !== "review_requested")
-          return { pulls: [], failures: [], incomplete: [] };
-        if (state.fail) throw state.fail;
-        return { pulls: state.pulls ?? [], failures: state.failures ?? [], incomplete: state.incomplete ?? [] };
+      case "list_sections":
+        return (args as { sections: string[] }).sections.map((section) => {
+          if (section === "waiting_on_author") return { pulls: state.waiting ?? [], failures: [], incomplete: [] };
+          // These cases are about Review requested; the other sections stay empty.
+          if (section !== "review_requested") return { pulls: [], failures: [], incomplete: [] };
+          if (state.fail) throw state.fail;
+          return { pulls: state.pulls ?? [], failures: state.failures ?? [], incomplete: state.incomplete ?? [] };
+        });
       case "list_watched_repos":
         return state.repos ?? [];
+      case "wait_on_author":
+      case "back_to_inbox":
+        moves.push({ cmd, args });
+        if (state.moveFails) throw state.moveFails;
+        return null;
       default:
         throw new Error(`unexpected command: ${cmd}`);
     }
   });
   return calls;
 }
+
+/** The moves and undos the core was asked for, with their arguments. */
+let moves: { cmd: string; args: unknown }[] = [];
 
 async function mountList() {
   // The app provides tooltips from its root.
@@ -93,6 +109,7 @@ function rows(wrapper: Awaited<ReturnType<typeof mountList>>) {
 }
 
 beforeEach(() => {
+  moves = [];
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-11-13T12:00:00Z"));
 });
@@ -209,7 +226,7 @@ describe("InboxList", () => {
     expect(empty.text()).toContain("Watch a repo");
     expect(empty.get("a").attributes("href")).toBe("/settings/repositories");
     expect(empty.get("a").text()).toBe("Settings → Repositories");
-    expect(calls).not.toContain("list_section");
+    expect(calls).not.toContain("list_sections");
   });
 
   it("says nothing is waiting when watched repos have no review requests", async () => {
@@ -287,7 +304,7 @@ describe("InboxList", () => {
     ["unwatching", "unwatch"],
   ])("reloads after %s a repo in Settings", async (_case, action) => {
     const repos: Repo[] = action === "watch" ? [] : [watchedRepo];
-    mockIPC((cmd) => {
+    mockIPC((cmd, args) => {
       switch (cmd) {
         case "list_accounts":
           return [{ host: "github.com", login: "octocat", error: null }];
@@ -299,8 +316,8 @@ describe("InboxList", () => {
         case "unwatch_repo":
           repos.pop();
           return null;
-        case "list_section":
-          return { pulls: [pull()], failures: [] };
+        case "list_sections":
+          return (args as { sections: string[] }).sections.map(() => ({ pulls: [pull()], failures: [] }));
         default:
           throw new Error(`unexpected command: ${cmd}`);
       }
@@ -327,11 +344,13 @@ describe("InboxList", () => {
     let call = 0;
     mockIPC((cmd, args) => {
       if (cmd === "list_watched_repos") return [watchedRepo];
-      if ((args as { section: string }).section !== "review_requested") return { pulls: [], failures: [] };
+      const { sections } = args as { sections: string[] };
+      const answer = (pulls: unknown[]) => sections.map((s) => ({ pulls: s === "review_requested" ? pulls : [], failures: [] }));
+      if (!sections.includes("review_requested")) return answer([]);
       call += 1;
-      if (call === 1) return { pulls: [], failures: [] };
-      if (call === 2) return new Promise((resolve) => (releaseSlow = resolve));
-      return { pulls: [pull({ title: "Newest" })], failures: [] };
+      if (call === 1) return answer([]);
+      if (call === 2) return new Promise((resolve) => (releaseSlow = () => resolve(answer([pull({ title: "Stale" })]))));
+      return answer([pull({ title: "Newest" })]);
     });
     const wrapper = await mountList();
     const refresh = () => useInboxStore().load();
@@ -339,7 +358,7 @@ describe("InboxList", () => {
     const slow = refresh();
     await flushPromises();
     await refresh();
-    releaseSlow({ pulls: [pull({ title: "Stale" })], failures: [] });
+    releaseSlow(null);
     await slow;
     await flushPromises();
 
@@ -372,5 +391,65 @@ describe("InboxList", () => {
       expect.stringContaining("github.com"),
       expect.stringContaining("ghe.corp.test"),
     ]);
+  });
+
+  describe("moving a PR to Waiting on author by hand", () => {
+    const HEAD = "6dcb09b5b57875f334f61aebed695e2e4193db5e";
+    const details = { ci: "passing", review: "review_required", additions: 1, deletions: 0, changed_files: 1 };
+    const prRef = { host: "github.com", owner: "octocat", repo: "Hello-World", number: 1347 };
+
+    it("moves a requested PR at its head commit, then asks again", async () => {
+      const calls = mockCore({ repos: [watchedRepo], pulls: [pull({ details: { ...details, head_sha: HEAD } })] });
+      const wrapper = await mountList();
+      const listed = calls.filter((cmd) => cmd === "list_sections").length;
+
+      await rows(wrapper)[0].get("[data-testid=row-wait]").trigger("click");
+      await flushPromises();
+
+      expect(moves).toEqual([{ cmd: "wait_on_author", args: { pr: prRef, head: HEAD } }]);
+      expect(calls.filter((cmd) => cmd === "list_sections").length).toBeGreaterThan(listed);
+    });
+
+    it("can't move a PR whose head the forge didn't give", async () => {
+      mockCore({ repos: [watchedRepo], pulls: [pull({ details: null })] });
+
+      const wrapper = await mountList();
+
+      expect(rows(wrapper)[0].find("[data-testid=row-wait]").exists()).toBe(false);
+    });
+
+    it("offers Back to inbox only on PRs moved by hand, and undoes the move", async () => {
+      const calls = mockCore({
+        repos: [watchedRepo],
+        waiting: [pull({ moved_by_hand: true }), pull({ number: 2, moved_by_hand: false })],
+      });
+      const wrapper = await mountList();
+      useInboxStore().select("waiting_on_author");
+      await flushPromises();
+      const listed = calls.filter((cmd) => cmd === "list_sections").length;
+
+      const back = rows(wrapper).map((row) => row.find("[data-testid=row-back]"));
+      expect(back[1].exists()).toBe(false);
+      expect(rows(wrapper)[0].find("[data-testid=row-wait]").exists()).toBe(false);
+      await back[0].trigger("click");
+      await flushPromises();
+
+      expect(moves).toEqual([{ cmd: "back_to_inbox", args: { pr: prRef } }]);
+      expect(calls.filter((cmd) => cmd === "list_sections").length).toBeGreaterThan(listed);
+    });
+
+    it("says why a move failed", async () => {
+      mockCore({
+        repos: [watchedRepo],
+        pulls: [pull({ details: { ...details, head_sha: HEAD } })],
+        moveFails: { kind: "not_watched", message: "octocat/Hello-World isn't watched." },
+      });
+      const wrapper = await mountList();
+
+      await rows(wrapper)[0].get("[data-testid=row-wait]").trigger("click");
+      await flushPromises();
+
+      expect(wrapper.get("[role=alert]").text()).toContain("octocat/Hello-World isn't watched.");
+    });
   });
 });

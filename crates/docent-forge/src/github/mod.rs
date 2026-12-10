@@ -16,7 +16,7 @@ pub(crate) use threads::review_threads;
 use octocrab::{Octocrab, Page};
 use tokio::time::Instant;
 
-use crate::{CiStatus, ConnectError, Host, PullSummary, Section, Token};
+use crate::{CiStatus, ConnectError, Host, ManualMove, PullSummary, Section, Token};
 
 #[derive(serde::Deserialize)]
 struct User {
@@ -208,6 +208,7 @@ impl SearchItem {
             body: self.body,
             details: None,
             updated_since_review: false,
+            moved_by_hand: false,
         })
     }
 }
@@ -234,29 +235,94 @@ fn next_search_path(api_base: &str, next: &str) -> Option<String> {
 
 /// Search results, each row with its node ID, and whether that is all of
 /// them.
+#[derive(Clone)]
 pub(crate) struct Found {
     pub(crate) rows: Vec<(Option<String>, PullSummary)>,
     pub(crate) incomplete: bool,
 }
 
-/// The open PRs in `section` on `host` for the user `login`, then their
-/// details, until `deadline`.
+/// The open PRs in each of `sections` on `host` for the user `login`, with
+/// the PRs on this host `moved` to Waiting on author by hand, then their
+/// details, until `deadline`: one answer per section, in order. The review
+/// lifecycle is fetched once for all the groups that need it. The sections
+/// are searched one after another.
 pub(crate) async fn search(
     host: &Host,
     api_base: &str,
     token: &Token,
     login: &str,
-    section: Section,
+    sections: &[Section],
+    moved: &[&ManualMove],
     deadline: Instant,
-) -> Result<HostPulls, ConnectError> {
-    let Found { rows, incomplete } = match section {
-        Section::ReviewRequested | Section::WaitingOnAuthor => {
-            lifecycle::search(host, api_base, token, login, section, deadline).await?
-        }
-        Section::Assigned => search_pages(host, api_base, token, ASSIGNED, deadline).await?,
-        Section::Authored => search_pages(host, api_base, token, AUTHORED, deadline).await?,
-        Section::Mentioned => search_pages(host, api_base, token, MENTIONED, deadline).await?,
+) -> Vec<Result<HostPulls, ConnectError>> {
+    let ask = Asked {
+        host,
+        api_base,
+        token,
+        login,
+        moved,
+        deadline,
     };
+    let mut lifecycle: Option<lifecycle::Lifecycle> = None;
+    let mut answers = Vec::with_capacity(sections.len());
+    for &section in sections {
+        let found = match section {
+            Section::ReviewRequested => ask.lifecycle(&mut lifecycle).await.requested.clone(),
+            Section::WaitingOnAuthor => ask.lifecycle(&mut lifecycle).await.waiting.clone(),
+            Section::Assigned => search_pages(host, api_base, token, ASSIGNED, deadline).await,
+            Section::Authored => search_pages(host, api_base, token, AUTHORED, deadline).await,
+            Section::Mentioned => search_pages(host, api_base, token, MENTIONED, deadline).await,
+        };
+        answers.push(match found {
+            Ok(found) => Ok(with_details(host, api_base, token, found, deadline).await),
+            Err(err) => Err(err),
+        });
+    }
+    answers
+}
+
+/// What one host's search was asked with.
+struct Asked<'a> {
+    host: &'a Host,
+    api_base: &'a str,
+    token: &'a Token,
+    login: &'a str,
+    moved: &'a [&'a ManualMove],
+    deadline: Instant,
+}
+
+impl Asked<'_> {
+    /// The review lifecycle, fetched the first time it is asked for and kept
+    /// in `fetched` for the groups after.
+    async fn lifecycle<'f>(
+        &self,
+        fetched: &'f mut Option<lifecycle::Lifecycle>,
+    ) -> &'f lifecycle::Lifecycle {
+        match fetched {
+            Some(lifecycle) => lifecycle,
+            None => fetched.insert(
+                lifecycle::search(
+                    self.host,
+                    self.api_base,
+                    self.token,
+                    self.login,
+                    self.moved,
+                    self.deadline,
+                )
+                .await,
+            ),
+        }
+    }
+}
+
+/// `found`'s rows, each with its details if the forge gave them.
+async fn with_details(
+    host: &Host,
+    api_base: &str,
+    token: &Token,
+    Found { rows, incomplete }: Found,
+    deadline: Instant,
+) -> HostPulls {
     let ids: Vec<&str> = rows.iter().filter_map(|(id, _)| id.as_deref()).collect();
     let mut details = details::fetch(host, api_base, token, &ids, deadline).await;
     let pulls = rows
@@ -266,7 +332,7 @@ pub(crate) async fn search(
             pull
         })
         .collect();
-    Ok(HostPulls { pulls, incomplete })
+    HostPulls { pulls, incomplete }
 }
 
 /// The results of the search at `first_path`, following `next` links up to

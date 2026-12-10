@@ -5,19 +5,21 @@ use std::sync::{Mutex, PoisonError};
 
 use crate::github::RepoName;
 use crate::{
-    Forge, PullOverview, PullRef, PullStates, PullThreads, RepoError, Section, SectionPulls,
+    Forge, ManualMove, PullOverview, PullRef, PullStates, PullThreads, RepoError, Section,
+    SectionPulls,
 };
 
-/// Answers [`Forge::search`] with the same fixed value for every section,
-/// [`Forge::pull_overview`] with a fixed overview for any PR, and
-/// [`Forge::pull_states`] with the fixed states of the PRs asked about,
-/// [`Forge::review_threads`] with fixed threads for any PR, and records what
-/// was asked.
+/// Answers [`Forge::search_sections`] with the same fixed value for every
+/// section whatever the manual moves, [`Forge::pull_overview`] with a fixed
+/// overview for any PR, and [`Forge::pull_states`] with the fixed states of
+/// the PRs asked about, [`Forge::review_threads`] with fixed threads for any
+/// PR, and records what was asked.
 #[derive(Debug, Default)]
 pub struct FakeForge {
     pulls: SectionPulls,
     overview: Option<PullOverview>,
-    asked: Mutex<Vec<Section>>,
+    asked: Mutex<Vec<Vec<Section>>>,
+    moves_asked: Mutex<Vec<Vec<ManualMove>>>,
     overviews_asked: Mutex<Vec<String>>,
     states: PullStates,
     states_asked: Mutex<Vec<Vec<PullRef>>>,
@@ -76,9 +78,17 @@ impl FakeForge {
             .clone()
     }
 
-    /// The sections searched so far, in order.
-    pub fn asked(&self) -> Vec<Section> {
+    /// The sections each search asked for together, in order.
+    pub fn asked(&self) -> Vec<Vec<Section>> {
         self.asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The manual moves each search was given, in order.
+    pub fn moves_asked(&self) -> Vec<Vec<ManualMove>> {
+        self.moves_asked
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
@@ -94,12 +104,20 @@ impl FakeForge {
 }
 
 impl Forge for FakeForge {
-    async fn search(&self, section: Section) -> SectionPulls {
+    async fn search_sections(
+        &self,
+        sections: &[Section],
+        moved: &[ManualMove],
+    ) -> Vec<SectionPulls> {
         self.asked
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(section);
-        self.pulls.clone()
+            .push(sections.to_vec());
+        self.moves_asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(moved.to_vec());
+        vec![self.pulls.clone(); sections.len()]
     }
 
     async fn pull_overview(

@@ -4,6 +4,20 @@ export const SECTIONS = ["review_requested", "waiting_on_author", "assigned", "a
 /** An inbox section, by the snake-case name the core takes. */
 export type Section = (typeof SECTIONS)[number];
 
+/** The review lifecycle's groups, which the core fills from the same searches. */
+const LIFECYCLE: readonly Section[] = ["review_requested", "waiting_on_author"];
+
+/**
+ * The sections the inbox asks the core for together, one call per entry.
+ * Asking for the lifecycle's groups together has the core run their
+ * searches once; every other section is asked on its own, so it shows as
+ * soon as it answers.
+ */
+export const SECTION_FETCHES: readonly (readonly Section[])[] = [
+  LIFECYCLE,
+  ...SECTIONS.filter((s) => !LIFECYCLE.includes(s)).map((s) => [s]),
+];
+
 /** Each section's name, as the drawer and the list heading show it. */
 export const SECTION_LABELS: Record<Section, string> = {
   review_requested: "Review requested",
