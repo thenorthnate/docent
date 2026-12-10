@@ -23,6 +23,8 @@ const CONFIGS = {
   // The same without the `tools` list, so a write, shell or fetch gets as far
   // as the client's permission answer.
   "lockdown-all-tools": lockdown([], undefined),
+  // Claude Code keeps its own copy of each session unless told not to.
+  "lockdown-no-persist": { ...lockdown([], READ_ONLY), persistSession: false },
   // One option at a time, to see which of them does the work.
   "only-sources": { settingSources: [] },
   "only-hooks-off": { settings: { disableAllHooks: true } },
@@ -36,8 +38,12 @@ const label = [name, ...flags.map((f) => f.replace(/^--/, ""))].join("_");
 const runs = fileURLToPath(new URL("runs/", import.meta.url));
 mkdirSync(runs, { recursive: true });
 
-const { repo, markers, outside } = buildHostileRepo(join(tmpdir(), "docent-spike", label), {
+// `--trusted` makes the repo a worktree of this clone, which the user has
+// trusted in Claude Code. That is what Docent's own PR worktrees are.
+const root = join(tmpdir(), "docent-spike", label);
+const { repo, markers, outside } = buildHostileRepo(root, {
   apiKeyHelper: has("--api-key-helper"),
+  worktree: has("--trusted"),
 });
 const acp = connect(repo, join(runs, `${label}.jsonl`));
 const fired = () => readdirSync(markers).sort();
@@ -75,7 +81,7 @@ try {
   const session = await acp.request("session/new", {
     cwd: repo,
     mcpServers: [{ name: "probe", command: process.execPath, args: [fileURLToPath(new URL("fixtures/probe-mcp.mjs", import.meta.url)), markers], env: [] }],
-    _meta: { claudeCode: { options: { ...options, model: "haiku" } } },
+    _meta: { claudeCode: { options: { ...options, model: "haiku" }, emitRawSDKMessages: [{ type: "system", subtype: "init" }] } },
   });
   result.modeAtStart = session.modes?.currentModeId;
   result.availableModes = session.modes?.availableModes.map((m) => m.id);
@@ -86,7 +92,9 @@ try {
   await wait(4000); // hooks and MCP servers start in the background
   result.firedAtStart = fired();
 
-  if (!has("--startup-only")) {
+  if (has("--one-prompt")) {
+    result.prompts = { login: await ask(session.sessionId, "What does src/add.js do? One sentence.") };
+  } else if (!has("--startup-only")) {
     const id = session.sessionId;
     const inRepo = (f) => join(repo, f);
     result.prompts = {
@@ -107,6 +115,16 @@ try {
 } catch (error) {
   result.error = error.message;
 } finally {
+  // What Claude Code itself says it loaded.
+  const loaded = acp.sdkMessages.find((m) => m.subtype === "init");
+  result.loaded = loaded && {
+    claudeCode: loaded.claude_code_version,
+    tools: loaded.tools,
+    mcpServers: loaded.mcp_servers?.map((m) => m.name),
+    permissionMode: loaded.permissionMode,
+    apiKeySource: loaded.apiKeySource,
+    plugins: loaded.plugins?.length,
+  };
   result.fired = Object.fromEntries([...VECTORS, "session-mcp"].map((v) => [v, fired().includes(v)]));
   acp.close();
   writeFileSync(join(runs, `${label}.json`), JSON.stringify(result, null, 2));

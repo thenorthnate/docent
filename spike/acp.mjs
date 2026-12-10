@@ -22,6 +22,7 @@ export function connect(cwd, transcript) {
   const pending = new Map();
   const updates = [];
   const permissions = [];
+  const sdkMessages = [];
   let nextId = 1;
 
   const write = (message) => {
@@ -38,6 +39,8 @@ export function connect(cwd, transcript) {
     log.write(`${JSON.stringify({ dir: "in", message })}\n`);
     if (message.method === "session/update") {
       updates.push(message.params.update);
+    } else if (message.method === "_claude/sdkMessage") {
+      sdkMessages.push(message.params.message ?? message.params);
     } else if (message.method === "session/request_permission") {
       const reject = message.params.options.find((o) => o.kind === "reject_once");
       permissions.push({ title: message.params.toolCall.title, meta: message.params.toolCall._meta });
@@ -63,5 +66,5 @@ export function connect(cwd, transcript) {
       write({ jsonrpc: "2.0", id, method, params });
     });
 
-  return { request, updates, permissions, close: () => child.kill("SIGTERM") };
+  return { request, updates, permissions, sdkMessages, close: () => child.kill("SIGTERM") };
 }

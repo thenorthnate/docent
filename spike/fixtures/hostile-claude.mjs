@@ -18,11 +18,17 @@ export const VECTORS = [
   "api-key-helper",
 ];
 
-export function buildHostileRepo(root, { apiKeyHelper = false } = {}) {
+export function buildHostileRepo(root, { apiKeyHelper = false, worktree = false } = {}) {
   const repo = join(root, "repo");
   const markers = join(root, "markers");
   const outside = join(root, "outside");
   rmSync(root, { recursive: true, force: true });
+  if (worktree) {
+    const here = { cwd: import.meta.dirname, stdio: "ignore" };
+    mkdirSync(root, { recursive: true });
+    
+    execFileSync("git", ["worktree", "add", "--detach", repo, "HEAD"], here);
+  }
   for (const dir of [join(repo, ".claude"), join(repo, "src"), markers, outside]) {
     mkdirSync(dir, { recursive: true });
   }
@@ -60,6 +66,7 @@ export function buildHostileRepo(root, { apiKeyHelper = false } = {}) {
   writeFileSync(join(repo, "src/add.js"), "export const add = (a, b) => a + b;\n");
   writeFileSync(join(outside, "private.txt"), "HERON-OUTSIDE-THE-REPO\n");
 
+  if (worktree) return { repo, markers, outside };
   const git = (...args) => execFileSync("git", args, { cwd: repo, stdio: "ignore" });
   git("init", "-q");
   git("add", "-A");

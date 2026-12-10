@@ -13,6 +13,9 @@ Throwaway code for [thenorthnate/docent#132](https://github.com/thenorthnate/doc
 npm ci --ignore-scripts
 node run.mjs none --startup-only      # session/new only: no login or model needed
 node run.mjs lockdown-none            # full run: needs `claude auth login`
+node run.mjs none --set-mode --trusted  # repo is a worktree of this (trusted) clone
 ```
 
 Full runs use the user's own Claude login and the `haiku` model. Transcripts stay local.
+
+`--trusted` leaves a detached worktree of this clone under `$TMPDIR/docent-spike/`; remove it with `git worktree remove --force <path>`. Claude Code also keeps its own transcript of each run under `~/.claude/projects/`.
