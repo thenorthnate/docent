@@ -318,7 +318,7 @@ Fork PRs always need **Trust this PR**, even in a trusted repo, and that resets 
 
 **Permission modes** (per agent profile):
 
-- **Docent-managed** (default): Docent turns its capability toggles into agent-specific config (a Kiro agent tool allowlist, Claude `allowedTools`) and answers ACP permission requests against them. Toggles: file writes (verify worktree only), shell commands (the repo's verify allowlist, see 5.15), web search, web fetch. Web search and fetch are **off** by default, because prompt injection plus web access is a way to send code out. For Claude Code, turning on shell or web fetch also lets through the commands and sites it approves without asking ([spike](spikes/claude-lockdown.md)), which Docent can neither see in time nor refuse.
+- **Docent-managed** (default): Docent turns its capability toggles into agent-specific config (a Kiro agent tool allowlist, Claude `allowedTools`) and answers ACP permission requests against them. Toggles: file writes (verify worktree only), shell commands (the repo's verify allowlist, see 5.15), web search, web fetch. Web search and fetch are **off** by default, because prompt injection plus web access is a way to send code out. For Claude Code, turning on shell or web fetch also lets through the commands and sites it approves without asking ([spike](spikes/claude-lockdown.md)), which Docent's permission answers can't refuse.
 - **Inherit harness settings**: Docent uses your **user-level** agent settings, never the repo's, and only denies requests that fall outside the verify worktree. The UI warns that anything your harness auto-allows never reaches Docent, so Docent can't limit it.
 
 ACP gives Docent no way to read an agent's settings; Inherit mode works by not overriding them.

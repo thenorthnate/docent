@@ -62,7 +62,7 @@ Startup vectors only, one option at a time:
 | `disableAllHooks` | Blocked | Fired | Fired | Fired |
 | `strictMcpConfig` | Fired | Blocked | Fired | Fired |
 
-`settingSources` does most of the work. The other two are a second layer, and `strictMcpConfig` also keeps out the user's claude.ai connectors, which loaded without the lockdown. The MCP server the client passes in `session/new` still starts.
+`settingSources` does most of the work. The other two are a second layer. The user's claude.ai connectors, which loaded without the lockdown, didn't load with it; which option keeps them out wasn't isolated. The MCP server the client passes in `session/new` still starts.
 
 ### Login
 
@@ -93,7 +93,7 @@ Claude Code approves read-only commands and some documentation sites by itself, 
 
 ### `usage_update`
 
-Several arrive per prompt. `used` and `size` are the context window, not the tokens spent. Only the last one has `cost`:
+Several arrive per prompt. `used` and `size` are the context window, not the tokens spent. Only the last one has `cost`, which is a running total for the session, not the cost of that prompt:
 
 ```json
 {
@@ -105,7 +105,7 @@ Several arrive per prompt. `used` and `size` are the context window, not the tok
 }
 ```
 
-The first may also have `_meta["_claude/rateLimit"]`, with how much of the plan's limits is used. Tokens spent are in the `session/prompt` response instead:
+The first of a session may also have `_meta["_claude/rateLimit"]`, with how much of the plan's limits is used. Tokens spent are in the `session/prompt` response instead, per prompt:
 
 ```json
 {
