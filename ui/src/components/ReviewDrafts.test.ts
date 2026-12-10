@@ -229,6 +229,67 @@ describe("Your review", () => {
     expect(fresh.text()).not.toContain("Stale");
   });
 
+  it("previews the comment as escaped Markdown, keeping the text to go on writing", async () => {
+    const { panel, select, clickLine } = await mountApp();
+    await select(0);
+    await clickLine(2);
+    const box = () => panel().get("[data-testid=comment-box]");
+    await box().get("textarea").setValue("**Bold** <img src=x onerror=alert(1)>");
+
+    await box().get("[data-testid=comment-preview-tab]").trigger("click");
+    expect(box().find("textarea").exists()).toBe(false);
+    const preview = box().get("[data-testid=comment-preview]");
+    expect(preview.get("strong").text()).toBe("Bold");
+    expect(preview.find("img").exists()).toBe(false);
+    expect(preview.text()).toContain("<img src=x onerror=alert(1)>");
+
+    await box().get("[data-testid=comment-write-tab]").trigger("click");
+    expect(box().get<HTMLTextAreaElement>("textarea").element.value).toBe("**Bold** <img src=x onerror=alert(1)>");
+  });
+
+  it("inserts a suggestion block holding the commented lines at the cursor", async () => {
+    const { sent, panel, select, clickLine, writeAndSave } = await mountApp();
+    await select(0);
+    await clickLine(1);
+    await clickLine(3, undefined, { shiftKey: true });
+    const textarea = panel().get<HTMLTextAreaElement>("[data-testid=comment-box] textarea");
+    await textarea.setValue("Simpler:");
+    textarea.element.setSelectionRange(8, 8);
+
+    await panel().get("[data-testid=insert-suggestion]").trigger("click");
+    expect(textarea.element.value).toBe("Simpler:\n```suggestion\nl1\nnew\nl3\n```\n");
+    await writeAndSave(textarea.element.value);
+
+    const created = sent.find((s) => s.cmd === "create_draft")?.args as { draft: Draft };
+    expect(created.draft.body).toContain("```suggestion\nl1\nnew\nl3\n```");
+  });
+
+  it("warns when the comment moves away from the lines its suggestion was written for", async () => {
+    const { panel, select, clickLine } = await mountApp();
+    await select(0);
+    await clickLine(2);
+    await panel().get("[data-testid=insert-suggestion]").trigger("click");
+    expect(panel().find("[data-testid=suggestion-moved]").exists()).toBe(false);
+
+    await clickLine(3);
+    expect(panel().get("[data-testid=suggestion-moved]").text()).toContain("line 2");
+    await clickLine(2);
+    expect(panel().find("[data-testid=suggestion-moved]").exists()).toBe(false);
+  });
+
+  it("offers no suggestion on a file comment or an old-side line", async () => {
+    localStorage.setItem(DIFF_LAYOUT_KEY, "split");
+    const { drawer, viewer, panel, select, clickLine } = await mountApp();
+    await select(0);
+
+    await clickLine(2, viewer().get(".cm-merge-b"));
+    expect(panel().find("[data-testid=insert-suggestion]").exists()).toBe(true);
+    await clickLine(2, viewer().get(".cm-merge-a"));
+    expect(panel().find("[data-testid=insert-suggestion]").exists()).toBe(false);
+    await drawer().get("[aria-label='Comment on file: src/other.rs']").trigger("click");
+    expect(panel().find("[data-testid=insert-suggestion]").exists()).toBe(false);
+  });
+
   it("collapses and reopens the panel, remembered, and opens it to write a comment", async () => {
     const { wrapper, panel, select, clickLine } = await mountApp();
     await select(0);
