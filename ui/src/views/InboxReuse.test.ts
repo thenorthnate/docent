@@ -1,0 +1,112 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { createPinia } from "pinia";
+import { createMemoryHistory } from "vue-router";
+import App from "@/App.vue";
+import { createAppRouter } from "@/router";
+import type { PullSummary, Section } from "@/stores/inbox";
+
+const REVIEW = "/review/github.com/octocat/Hello-World/7";
+
+function pull(number: number, title: string): PullSummary {
+  return {
+    host: "github.com",
+    owner: "octocat",
+    repo: "Hello-World",
+    number,
+    title,
+    author: "mona",
+    created_at: "2026-11-10T12:00:00Z",
+    body: null,
+    details: null,
+    updated_since_review: false,
+    moved_by_hand: false,
+  };
+}
+
+/** The app at the inbox, over a fake core listing `listed`, which the test can change, under Review requested. */
+async function mountApp() {
+  const listed = [pull(1347, "Fix the greeting"), pull(7, "Sharpen the knife")];
+  const calls: string[] = [];
+  mockIPC((cmd, args) => {
+    calls.push(cmd);
+    switch (cmd) {
+      case "list_watched_repos":
+        return [{ id: 1, host: "github.com", owner: "octocat", name: "Hello-World", default_branch: "main", local_path: null }];
+      case "list_sections":
+        return (args as { sections: Section[] }).sections.map((section) => ({
+          pulls: section === "review_requested" ? [...listed] : [],
+          failures: [],
+          incomplete: [],
+        }));
+      case "open_pr_worktree":
+        return { status: "ready", path: "/w", head_sha: "a".repeat(40) };
+      case "pull_overview":
+        return { title: "Sharpen the knife", author: "mona", body: null, base_sha: "b".repeat(40), ci: "passing", checks: [], timeline: [], timeline_truncated: false };
+      case "list_open_reviews":
+      case "changed_files":
+      case "viewed_files":
+      case "moved_blocks":
+      case "list_drafts":
+        return [];
+      case "review_threads":
+        return { threads: [], truncated: false };
+      default:
+        return null;
+    }
+  });
+  const router = createAppRouter(createMemoryHistory());
+  await router.push("/inbox");
+  await router.isReady();
+  const wrapper = mount(App, { global: { plugins: [createPinia(), router] }, attachTo: document.body });
+  await flushPromises();
+
+  const go = async (path: string) => {
+    await router.push(path);
+    await flushPromises();
+  };
+  /** How many times the core was asked to `cmd`. */
+  const count = (cmd: string) => calls.filter((call) => call === cmd).length;
+  const rows = () => wrapper.findAll("[data-testid=inbox-row]").map((row) => row.get("p").text());
+  const counts = () => wrapper.findAll("[data-testid=inbox-section]").map((section) => section.text());
+  const selectedRow = () => wrapper.find("[role=option][aria-selected=true]");
+  return { wrapper, listed, go, count, rows, counts, selectedRow };
+}
+
+/** Moves the clock on by `seconds`. */
+function wait(seconds: number) {
+  vi.setSystemTime(Date.now() + seconds * 1000);
+}
+
+enableAutoUnmount(afterEach);
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-11-13T12:00:00Z"));
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  clearMocks();
+});
+
+describe("coming back to the inbox", () => {
+  it("shows the same rows, counts and selected row without searching again, within a minute", async () => {
+    const { wrapper, go, count, rows, counts, selectedRow } = await mountApp();
+    await wrapper.findAll("[data-testid=inbox-row]")[1].trigger("click");
+    const searches = count("list_sections");
+    const before = { rows: rows(), counts: counts() };
+    expect(before.rows).toEqual(["Fix the greeting", "Sharpen the knife"]);
+
+    await go(REVIEW);
+    wait(59);
+    await go("/inbox");
+
+    expect(count("list_sections")).toBe(searches);
+    expect({ rows: rows(), counts: counts() }).toEqual(before);
+    expect(selectedRow().text()).toContain("Sharpen the knife");
+    expect(wrapper.get("[data-testid=inbox-preview]").text()).toContain("Sharpen the knife");
+  });
+});
