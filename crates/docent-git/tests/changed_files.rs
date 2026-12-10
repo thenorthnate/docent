@@ -340,8 +340,33 @@ async fn a_missing_commit_is_told_apart_from_a_failed_look() {
 
     assert_eq!(f.has(&head).await, Ok(true));
     assert_eq!(f.has(&"1".repeat(40)).await, Ok(false));
+    // There, but unreadable: not gone.
+    let object = f
+        .clone
+        .join(".git/objects")
+        .join(&head[..2])
+        .join(&head[2..]);
+    let readable = std::fs::metadata(&object).unwrap().permissions();
+    std::fs::set_permissions(&object, std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
+    assert_eq!(f.has(&head).await, Ok(true));
+    std::fs::set_permissions(&object, readable).unwrap();
     std::fs::write(f.clone.join(".git/config"), "[broken").unwrap();
     assert_eq!(f.has(&head).await.unwrap_err().kind(), "git_failed");
+}
+
+/// A partial clone asks the forge for what it lacks. Only the forge saying
+/// it doesn't have the commit means it is gone; being offline doesn't.
+#[tokio::test]
+async fn a_partial_clone_offline_does_not_call_a_commit_gone() {
+    let f = Fixture::new(&[("a.txt", b"a\n")]);
+    f.open_pr().await;
+    sh_git(&f.clone, &["config", "remote.origin.promisor", "true"]);
+    let missing = "1".repeat(40);
+
+    assert_eq!(f.has(&missing).await, Ok(false));
+    let forge = f.clone.with_file_name("forge.git");
+    std::fs::rename(&forge, f.clone.with_file_name("away.git")).unwrap();
+    assert_eq!(f.has(&missing).await.unwrap_err().kind(), "git_failed");
 }
 
 /// A missing folder must not be reported as a missing `git`.

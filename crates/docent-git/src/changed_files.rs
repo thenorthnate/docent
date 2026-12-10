@@ -102,7 +102,8 @@ impl Git {
 
     /// Whether `clone` still has commit `sha`, asked in its open worktree at
     /// `dest`. `false` only when git says the commit isn't there; a git that
-    /// couldn't look is an error.
+    /// couldn't look is an error. One that is there but can't be read counts,
+    /// so reading it gives the error.
     pub async fn has_commit(
         &self,
         clone: &Path,
@@ -113,16 +114,18 @@ impl Git {
             return Err(GitError::InvalidSha(sha.to_string()));
         }
         let worktree = self.checked_worktree(clone, dest).await?;
-        // Prints the commit, or succeeds with nothing to say if it's missing.
-        let look = [
-            "rev-list",
-            "--no-walk",
-            "--ignore-missing",
-            "--end-of-options",
-            sha,
-        ];
-        let found = self.run_hardened(worktree, &look, NETWORK_TIMEOUT).await?;
-        Ok(!found.trim().is_empty())
+        match self
+            .run_hardened(worktree, &["cat-file", "-e", sha], NETWORK_TIMEOUT)
+            .await
+        {
+            Ok(_) => Ok(true),
+            // Git fails without a word when the commit is missing. A partial
+            // clone asks the forge for it first, whose answer is quoted.
+            Err(GitError::Failed(why)) if why.is_empty() || why.contains("not our ref") => {
+                Ok(false)
+            }
+            Err(err) => Err(err),
+        }
     }
 
     /// `dest`'s folder, once it is checked to be inside Docent's worktrees
