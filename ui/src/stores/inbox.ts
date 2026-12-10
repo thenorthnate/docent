@@ -141,12 +141,12 @@ export const useInboxStore = defineStore("inbox", () => {
   }
 
   /**
-   * Loads unless the last load is recent, so going to a PR and back doesn't
+   * Loads unless the last load is recent or still running, so going to a PR and back doesn't
    * repeat every search: GitHub allows 30 a minute. A load that failed counts
    * too, since asking again straight away would only add to a rate limit.
    */
   async function loadIfStale() {
-    if (startedAt !== null && Date.now() - startedAt < REUSE_FOR) return;
+    if (startedAt !== null && (loading.value || Date.now() - startedAt < REUSE_FOR)) return;
     await load();
   }
 

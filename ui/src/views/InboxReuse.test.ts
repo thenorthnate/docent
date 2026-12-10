@@ -25,8 +25,11 @@ function pull(number: number, title: string): PullSummary {
   };
 }
 
-/** The app at the inbox, over a fake core listing `listed`, which the test can change, under Review requested. */
-async function mountApp() {
+/**
+ * The app at the inbox, over a fake core listing `listed`, which the test can
+ * change, under Review requested. Searches don't answer until `hold` does.
+ */
+async function mountApp(hold: Promise<void> | null = null) {
   const listed = [pull(1347, "Fix the greeting"), pull(7, "Sharpen the knife")];
   const calls: string[] = [];
   mockIPC((cmd, args) => {
@@ -35,11 +38,13 @@ async function mountApp() {
       case "list_watched_repos":
         return [{ id: 1, host: "github.com", owner: "octocat", name: "Hello-World", default_branch: "main", local_path: null }];
       case "list_sections":
-        return (args as { sections: Section[] }).sections.map((section) => ({
-          pulls: section === "review_requested" ? [...listed] : [],
-          failures: [],
-          incomplete: [],
-        }));
+        return Promise.resolve(hold).then(() =>
+          (args as { sections: Section[] }).sections.map((section) => ({
+            pulls: section === "review_requested" ? [...listed] : [],
+            failures: [],
+            incomplete: [],
+          })),
+        );
       case "open_pr_worktree":
         return { status: "ready", path: "/w", head_sha: "a".repeat(40) };
       case "pull_overview":
@@ -108,5 +113,70 @@ describe("coming back to the inbox", () => {
     expect({ rows: rows(), counts: counts() }).toEqual(before);
     expect(selectedRow().text()).toContain("Sharpen the knife");
     expect(wrapper.get("[data-testid=inbox-preview]").text()).toContain("Sharpen the knife");
+  });
+
+  it("searches again after a minute, keeping the selected row", async () => {
+    const { wrapper, listed, go, rows, selectedRow } = await mountApp();
+    await wrapper.findAll("[data-testid=inbox-row]")[1].trigger("click");
+
+    await go(REVIEW);
+    listed.unshift(pull(9, "Newly requested"));
+    wait(60);
+    await go("/inbox");
+
+    expect(rows()).toEqual(["Newly requested", "Fix the greeting", "Sharpen the knife"]);
+    expect(selectedRow().text()).toContain("Sharpen the knife");
+  });
+
+  it("searches again on Refresh, however recent the last load", async () => {
+    const { wrapper, listed, go, rows } = await mountApp();
+    await go(REVIEW);
+    listed.unshift(pull(9, "Newly requested"));
+    await go("/inbox");
+    expect(rows()).not.toContain("Newly requested");
+
+    await wrapper.get("button[aria-label='Refresh inbox']").trigger("click");
+    await flushPromises();
+
+    expect(rows()).toContain("Newly requested");
+  });
+
+  it("checks for closed PRs' worktrees with each load, not when reusing one", async () => {
+    const { go, count } = await mountApp();
+
+    await go(REVIEW);
+    await go("/inbox");
+    expect(count("remove_closed_worktrees")).toBe(1);
+
+    await go(REVIEW);
+    wait(60);
+    await go("/inbox");
+    expect(count("remove_closed_worktrees")).toBe(2);
+  });
+
+  it("waits for a load still running instead of starting another, even a slow one", async () => {
+    let release: () => void = () => {};
+    const { go, count, rows } = await mountApp(new Promise((resolve) => (release = resolve)));
+    const searches = count("list_sections");
+
+    await go(REVIEW);
+    wait(90);
+    await go("/inbox");
+    expect(count("list_sections")).toBe(searches);
+
+    release();
+    await flushPromises();
+    expect(rows()).toEqual(["Fix the greeting", "Sharpen the knife"]);
+  });
+
+  it("scrolls the selected row back into view", async () => {
+    const { wrapper, go, selectedRow } = await mountApp();
+    await wrapper.findAll("[data-testid=inbox-row]")[1].trigger("click");
+    await go(REVIEW);
+    const scrolled = vi.spyOn(Element.prototype, "scrollIntoView");
+
+    await go("/inbox");
+
+    expect(scrolled.mock.contexts).toEqual([selectedRow().element]);
   });
 });
