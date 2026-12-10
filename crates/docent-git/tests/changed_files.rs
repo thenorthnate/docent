@@ -322,6 +322,27 @@ async fn a_symlinked_worktree_is_refused() {
     assert_eq!(err.kind(), "outside_worktrees");
 }
 
+/// A commit that is gone is an answer, not a failure; anything git couldn't
+/// look up is an error, so the two are never mixed up.
+#[tokio::test]
+async fn a_missing_commit_is_told_apart_from_a_failed_look() {
+    let f = Fixture::new(&[("a.txt", b"a\n")]);
+    f.write("pr.txt", b"pr\n");
+    let head = f.open_pr().await;
+    let (git, dest) = (git(), f.dest());
+    let has = |sha: String| {
+        let (git, clone, dest) = (&git, &f.clone, &dest);
+        async move { git.has_commit(clone, dest, &sha).await }
+    };
+
+    assert_eq!(has(head.clone()).await, Ok(true));
+    assert_eq!(has("1".repeat(40)).await, Ok(false));
+    let short = has(head[..7].to_string()).await.unwrap_err();
+    assert_eq!(short.kind(), "invalid_sha");
+    std::fs::write(f.clone.join(".git/config"), "[broken").unwrap();
+    assert_eq!(has(head).await.unwrap_err().kind(), "git_failed");
+}
+
 /// A missing folder must not be reported as a missing `git`.
 #[tokio::test]
 async fn a_worktree_that_is_gone_says_so() {

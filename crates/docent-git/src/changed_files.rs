@@ -100,6 +100,31 @@ impl Git {
         parse(&output).ok_or_else(|| GitError::Failed("unexpected diff-tree output".to_string()))
     }
 
+    /// Whether `clone` still has commit `sha`, asked in its open worktree at
+    /// `dest`. `false` only when git says the commit isn't there; a git that
+    /// couldn't look is an error.
+    pub async fn has_commit(
+        &self,
+        clone: &Path,
+        dest: &PrWorktreePath,
+        sha: &str,
+    ) -> Result<bool, GitError> {
+        if !is_full_sha(sha) {
+            return Err(GitError::InvalidSha(sha.to_string()));
+        }
+        let worktree = self.checked_worktree(clone, dest).await?;
+        // Prints the commit, or succeeds with nothing to say if it's missing.
+        let look = [
+            "rev-list",
+            "--no-walk",
+            "--ignore-missing",
+            "--end-of-options",
+            sha,
+        ];
+        let found = self.run_hardened(worktree, &look, NETWORK_TIMEOUT).await?;
+        Ok(!found.trim().is_empty())
+    }
+
     /// `dest`'s folder, once it is checked to be inside Docent's worktrees
     /// folder and an existing worktree of `clone`.
     pub(crate) async fn checked_worktree<'a>(
