@@ -23,6 +23,7 @@ const CONFIGS = {
   // The same without the `tools` list, so a write, shell or fetch gets as far
   // as the client's permission answer.
   "lockdown-all-tools": lockdown([], undefined),
+  "lockdown-user-all-tools": lockdown(["user"], undefined),
   // Claude Code keeps its own copy of each session unless told not to.
   "lockdown-no-persist": { ...lockdown([], READ_ONLY), persistSession: false },
   // One option at a time, to see which of them does the work.
