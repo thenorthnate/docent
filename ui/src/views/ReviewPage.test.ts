@@ -318,7 +318,7 @@ describe("ReviewPage worktree", () => {
     await status.findAll("button").find((b) => b.text() === "Clone")!.trigger("click");
     await flushPromises();
 
-    const loads = ["changed_files", "viewed_files", "moved_blocks", "review_threads", "list_drafts"];
+    const loads = ["changed_files", "viewed_files", "moved_blocks", "review_threads", "reanchor_drafts", "list_drafts"];
     const opening = calls.map((c) => c.cmd).filter((cmd) => !loads.includes(cmd));
     expect(opening).toEqual(["open_pr_worktree", "clone_repo", "open_pr_worktree"]);
     expect(status.text()).toContain("Worktree ready at ccccccc");
@@ -332,7 +332,7 @@ describe("ReviewPage worktree", () => {
     ];
     core = (cmd) => {
       if (cmd === "open_pr_worktree") return answers.shift();
-      if (cmd === "viewed_files" || cmd === "list_drafts") return [];
+      if (cmd === "viewed_files" || cmd === "reanchor_drafts") return [];
       return { ...repo, local_path: "/Users/me/code/Hello-World" };
     };
     const status = await open();

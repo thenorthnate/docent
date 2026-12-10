@@ -44,6 +44,7 @@ async function mountApp(stored: Draft[], submit: { kind: string; message: string
         return { title: "Fix", author: "mona", body: null, base_sha: BASE, ci: "passing", checks: [], timeline: [], timeline_truncated: false };
       case "review_threads":
         return { threads, truncated: false };
+      case "reanchor_drafts":
       case "list_drafts":
         return drafts;
       case "submit_review":

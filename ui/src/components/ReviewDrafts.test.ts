@@ -53,7 +53,7 @@ async function mountApp(stored: Draft[] = []) {
         return { threads: [], truncated: false };
       case "moved_blocks":
         return [];
-      case "list_drafts":
+      case "reanchor_drafts":
         sent.push({ cmd, args });
         return stored;
     }
@@ -210,7 +210,7 @@ describe("Your review", () => {
     await panel().findAll("[data-testid=draft]")[1].get("[data-testid=delete-draft]").trigger("click");
     await flushPromises();
 
-    expect(sent.filter((s) => s.cmd !== "list_drafts")).toEqual([
+    expect(sent.filter((s) => s.cmd !== "reanchor_drafts")).toEqual([
       { cmd: "edit_draft", args: { id: 3, body: "First." } },
       { cmd: "delete_draft", args: { id: 4 } },
     ]);

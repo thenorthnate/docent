@@ -282,7 +282,7 @@ async function saveEdit(id: number) {
           <span
             v-if="draft.stale"
             class="shrink-0 rounded-full border border-amber-600 px-1.5 text-xs text-amber-600 dark:border-amber-400 dark:text-amber-400"
-            title="Its lines changed after you wrote it. Edit or delete it before submitting."
+            title="Its lines or file changed after you wrote it. Comment again on the new version and delete this one before submitting."
           >Stale</span>
         </div>
         <form
