@@ -11,6 +11,7 @@ mod moves;
 mod remember;
 mod review;
 mod shell_env;
+mod submit;
 mod viewed;
 mod waiting;
 mod watch;
@@ -353,6 +354,20 @@ async fn delete_draft(id: DraftId, store: State<'_, Store>) -> Result<(), Comman
     drafts::delete_draft(&store, id).await
 }
 
+/// Sends all of a PR's pending comments as one review with `review`'s
+/// verdict and summary, then drops them. Refused while any is stale; kept
+/// if the forge refuses the review.
+#[tauri::command]
+async fn submit_review(
+    pr: viewed::PullRef,
+    review: submit::ReviewInput,
+    state: State<'_, AppState>,
+    store: State<'_, Store>,
+) -> Result<(), CommandError> {
+    let accounts = state.accounts(&store).await;
+    submit::submit_review(accounts, &store, &pr, review).await
+}
+
 /// The folder in Docent's data folder that holds every PR worktree, and what
 /// working in it needs.
 async fn worktrees(
@@ -541,6 +556,7 @@ pub fn run() {
             remove_closed_worktrees,
             reveal_data_folder,
             set_file_viewed,
+            submit_review,
             unwatch_repo,
             viewed_files,
             wait_on_author,

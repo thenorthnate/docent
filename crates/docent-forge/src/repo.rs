@@ -11,7 +11,7 @@ pub struct ForgeRepo {
 }
 
 /// Why a repo could not be looked up. No message carries the token.
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[derive(Debug, Clone, thiserror::Error, PartialEq, Eq)]
 pub enum RepoError {
     #[error("{0:?} is not a repo. Enter it as owner/name, like octocat/Hello-World.")]
     InvalidName(String),
@@ -25,6 +25,17 @@ pub enum RepoError {
         repo: String,
         number: u64,
     },
+    #[error(
+        "You already have a pending review on {repo}#{number}. Submit or discard it on {host}, \
+         then try again. Your comments here are kept."
+    )]
+    PendingReview {
+        host: String,
+        repo: String,
+        number: u64,
+    },
+    #[error("{0} did not accept the review. Your comments are kept.")]
+    ReviewRejected(String),
     #[error(transparent)]
     Connect(#[from] ConnectError),
 }
@@ -37,6 +48,8 @@ impl RepoError {
             Self::NotConnected(_) => "not_connected",
             Self::NotFound { .. } => "not_found",
             Self::PullNotFound { .. } => "pull_not_found",
+            Self::PendingReview { .. } => "pending_review",
+            Self::ReviewRejected(_) => "review_rejected",
             Self::Connect(err) => err.kind(),
         }
     }

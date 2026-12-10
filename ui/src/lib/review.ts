@@ -141,3 +141,13 @@ export type Draft = {
   /** General (`null`) or a review lens, from M4. */
   kind: string | null;
 };
+
+/** A review's verdict on the PR as a whole. */
+export type ReviewEvent = "comment" | "approve" | "request_changes";
+
+/** The verdicts **Submit review** offers, in order. */
+export const REVIEW_EVENTS: { value: ReviewEvent; label: string; hint: string }[] = [
+  { value: "comment", label: "Comment", hint: "Feedback without approving." },
+  { value: "approve", label: "Approve", hint: "Approve these changes." },
+  { value: "request_changes", label: "Request changes", hint: "Feedback that must be addressed before merging." },
+];

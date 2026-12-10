@@ -1,10 +1,10 @@
 import { defineStore } from "pinia";
 import { computed, ref, shallowRef } from "vue";
 import { invoke } from "@tauri-apps/api/core";
-import { messageOf } from "@/lib/ipc";
+import { kindOf, messageOf } from "@/lib/ipc";
 import { fileTreeRows } from "@/lib/fileTree";
 import type { LineCommentRefusal } from "@/lib/commentable";
-import type { ChangedFile, Draft, DraftAnchor, MovedBlock, PullThreads, ReviewThread } from "@/lib/review";
+import type { ChangedFile, Draft, DraftAnchor, MovedBlock, PullThreads, ReviewEvent, ReviewThread } from "@/lib/review";
 import { type ViewedFile, type ViewedState, viewedState } from "@/lib/viewed";
 
 /** The PR being reviewed, and the commits its diff compares. */
@@ -109,6 +109,13 @@ export const useReviewStore = defineStore("review", () => {
     return counts;
   });
 
+  /** Some pending comment is stale, which blocks submitting. */
+  const hasStale = computed(() => (drafts.value ?? []).some((draft) => draft.stale));
+  /** A review is being submitted. */
+  const submitting = ref(false);
+  /** Why the last review was not submitted, as the core's `{ kind, message }`. */
+  const submitError = shallowRef<{ kind: string; message: string } | null>(null);
+
   /** Paths whose tick or untick is being saved. */
   const saving = new Set<string>();
 
@@ -134,6 +141,7 @@ export const useReviewStore = defineStore("review", () => {
     drafts.value = null;
     draftsError.value = null;
     target.value = null;
+    submitError.value = null;
     if (!range.value) return;
     // The ticks, moves and threads load on their own, so failing to read them still shows the files.
     void loadViewed(id, range.value);
@@ -245,6 +253,36 @@ export const useReviewStore = defineStore("review", () => {
     }
   }
 
+  /**
+   * Submits all pending comments as one review with `event` and the summary
+   * `body`, then reloads the drafts and threads. Resolves whether it was
+   * submitted; if not, the drafts are kept and `submitError` says why.
+   */
+  async function submitReview(event: ReviewEvent, body: string): Promise<boolean> {
+    const at = range.value;
+    if (!at || submitting.value || hasStale.value) return false;
+    submitting.value = true;
+    submitError.value = null;
+    /** It went out, but some drafts are still here: said under Your review, so they aren't sent twice unawares. */
+    let notCleared: string | null = null;
+    try {
+      await invoke("submit_review", { pr: prOf(at), review: { head_sha: at.head_sha, event, body } });
+    } catch (err) {
+      if (kindOf(err) === "submitted_not_cleared") {
+        notCleared = messageOf(err);
+      } else {
+        if (range.value === at) submitError.value = { kind: kindOf(err), message: messageOf(err) };
+        return false;
+      }
+    } finally {
+      submitting.value = false;
+    }
+    if (range.value !== at) return true;
+    await Promise.all([loadDrafts(latest, at), loadThreads(latest, at)]);
+    if (notCleared && range.value === at) draftsError.value = notCleared;
+    return true;
+  }
+
   /** Switches to `next`, or to nothing, forgetting the last range's files and selection. */
   async function show(next: PullRange | null) {
     range.value = next;
@@ -322,6 +360,10 @@ export const useReviewStore = defineStore("review", () => {
     saveComment,
     editDraft,
     deleteDraft,
+    hasStale,
+    submitting,
+    submitError,
+    submitReview,
     load,
     show,
     select,

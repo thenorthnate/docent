@@ -8,3 +8,11 @@ export function messageOf(err: unknown): string {
   }
   return String(err);
 }
+
+/** The `kind` of a failed Tauri command's error, or `""` when it has none. */
+export function kindOf(err: unknown): string {
+  if (typeof err === "object" && err !== null && "kind" in err) {
+    return String(err.kind);
+  }
+  return "";
+}
