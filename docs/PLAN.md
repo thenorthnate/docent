@@ -287,7 +287,7 @@ Otherwise lenses are on demand. Each lens uses one session per PR on the whole d
 
 **Customizing lenses**: see 5.12.
 
-**Usage display**: per-lens usage is shown where the agent reports it, through a per-agent adapter: ACP `usage_update` where the agent sends it (claude-agent-acp), and `_meta` plus the `_kiro.dev/metadata` notification for Kiro, which sends no `usage_update` ([M0.5](spikes/work-laptop-proof.md)).
+**Usage display**: per-lens usage is shown where the agent reports it, through a per-agent adapter: for claude-agent-acp, cost and context size from ACP `usage_update` and tokens from the `session/prompt` response ([shape](spikes/claude-lockdown.md#usage_update)), and `_meta` plus the `_kiro.dev/metadata` notification for Kiro, which sends no `usage_update` ([M0.5](spikes/work-laptop-proof.md)).
 
 ### 5.6 Trust and agent safety (M2)
 
@@ -310,7 +310,7 @@ Fork PRs always need **Trust this PR**, even in a trusted repo, and that resets 
 **What trust means**: ACP permission requests are optional for agents, and not advertising `fs/write_text_file` doesn't stop an agent's built-in tools. So read-only is **best-effort**, not guaranteed, and the Trust dialog says so plainly. Controls:
 
 - **Kiro**: a restricted custom agent with a tool allowlist, always selected by name (`--agent`). M0.5 showed that Kiro applies no workspace trust under ACP: a repo's `.kiro/agents/kiro_default.json` replaces the default agent, and its hooks and MCP servers run at spawn ([write-up](spikes/work-laptop-proof.md)). So Docent never lets Kiro fall back to a default agent: a run where the named agent didn't load (`_kiro.dev/agent/not_found`) fails and is shown as an error. Whether a workspace agent can shadow Docent's named agent is still open (`OPEN-QUESTIONS.md`).
-- **Claude Code**: `settingSources: []` (or `["user"]` in Inherit mode, never `"project"`), a restricted `tools` list, `strictMcpConfig`, `disableAllHooks`, and an explicit `session/set_mode`.
+- **Claude Code**: options passed in `session/new` under `_meta.claudeCode.options`, proven together in the [lockdown spike](spikes/claude-lockdown.md): `settingSources: []` (or `["user"]` in Inherit mode, never `"project"` or `"local"`), `tools: ["Read", "Grep", "Glob"]`, `strictMcpConfig: true`, `settings: { disableAllHooks: true }`, `allowDangerouslySkipPermissions: false` and `persistSession: false` (otherwise Claude Code keeps its own transcript, which Clear all would miss). Then `session/set_mode` with `default` before the first prompt, because sessions start in `auto`, where Claude approves actions itself. Without the lockdown, `session/new` alone runs the repo's hooks, MCP servers and `apiKeyHelper`, so the trust gate comes before the adapter starts. The `tools` list is required: Claude Code runs read-only shell commands and fetches some documentation sites without asking, so denying permission requests doesn't stop them. `Read` also covers files outside the worktree; it asks first, and Docent denies.
 - **All agents**: forge tokens stripped from the environment at spawn; Docent denies any permission request outside the policy.
 - **MCP tools**: denied unless on the profile's allowlist, including any new tools a server adds later. Lens sessions get Jira **read** tools only (get, search), so injected content can't write to Jira.
 - A full OS sandbox around the agent process is decided at M8, before public release.
@@ -318,7 +318,7 @@ Fork PRs always need **Trust this PR**, even in a trusted repo, and that resets 
 
 **Permission modes** (per agent profile):
 
-- **Docent-managed** (default): Docent turns its capability toggles into agent-specific config (a Kiro agent tool allowlist, Claude `allowedTools`) and answers ACP permission requests against them. Toggles: file writes (verify worktree only), shell commands (the repo's verify allowlist, see 5.15), web search, web fetch. Web search and fetch are **off** by default, because prompt injection plus web access is a way to send code out.
+- **Docent-managed** (default): Docent turns its capability toggles into agent-specific config (a Kiro agent tool allowlist, Claude `allowedTools`) and answers ACP permission requests against them. Toggles: file writes (verify worktree only), shell commands (the repo's verify allowlist, see 5.15), web search, web fetch. Web search and fetch are **off** by default, because prompt injection plus web access is a way to send code out. For Claude Code, turning on shell or web fetch also lets through the commands and sites it approves without asking ([spike](spikes/claude-lockdown.md)), which Docent's permission answers can't refuse.
 - **Inherit harness settings**: Docent uses your **user-level** agent settings, never the repo's, and only denies requests that fall outside the verify worktree. The UI warns that anything your harness auto-allows never reaches Docent, so Docent can't limit it.
 
 ACP gives Docent no way to read an agent's settings; Inherit mode works by not overriding them.
@@ -549,6 +549,7 @@ Each milestone is a set of short-lived branches off `main`.
 | Kiro can't be run over ACP at work | M0.5 gate, `AgentBackend` interface, waiver request |
 | Agents ignore the read-only policy | Trust gate, restricted agent configs, stripped tokens, plain wording in the Trust dialog, OS sandbox decision at M8 |
 | Kiro loads hostile workspace config under ACP (**confirmed in M0.5**: repo agents, hooks, steering and `AGENTS.md` all take effect) | Never start an agent before trust; always name Docent's agent and fail if it doesn't load; open questions on v3 engine, `KIRO_HOME` and named-agent shadowing |
+| Claude Code runs a repo's hooks, MCP servers and `apiKeyHelper` when a session opens (**confirmed in the [lockdown spike](spikes/claude-lockdown.md)**) | Never start the adapter before trust; the full lockdown in 5.6 on every session; repeat the hostile-repo check when the adapter is upgraded |
 | Prompt injection writes to Jira | Read-only tool allowlist in lens sessions, separate approved session for writes |
 | ACP agents differ in capabilities and output quality | Schema validation with retry, per-agent quirk flags in profiles, mock-agent tests |
 | Agent cost and latency on big PRs | Auto-run limits, interdiff re-runs, cache, cancel |
