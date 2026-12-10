@@ -68,7 +68,7 @@ pub async fn submit_review(
     if drafts.iter().any(|draft| draft.head_sha != review.head_sha) {
         return Err(refused(
             "drafts_out_of_date",
-            "Some comments were written on an older commit of this pull request. Reopen it, then submit.",
+            "Some comments were written on an older commit of this pull request. Delete them and write them again, then submit.",
         ));
     }
     let comments = drafts

@@ -1,21 +1,34 @@
-//! Submitting a review: a query for the PR's ID and whether you already have
-//! a pending review on it, then one `addPullRequestReview` mutation. GraphQL,
-//! because REST's create-review can't carry file comments.
+//! Submitting a review over GraphQL: a query for the PR's ID and whether you
+//! already have a pending review on it, then the review.
+//!
+//! `addPullRequestReview` sends a review of line comments in one step, but it
+//! can't carry file comments, and neither can REST. Only
+//! `addPullRequestReviewThread` takes those, on a pending review. So a review
+//! with any is started as pending, filled, then submitted.
 
-use serde::Deserialize;
-use serde::de::IgnoredAny;
+use serde::de::{DeserializeOwned, IgnoredAny};
+use serde::{Deserialize, Serialize};
 
 use super::overview::query_pull;
 use super::{ApiError, RepoName, graphql_base, post};
-use crate::{CommentPlace, DiffSide, Host, NewReview, ReviewEvent, Token};
+use crate::{CommentPlace, DiffSide, Host, NewReview, NewReviewComment, ReviewEvent, Token};
 
 /// GitHub shows a pending review to its author only, so any here is yours.
 const PULL_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { \
     repository(owner: $owner, name: $name) { pullRequest(number: $number) { \
     id reviews(states: PENDING) { totalCount } } } }";
 
-const MUTATION: &str = "mutation($input: AddPullRequestReviewInput!) { \
+const ADD_REVIEW: &str = "mutation($input: AddPullRequestReviewInput!) { \
     addPullRequestReview(input: $input) { pullRequestReview { id } } }";
+
+const ADD_THREAD: &str = "mutation($input: AddPullRequestReviewThreadInput!) { \
+    addPullRequestReviewThread(input: $input) { thread { id } } }";
+
+const SUBMIT_REVIEW: &str = "mutation($input: SubmitPullRequestReviewInput!) { \
+    submitPullRequestReview(input: $input) { pullRequestReview { id } } }";
+
+const DELETE_REVIEW: &str = "mutation($input: DeletePullRequestReviewInput!) { \
+    deletePullRequestReview(input: $input) { pullRequestReview { id } } }";
 
 /// How GitHub took a review.
 pub(crate) enum Submitted {
@@ -38,65 +51,122 @@ struct Count {
     total_count: u64,
 }
 
-#[derive(serde::Serialize)]
-struct Request<'a> {
+#[derive(Serialize)]
+struct Request<'a, I> {
     query: &'static str,
-    variables: Variables<'a>,
+    variables: Variables<'a, I>,
 }
 
-#[derive(serde::Serialize)]
-struct Variables<'a> {
-    input: Input<'a>,
+#[derive(Serialize)]
+struct Variables<'a, I> {
+    input: &'a I,
 }
 
-#[derive(serde::Serialize)]
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Input<'a> {
+struct AddReview<'a> {
     pull_request_id: &'a str,
     #[serde(rename = "commitOID")]
     commit_oid: &'a str,
-    event: &'static str,
+    /// Without one, the review stays pending.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    event: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     body: Option<&'a str>,
-    threads: Vec<Thread<'a>>,
+    threads: Vec<LineThread<'a>>,
 }
 
-/// A `DraftPullRequestReviewThread`. A line thread leaves out `subjectType`,
-/// which GitHub Enterprise versions older than file comments don't know.
-#[derive(serde::Serialize)]
+/// A `DraftPullRequestReviewThread`, which is always on lines.
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Thread<'a> {
+struct LineThread<'a> {
     path: &'a str,
     body: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    side: Option<&'static str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    line: Option<u64>,
+    side: &'static str,
+    line: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     start_side: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     start_line: Option<u64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AddFileThread<'a> {
+    pull_request_review_id: &'a str,
+    path: &'a str,
+    body: &'a str,
+    subject_type: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SubmitReview<'a> {
+    pull_request_review_id: &'a str,
+    event: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    subject_type: Option<&'static str>,
+    body: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DeleteReview<'a> {
+    pull_request_review_id: &'a str,
 }
 
 #[derive(Deserialize)]
-struct Response {
-    data: Option<Data>,
+#[serde(bound = "P: DeserializeOwned")]
+struct Response<P> {
+    data: Option<Data<P>>,
     #[serde(default)]
     errors: Vec<GraphqlError>,
 }
 
+/// The one mutation's payload, whichever it was.
+#[derive(Deserialize)]
+#[serde(bound = "P: DeserializeOwned")]
+struct Data<P> {
+    #[serde(
+        alias = "addPullRequestReview",
+        alias = "addPullRequestReviewThread",
+        alias = "submitPullRequestReview",
+        alias = "deletePullRequestReview"
+    )]
+    payload: Option<P>,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Data {
-    add_pull_request_review: Option<IgnoredAny>,
+struct ReviewPayload {
+    pull_request_review: Option<Node>,
+}
+
+#[derive(Deserialize)]
+struct ThreadPayload {
+    thread: Option<IgnoredAny>,
+}
+
+#[derive(Deserialize)]
+struct Node {
+    id: String,
 }
 
 #[derive(Deserialize)]
 struct GraphqlError {
     #[serde(default)]
     message: String,
+}
+
+/// Why a step of the review failed.
+enum Failure {
+    Refused(Submitted),
+    Api(ApiError),
+}
+
+impl From<ApiError> for Failure {
+    fn from(err: ApiError) -> Self {
+        Self::Api(err)
+    }
 }
 
 fn event_name(event: ReviewEvent) -> &'static str {
@@ -107,35 +177,128 @@ fn event_name(event: ReviewEvent) -> &'static str {
     }
 }
 
-fn side_name(side: DiffSide) -> &'static str {
-    match side {
+/// The comment as a thread on its lines, or `None` for one on the file.
+fn line_thread(comment: &NewReviewComment) -> Option<LineThread<'_>> {
+    let CommentPlace::Lines { side, start, end } = comment.place else {
+        return None;
+    };
+    let side = match side {
         DiffSide::Left => "LEFT",
         DiffSide::Right => "RIGHT",
-    }
+    };
+    let range = start != end;
+    Some(LineThread {
+        path: &comment.path,
+        body: &comment.body,
+        side,
+        line: end,
+        start_side: range.then_some(side),
+        start_line: range.then_some(start),
+    })
 }
 
-fn thread<'a>(path: &'a str, body: &'a str, place: CommentPlace) -> Thread<'a> {
-    let mut thread = Thread {
-        path,
-        body,
-        side: None,
-        line: None,
-        start_side: None,
-        start_line: None,
-        subject_type: None,
-    };
-    match place {
-        CommentPlace::File => thread.subject_type = Some("FILE"),
-        CommentPlace::Lines { side, start, end } => {
-            thread.side = Some(side_name(side));
-            thread.line = Some(end);
-            if start != end {
-                thread.start_side = Some(side_name(side));
-                thread.start_line = Some(start);
+/// One host's GraphQL endpoint, for sending mutations.
+struct Api<'a> {
+    host: &'a Host,
+    api_base: &'a str,
+    token: &'a Token,
+}
+
+impl Api<'_> {
+    /// Runs the `query` mutation on `input`. One GitHub answers with errors
+    /// or nothing was refused; its message is only matched, never passed on.
+    async fn mutate<P: DeserializeOwned>(
+        &self,
+        query: &'static str,
+        input: &impl Serialize,
+    ) -> Result<P, Failure> {
+        let request = Request {
+            query,
+            variables: Variables { input },
+        };
+        let base = graphql_base(self.api_base);
+        let response: Response<P> = post(self.host, base, self.token, "/graphql", &request).await?;
+        if response.errors.is_empty()
+            && let Some(payload) = response.data.and_then(|data| data.payload)
+        {
+            return Ok(payload);
+        }
+        // One started on the web since the check.
+        let pending = response
+            .errors
+            .iter()
+            .any(|err| err.message.to_ascii_lowercase().contains("pending review"));
+        Err(Failure::Refused(if pending {
+            Submitted::PendingReview
+        } else {
+            Submitted::Rejected
+        }))
+    }
+
+    /// Adds a review, and returns its ID.
+    async fn add_review(&self, review: &AddReview<'_>) -> Result<String, Failure> {
+        let added: ReviewPayload = self.mutate(ADD_REVIEW, review).await?;
+        added
+            .pull_request_review
+            .map(|review| review.id)
+            .ok_or(Failure::Refused(Submitted::Rejected))
+    }
+
+    /// Adds `review`'s file comments to your pending review `id`, then
+    /// submits it.
+    async fn finish(&self, id: &str, review: &NewReview) -> Result<(), Failure> {
+        let on_files = review
+            .comments
+            .iter()
+            .filter(|comment| comment.place == CommentPlace::File);
+        for comment in on_files {
+            let thread = AddFileThread {
+                pull_request_review_id: id,
+                path: &comment.path,
+                body: &comment.body,
+                subject_type: "FILE",
+            };
+            let added: ThreadPayload = self.mutate(ADD_THREAD, &thread).await?;
+            if added.thread.is_none() {
+                return Err(Failure::Refused(Submitted::Rejected));
             }
         }
+        let submit = SubmitReview {
+            pull_request_review_id: id,
+            event: event_name(review.event),
+            body: review.body.as_deref(),
+        };
+        let _: ReviewPayload = self.mutate(SUBMIT_REVIEW, &submit).await?;
+        Ok(())
     }
-    thread
+
+    async fn submit(&self, pull: &str, review: &NewReview) -> Result<(), Failure> {
+        let threads: Vec<_> = review.comments.iter().filter_map(line_thread).collect();
+        let at_once = threads.len() == review.comments.len();
+        let id = self
+            .add_review(&AddReview {
+                pull_request_id: pull,
+                commit_oid: &review.commit_sha,
+                event: at_once.then_some(event_name(review.event)),
+                body: review.body.as_deref().filter(|_| at_once),
+                threads,
+            })
+            .await?;
+        if at_once {
+            return Ok(());
+        }
+        let finished = self.finish(&id, review).await;
+        if finished.is_err() {
+            // Left there, it would block the next try. GitHub only deletes a
+            // pending review, so one that did go out is safe, and if this
+            // fails too, the next try says there is a pending review.
+            let delete = DeleteReview {
+                pull_request_review_id: &id,
+            };
+            let _ = self.mutate::<IgnoredAny>(DELETE_REVIEW, &delete).await;
+        }
+        finished
+    }
 }
 
 /// Submits `review` on PR `number` in `repo`. Nothing is sent if you already
@@ -152,39 +315,14 @@ pub(crate) async fn submit_review(
     if pull.reviews.total_count > 0 {
         return Ok(Submitted::PendingReview);
     }
-    let request = Request {
-        query: MUTATION,
-        variables: Variables {
-            input: Input {
-                pull_request_id: &pull.id,
-                commit_oid: &review.commit_sha,
-                event: event_name(review.event),
-                body: review.body.as_deref(),
-                threads: review
-                    .comments
-                    .iter()
-                    .map(|comment| thread(&comment.path, &comment.body, comment.place))
-                    .collect(),
-            },
-        },
+    let api = Api {
+        host,
+        api_base,
+        token,
     };
-    let response: Response =
-        post(host, graphql_base(api_base), token, "/graphql", &request).await?;
-    let added = response
-        .data
-        .is_some_and(|data| data.add_pull_request_review.is_some());
-    if added && response.errors.is_empty() {
-        return Ok(Submitted::Accepted);
+    match api.submit(&pull.id, review).await {
+        Ok(()) => Ok(Submitted::Accepted),
+        Err(Failure::Refused(refused)) => Ok(refused),
+        Err(Failure::Api(err)) => Err(err),
     }
-    // One started on the web since the check. The message is only matched,
-    // never shown.
-    let pending = response
-        .errors
-        .iter()
-        .any(|err| err.message.to_ascii_lowercase().contains("pending review"));
-    Ok(if pending {
-        Submitted::PendingReview
-    } else {
-        Submitted::Rejected
-    })
 }
