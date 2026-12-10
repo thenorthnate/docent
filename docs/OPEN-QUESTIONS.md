@@ -280,3 +280,13 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | When ticks are dropped | With the PR's worktree record, once the PR closes or merges |
 | Moving on | Ticking the current file selects the next unviewed file below it in the tree, wrapping round to the top. Ticking another file leaves the selection alone |
 | Look-alike names | Ticks are keyed by path, so two names that aren't UTF-8 and read the same share one tick. Ticking one shows the other as changed since viewed. Rare enough to leave |
+
+### Added while reusing a recent inbox load (#118)
+
+| Topic | Decision |
+|---|---|
+| How long a load is reused | 60 seconds from when it started, kept in memory only. This replaces "refreshed when you open the inbox", which hit GitHub's 30 searches a minute after opening and closing 4–5 PRs |
+| Refresh | Always loads, with no minimum wait. The button is disabled while a load runs |
+| A load that failed | Reused like any other, showing its error, since asking again at once would add to a rate limit. Refresh retries |
+| What makes a load out of date early | Submitting a review and connecting a host: the next visit loads. Moving a PR by hand and watching or unwatching a repo load at once, as before |
+| Closed PRs' worktrees | Checked with each load, so not when one is reused |
