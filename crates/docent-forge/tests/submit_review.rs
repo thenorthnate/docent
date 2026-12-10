@@ -1,5 +1,6 @@
 //! Submitting a PR's pending comments as one review, against a mock GitHub
-//! API: a query for the PR's ID, then one `addPullRequestReview` mutation.
+//! API: a query for the PR's ID, then one `addPullRequestReview` mutation, or
+//! with file comments a pending review that is filled and then submitted.
 #![cfg(unix)]
 
 mod common;
@@ -43,12 +44,17 @@ fn pull(pending: u64) -> ResponseTemplate {
     )
 }
 
-/// The mutation answers with `response`, whatever its input.
+/// `addPullRequestReview` answers with `response`, whatever its input.
 async fn mutation_answers(server: &MockServer, response: ResponseTemplate) {
+    named_mutation_answers(server, "addPullRequestReview", response).await;
+}
+
+/// The mutation called `name` answers with `response`, whatever its input.
+async fn named_mutation_answers(server: &MockServer, name: &str, response: ResponseTemplate) {
     Mock::given(method("POST"))
         .and(path("/graphql"))
         .and(header("authorization", format!("Bearer {TOKEN}").as_str()))
-        .and(body_string_contains("addPullRequestReview"))
+        .and(body_string_contains(format!("{name}(")))
         .respond_with(response)
         .mount(server)
         .await;
@@ -84,6 +90,19 @@ fn review(event: ReviewEvent, body: Option<&str>, comments: Vec<NewReviewComment
     }
 }
 
+/// One line comment and one file comment.
+fn line_and_file() -> Vec<NewReviewComment> {
+    let line = CommentPlace::Lines {
+        side: DiffSide::Right,
+        start: 4,
+        end: 4,
+    };
+    vec![
+        comment("src/greet.rs", "Rename this.", line),
+        comment("README.md", "Split this file.", CommentPlace::File),
+    ]
+}
+
 async fn submit(server: &MockServer, review: &NewReview) -> Result<(), RepoError> {
     let hello_world = RepoName::parse("octocat/Hello-World").unwrap();
     connected(server)
@@ -92,8 +111,8 @@ async fn submit(server: &MockServer, review: &NewReview) -> Result<(), RepoError
         .await
 }
 
-/// The `input` of every mutation the server received.
-async fn mutations_sent(server: &MockServer) -> Vec<serde_json::Value> {
+/// Every mutation the server received, in order: its name and `input`.
+async fn named_mutations_sent(server: &MockServer) -> Vec<(String, serde_json::Value)> {
     server
         .received_requests()
         .await
@@ -101,18 +120,49 @@ async fn mutations_sent(server: &MockServer) -> Vec<serde_json::Value> {
         .iter()
         .filter(|request| request.url.path() == "/graphql")
         .map(|request| serde_json::from_slice::<serde_json::Value>(&request.body).unwrap())
-        .filter(|body| {
-            body["query"]
-                .as_str()
-                .unwrap()
-                .contains("addPullRequestReview")
+        .filter_map(|body| {
+            let query = body["query"].as_str().unwrap();
+            let (_, selected) = query.strip_prefix("mutation")?.split_once('{')?;
+            let name = selected.trim().split('(').next()?.to_string();
+            Some((name, body["variables"]["input"].clone()))
         })
-        .map(|body| body["variables"]["input"].clone())
         .collect()
 }
 
+/// The `input` of every mutation the server received.
+async fn mutations_sent(server: &MockServer) -> Vec<serde_json::Value> {
+    let sent = named_mutations_sent(server).await;
+    sent.into_iter().map(|(_, input)| input).collect()
+}
+
+/// The last steps of a review with file comments answer with success, except
+/// `failing`, which GitHub refuses.
+async fn pending_review_steps_answer(server: &MockServer, failing: Option<&str>) {
+    for (name, payload) in [
+        (
+            "addPullRequestReviewThread",
+            serde_json::json!({ "thread": { "id": "PRRT_1" } }),
+        ),
+        (
+            "submitPullRequestReview",
+            serde_json::json!({ "pullRequestReview": { "id": "PRR_1" } }),
+        ),
+        (
+            "deletePullRequestReview",
+            serde_json::json!({ "pullRequestReview": { "id": "PRR_1" } }),
+        ),
+    ] {
+        let response = if failing == Some(name) {
+            serde_json::json!({ "data": { name: null }, "errors": [{ "message": "No." }] })
+        } else {
+            serde_json::json!({ "data": { name: payload } })
+        };
+        named_mutation_answers(server, name, ok(response)).await;
+    }
+}
+
 #[tokio::test]
-async fn every_comment_goes_out_in_one_review() {
+async fn every_line_comment_goes_out_in_one_mutation() {
     let api = github_for(TOKEN, "octocat").await;
     pull_answers(&api, pull(0)).await;
     mutation_answers(&api, accepted()).await;
@@ -135,7 +185,6 @@ async fn every_comment_goes_out_in_one_review() {
                 end: 5,
             },
         ),
-        comment("README.md", "Whole file looks good.", CommentPlace::File),
     ];
 
     submit(
@@ -156,10 +205,87 @@ async fn every_comment_goes_out_in_one_review() {
                 { "path": "src/greet.rs", "body": "Rename this.", "side": "RIGHT", "line": 4 },
                 { "path": "src/old.rs", "body": "Why remove these?", "side": "LEFT", "line": 5,
                   "startSide": "LEFT", "startLine": 2 },
-                { "path": "README.md", "body": "Whole file looks good.", "subjectType": "FILE" },
             ],
         })]
     );
+}
+
+/// `addPullRequestReview` can't carry file comments: its threads have no
+/// `subjectType`, which only `addPullRequestReviewThread` takes.
+#[tokio::test]
+async fn file_comments_join_a_pending_review_that_is_then_submitted() {
+    let api = github_for(TOKEN, "octocat").await;
+    pull_answers(&api, pull(0)).await;
+    mutation_answers(&api, accepted()).await;
+    pending_review_steps_answer(&api, None).await;
+
+    submit(
+        &api,
+        &review(ReviewEvent::Approve, Some("Nice."), line_and_file()),
+    )
+    .await
+    .expect("submits");
+
+    let step = |name: &str, input| (name.to_string(), input);
+    assert_eq!(
+        named_mutations_sent(&api).await,
+        vec![
+            // No event, so GitHub keeps it pending.
+            step(
+                "addPullRequestReview",
+                serde_json::json!({
+                    "pullRequestId": PR_ID,
+                    "commitOID": HEAD,
+                    "threads": [
+                        { "path": "src/greet.rs", "body": "Rename this.", "side": "RIGHT", "line": 4 },
+                    ],
+                })
+            ),
+            step(
+                "addPullRequestReviewThread",
+                serde_json::json!({
+                    "pullRequestReviewId": "PRR_1",
+                    "path": "README.md",
+                    "body": "Split this file.",
+                    "subjectType": "FILE",
+                })
+            ),
+            step(
+                "submitPullRequestReview",
+                serde_json::json!({
+                    "pullRequestReviewId": "PRR_1",
+                    "event": "APPROVE",
+                    "body": "Nice.",
+                })
+            ),
+        ]
+    );
+}
+
+/// Left there, it would block the next try as a pending review on the web.
+#[tokio::test]
+async fn a_refused_step_deletes_the_pending_review_it_started() {
+    for failing in ["addPullRequestReviewThread", "submitPullRequestReview"] {
+        let api = github_for(TOKEN, "octocat").await;
+        pull_answers(&api, pull(0)).await;
+        mutation_answers(&api, accepted()).await;
+        pending_review_steps_answer(&api, Some(failing)).await;
+
+        let err = submit(&api, &review(ReviewEvent::Comment, None, line_and_file()))
+            .await
+            .unwrap_err();
+
+        assert_eq!(err.kind(), "review_rejected", "{failing}");
+        let sent = named_mutations_sent(&api).await;
+        assert_eq!(
+            sent.last(),
+            Some(&(
+                "deletePullRequestReview".to_string(),
+                serde_json::json!({ "pullRequestReviewId": "PRR_1" })
+            )),
+            "{failing}"
+        );
+    }
 }
 
 #[tokio::test]
