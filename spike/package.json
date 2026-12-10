@@ -1,0 +1,11 @@
+{
+  "name": "docent-spike-claude-lockdown",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@agentclientprotocol/claude-agent-acp": "0.115.1"
+  }
+}
