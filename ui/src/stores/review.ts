@@ -277,9 +277,10 @@ export const useReviewStore = defineStore("review", () => {
       }
     } finally {
       submitting.value = false;
+      // The PR now waits on its author. Even after a failure: the review may
+      // have gone out, if only the forge's answer was lost.
+      useInboxStore().markStale();
     }
-    // The PR now waits on its author.
-    useInboxStore().markStale();
     if (range.value !== at) return true;
     await Promise.all([loadDrafts(latest, at), loadThreads(latest, at)]);
     if (notCleared && range.value === at) draftsError.value = notCleared;

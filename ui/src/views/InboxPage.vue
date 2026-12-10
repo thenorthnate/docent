@@ -8,10 +8,10 @@ import { pullKey } from "@/lib/pull";
 import { useInboxStore, type PullSummary } from "@/stores/inbox";
 
 const router = useRouter();
-const { selectedSection, selectedPull } = storeToRefs(useInboxStore());
+const { selectedSection, selectedPullKey } = storeToRefs(useInboxStore());
 /** The rows of the section the list shows. */
 const pulls = computed(() => selectedSection.value.pulls);
-const selectedIndex = computed(() => pulls.value.findIndex((pr) => pullKey(pr) === selectedPull.value));
+const selectedIndex = computed(() => pulls.value.findIndex((pr) => pullKey(pr) === selectedPullKey.value));
 /** The selected PR, or `null` once a reload no longer lists it. */
 const selected = computed(() => pulls.value[selectedIndex.value] ?? null);
 
@@ -20,7 +20,7 @@ function move(step: number) {
   if (!pulls.value.length) return;
   const at = selectedIndex.value;
   const next = at === -1 ? 0 : Math.min(Math.max(at + step, 0), pulls.value.length - 1);
-  selectedPull.value = pullKey(pulls.value[next]);
+  selectedPullKey.value = pullKey(pulls.value[next]);
 }
 
 function open(pr: PullSummary) {
@@ -61,7 +61,7 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
         Inbox
       </h1>
       <InboxList
-        v-model:selected-pull="selectedPull"
+        v-model:selected-pull="selectedPullKey"
         @open="open"
       />
     </div>

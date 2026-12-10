@@ -76,7 +76,7 @@ export const useInboxStore = defineStore("inbox", () => {
   const sections = ref(Object.fromEntries(SECTIONS.map((s) => [s, sectionState()])) as Record<Section, SectionState>);
   const selected = ref<Section>("review_requested");
   /** The selected PR's key, from `pullKey`; `null` when none is. Kept here so it survives leaving the inbox. */
-  const selectedPull = ref<string | null>(null);
+  const selectedPullKey = ref<string | null>(null);
   const loading = ref(false);
   /** Whether any repo is watched; `null` until the first load. */
   const hasWatchedRepos = ref<boolean | null>(null);
@@ -141,12 +141,15 @@ export const useInboxStore = defineStore("inbox", () => {
   }
 
   /**
-   * Loads unless the last load is recent or still running, so going to a PR and back doesn't
-   * repeat every search: GitHub allows 30 a minute. A load that failed counts
-   * too, since asking again straight away would only add to a rate limit.
+   * Loads unless the last load is recent or still running, so going to a PR
+   * and back doesn't repeat every search: GitHub allows 30 a minute. A load
+   * that failed counts too, since asking again straight away would only add to
+   * a rate limit.
    */
   async function loadIfStale() {
-    if (startedAt !== null && (loading.value || Date.now() - startedAt < REUSE_FOR)) return;
+    // `Math.abs`, so a clock set back doesn't keep a load for longer.
+    const isRecent = (at: number) => Math.abs(Date.now() - at) < REUSE_FOR;
+    if (startedAt !== null && (loading.value || isRecent(startedAt))) return;
     await load();
   }
 
@@ -188,7 +191,7 @@ export const useInboxStore = defineStore("inbox", () => {
     sections,
     selected,
     selectedSection,
-    selectedPull,
+    selectedPullKey,
     hasWatchedRepos,
     loading,
     moveError,

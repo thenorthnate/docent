@@ -28,6 +28,8 @@ function pull(number: number, title: string): PullSummary {
 type Fake = {
   /** Searches don't answer until this does. */
   hold?: Promise<void>;
+  /** What every search fails with. */
+  searchFails?: string;
   connectFails?: boolean;
   /** What submitting a review fails with. */
   submitFails?: { kind: string; message: string };
@@ -37,7 +39,7 @@ type Fake = {
  * The app at the inbox, over a fake core listing `listed`, which the test can
  * change, under Review requested.
  */
-async function mountApp({ hold, connectFails, submitFails }: Fake = {}) {
+async function mountApp({ hold, searchFails, connectFails, submitFails }: Fake = {}) {
   const listed = [pull(1347, "Fix the greeting"), pull(7, "Sharpen the knife")];
   const calls: string[] = [];
   mockIPC((cmd, args) => {
@@ -46,6 +48,7 @@ async function mountApp({ hold, connectFails, submitFails }: Fake = {}) {
       case "list_watched_repos":
         return [{ id: 1, host: "github.com", owner: "octocat", name: "Hello-World", default_branch: "main", local_path: null }];
       case "list_sections":
+        if (searchFails) throw searchFails;
         return Promise.resolve(hold).then(() =>
           (args as { sections: Section[] }).sections.map((section) => ({
             pulls: section === "review_requested" ? [...listed] : [],
@@ -206,7 +209,9 @@ describe("coming back to the inbox", () => {
   it.each([
     ["submitting a review", undefined],
     ["submitting one whose drafts weren't cleared", { kind: "submitted_not_cleared", message: "disk full" }],
-  ])("searches again after %s, which moves the PR", async (_case, submitFails) => {
+    // It may have gone out all the same, if only GitHub's answer was lost.
+    ["a submit that failed", { kind: "network", message: "timed out" }],
+  ])("searches again after %s", async (_case, submitFails) => {
     const { wrapper, listed, go, rows } = await mountApp({ submitFails });
     await go(REVIEW);
     await submitReview(wrapper);
@@ -215,18 +220,6 @@ describe("coming back to the inbox", () => {
     await go("/inbox");
 
     expect(rows()).toEqual(["Fix the greeting"]);
-  });
-
-  it("doesn't search again after a review that wasn't submitted", async () => {
-    const { wrapper, go, count } = await mountApp({ submitFails: { kind: "pending_review", message: "Already pending." } });
-    const searches = count("list_sections");
-    await go(REVIEW);
-    await submitReview(wrapper);
-    expect(count("submit_review")).toBe(1);
-
-    await go("/inbox");
-
-    expect(count("list_sections")).toBe(searches);
   });
 
   // A host can connect but fail to be saved, so a failure counts too.
@@ -244,5 +237,38 @@ describe("coming back to the inbox", () => {
     await go("/inbox");
 
     expect(rows()).toContain("From the new host");
+  });
+
+  it("searches again when a load still running is already out of date", async () => {
+    const { wrapper, go, count } = await mountApp({ hold: new Promise(() => {}) });
+    const searches = count("list_sections");
+    await go(REVIEW);
+    await submitReview(wrapper);
+
+    await go("/inbox");
+
+    expect(count("list_sections")).toBe(searches * 2);
+  });
+
+  it("reuses a load that failed, still showing why, so it doesn't add to a rate limit", async () => {
+    const { wrapper, go, count } = await mountApp({ searchFails: "GitHub answered 403." });
+    const searches = count("list_sections");
+
+    await go(REVIEW);
+    await go("/inbox");
+
+    expect(count("list_sections")).toBe(searches);
+    expect(wrapper.get("[role=alert]").text()).toContain("GitHub answered 403.");
+  });
+
+  it("searches again when the clock was set back, rather than waiting for it to catch up", async () => {
+    const { go, count } = await mountApp();
+    const searches = count("list_sections");
+
+    await go(REVIEW);
+    wait(-3600);
+    await go("/inbox");
+
+    expect(count("list_sections")).toBe(searches * 2);
   });
 });
