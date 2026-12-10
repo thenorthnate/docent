@@ -68,10 +68,15 @@ function sectionState(answer: Partial<SectionState> = {}): SectionState {
   return { pulls: [], failures: [], incomplete: [], error: null, loaded: false, ...answer };
 }
 
-/** The inbox's sections, and which one the list shows. */
+/** How long a load's answers are reused when the inbox is opened again, in ms. */
+const REUSE_FOR = 60_000;
+
+/** The inbox's sections, which one the list shows, and the row selected in it. */
 export const useInboxStore = defineStore("inbox", () => {
   const sections = ref(Object.fromEntries(SECTIONS.map((s) => [s, sectionState()])) as Record<Section, SectionState>);
   const selected = ref<Section>("review_requested");
+  /** The selected PR's key, from `pullKey`; `null` when none is. Kept here so it survives leaving the inbox. */
+  const selectedPull = ref<string | null>(null);
   const loading = ref(false);
   /** Whether any repo is watched; `null` until the first load. */
   const hasWatchedRepos = ref<boolean | null>(null);
@@ -83,6 +88,8 @@ export const useInboxStore = defineStore("inbox", () => {
 
   /** Counts loads, so only the latest one started may write its answer. */
   let latest = 0;
+  /** When the last load started, as `Date.now()`; `null` before the first. */
+  let startedAt: number | null = null;
 
   /**
    * Reads the watched repos, then, if there are any, every section at once,
@@ -98,6 +105,7 @@ export const useInboxStore = defineStore("inbox", () => {
     const write = (section: Section, answer: Partial<SectionState>) => {
       if (isLatest()) sections.value[section] = sectionState({ ...answer, loaded: true });
     };
+    startedAt = Date.now();
     loading.value = true;
     // Clears out the worktrees of PRs that closed or merged, in the
     // background: the inbox never waits on it, and a failure only means it
@@ -130,6 +138,16 @@ export const useInboxStore = defineStore("inbox", () => {
     } finally {
       if (isLatest()) loading.value = false;
     }
+  }
+
+  /**
+   * Loads unless the last load is recent, so going to a PR and back doesn't
+   * repeat every search: GitHub allows 30 a minute. A load that failed counts
+   * too, since asking again straight away would only add to a rate limit.
+   */
+  async function loadIfStale() {
+    if (startedAt !== null && Date.now() - startedAt < REUSE_FOR) return;
+    await load();
   }
 
   function select(section: Section) {
@@ -165,10 +183,12 @@ export const useInboxStore = defineStore("inbox", () => {
     sections,
     selected,
     selectedSection,
+    selectedPull,
     hasWatchedRepos,
     loading,
     moveError,
     load,
+    loadIfStale,
     select,
     waitOnAuthor,
     backToInbox,

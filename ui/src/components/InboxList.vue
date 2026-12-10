@@ -43,7 +43,7 @@ watch(selectedIndex, async (index) => {
   document.getElementById(rowId(index))?.scrollIntoView({ block: "nearest" });
 });
 
-onMounted(inbox.load);
+onMounted(inbox.loadIfStale);
 </script>
 
 <template>
