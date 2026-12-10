@@ -16,6 +16,7 @@ function draft(overrides: Partial<Draft> = {}): Draft {
 }
 
 const THREAD: ReviewThread = {
+  reply_to: 100,
   path: "src/greet.rs", side: "right", line: 2, start_line: null, original_line: 2, subject: "line",
   resolved: false, diff_hunk: "@@ -2 +2 @@\n-old\n+new", comments: [{ author: "octocat", body: "Rename.", at: "2026-12-08T09:00:00Z" }],
 };
