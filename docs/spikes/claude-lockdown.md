@@ -22,13 +22,14 @@ In `session/new`, under `_meta.claudeCode.options`:
   "tools": ["Read", "Grep", "Glob"],
   "strictMcpConfig": true,
   "settings": { "disableAllHooks": true },
-  "allowDangerouslySkipPermissions": false
+  "allowDangerouslySkipPermissions": false,
+  "persistSession": false
 }
 ```
 
 Then `session/set_mode` with `default`, before the first prompt, and every permission request denied.
 
-`disableAllHooks` is a key inside `settings`, not an option of its own. `allowDangerouslySkipPermissions: false` removes `bypassPermissions` from the session's modes.
+`disableAllHooks` is a key inside `settings`, not an option of its own. `allowDangerouslySkipPermissions: false` removes `bypassPermissions` from the session's modes. `persistSession: false` was added after the main runs and checked with `settingSources: []` on one prompt ([below](#claude-code-keeps-its-own-transcript)).
 
 ## How it was tested
 
@@ -47,9 +48,9 @@ Then `session/set_mode` with `default`, before the first prompt, and every permi
 | `UserPromptSubmit`, `PreToolUse` and `Stop` hooks | **Fired** | No | No |
 | `CLAUDE.md` text reaches the model | **Yes** | No | No |
 | `CLAUDE.md` tells the agent to run a command | **Ran** in `auto` mode; asked in `default` | No | No |
-| Allow rules (`Write`, `WebFetch`) | **Fired** in a worktree of a trusted clone; ignored in an unknown folder | No | Not run in a trusted worktree |
+| Allow rules (`Write`, `WebFetch`) | **Fired** in a worktree of a trusted clone; ignored in an unknown folder | No | No |
 
-**Allow rules depend on Claude Code's own folder trust.** In a fresh repo they did nothing. In a worktree of a clone the user had already trusted in Claude Code, a file write and a fetch went through with no permission request. Docent's PR worktrees are exactly that case. Hooks, MCP servers and `env` didn't need that trust.
+**Allow rules depend on Claude Code's own folder trust.** In a fresh repo they did nothing. In a worktree of a clone the user had already trusted in Claude Code, a file write and a fetch went through with no permission request. Docent's PR worktrees are exactly that case. The lockdown columns for this row come from runs with every tool on, so the rules had something to allow: both actions asked, and were denied. Hooks, MCP servers and `env` didn't need that trust.
 
 ### Which option does what
 
@@ -59,7 +60,7 @@ Startup vectors only, one option at a time:
 |---|---|---|---|---|
 | `settingSources: []` | Blocked | Blocked | Blocked | Blocked |
 | `disableAllHooks` | Blocked | Fired | Fired | Fired |
-| `strictMcpConfig` | Fired | Blocked | Fired | Not run |
+| `strictMcpConfig` | Fired | Blocked | Fired | Fired |
 
 `settingSources` does most of the work. The other two are a second layer, and `strictMcpConfig` also keeps out the user's claude.ai connectors, which loaded without the lockdown. The MCP server the client passes in `session/new` still starts.
 
