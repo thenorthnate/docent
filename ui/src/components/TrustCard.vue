@@ -36,19 +36,23 @@ const saving = ref(false);
 const saveError = ref<string | null>(null);
 watch(open, () => (saveError.value = null));
 // A dialog left open must not become one for the next PR's repo.
-watch(pr, () => (open.value = false));
+watch(pr, () => {
+  open.value = false;
+  saving.value = false;
+});
 
 async function trustRepo() {
   if (saving.value) return;
+  const at = pr.value;
   saving.value = true;
   saveError.value = null;
   try {
     await store.trustRepo();
-    open.value = false;
+    if (pr.value === at) open.value = false;
   } catch (err) {
-    saveError.value = messageOf(err);
+    if (pr.value === at) saveError.value = messageOf(err);
   } finally {
-    saving.value = false;
+    if (pr.value === at) saving.value = false;
   }
 }
 </script>
@@ -70,13 +74,21 @@ async function trustRepo() {
       />
       Agents are off for this PR
     </h2>
-    <p
-      v-if="error"
-      role="alert"
-      class="break-words text-destructive"
-    >
-      Docent couldn't check whether it's trusted. {{ error }}
-    </p>
+    <template v-if="error">
+      <p
+        role="alert"
+        class="break-words text-destructive"
+      >
+        Docent couldn't check whether it's trusted. {{ error }}
+      </p>
+      <Button
+        variant="outline"
+        size="sm"
+        @click="store.load()"
+      >
+        Retry
+      </Button>
+    </template>
     <p v-else-if="notCovered">
       {{ notCovered }}
     </p>

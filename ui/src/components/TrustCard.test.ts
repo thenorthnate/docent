@@ -168,14 +168,21 @@ describe("Trust card", () => {
     expect(card().findAll("button")).toHaveLength(0);
   });
 
-  it("says why when trust can't be checked, and treats the PR as untrusted", async () => {
+  it("says why when trust can't be checked, treats the PR as untrusted, and offers Retry", async () => {
+    let reachable = false;
     const { card } = await mountApp(() => {
+      if (reachable) return trust(true);
       throw { kind: "unreachable", message: "github.com could not be reached." };
     });
 
     expect(card().text()).toContain("Agents are off for this PR");
     expect(card().get("[role=alert]").text()).toContain("github.com could not be reached.");
-    expect(card().findAll("button")).toHaveLength(0);
+    expect(card().findAll("button").map((b) => b.text())).toEqual(["Retry"]);
+
+    reachable = true;
+    await press(card().element, "Retry");
+
+    expect(card().exists()).toBe(false);
   });
 
   it("closes the dialog when another PR opens, so it can't trust a repo it wasn't opened for", async () => {
@@ -188,6 +195,27 @@ describe("Trust card", () => {
     expect(card().exists()).toBe(true);
     expect(dialog()).toBeNull();
     expect(argsOf("trust_repo")).toEqual([]);
+  });
+
+  it("keeps one PR's slow save out of the next PR's dialog", async () => {
+    let failFirst!: (err: unknown) => void;
+    const { card, router, argsOf } = await mountApp(
+      () => trust(false),
+      () => new Promise((_, reject) => (failFirst = reject)),
+    );
+    await press(card().element, "Trust repo…");
+    await press(dialog(), "Trust repo and all future branches");
+    await router.push("/review/ghe.corp.test/octocat/Hello-World/9");
+    await flushPromises();
+    await press(card().element, "Trust repo…");
+
+    failFirst({ kind: "database", message: "disk full" });
+    await flushPromises();
+
+    expect(dialog()?.textContent).toContain("octocat/Hello-World on ghe.corp.test");
+    expect(dialog()?.querySelector("[role=alert]")).toBeNull();
+    await press(dialog(), "Trust repo and all future branches");
+    expect(argsOf("trust_repo")).toEqual([REPO, { ...REPO, host: "ghe.corp.test" }]);
   });
 
   it("ignores an answer for a PR that is no longer open", async () => {

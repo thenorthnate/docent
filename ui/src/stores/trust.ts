@@ -52,5 +52,5 @@ export const useTrustStore = defineStore("trust", () => {
     await load();
   }
 
-  return { pr, trust, error, show, trustRepo };
+  return { pr, trust, error, load, show, trustRepo };
 });
