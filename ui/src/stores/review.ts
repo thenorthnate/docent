@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { kindOf, messageOf } from "@/lib/ipc";
 import { fileTreeRows } from "@/lib/fileTree";
 import type { LineCommentRefusal } from "@/lib/commentable";
-import type { ChangedFile, Draft, DraftAnchor, MovedBlock, PullThreads, ReviewEvent, ReviewThread } from "@/lib/review";
+import type { ChangedFile, Draft, DraftAnchor, MovedBlock, PullThreads, ReplyResult, ReviewEvent, ReviewThread, ThreadComment } from "@/lib/review";
 import { useInboxStore } from "@/stores/inbox";
 import { type ViewedFile, type ViewedState, viewedState } from "@/lib/viewed";
 
@@ -94,6 +94,24 @@ export const useReviewStore = defineStore("review", () => {
       onFile: here.filter((thread) => placeOf(thread, paths) === "file"),
       inline: here.filter((thread) => placeOf(thread, paths) === "inline"),
     };
+  }
+
+  /**
+   * Posts `body` as a reply to `thread` right away. The reply is added to the
+   * thread object itself rather than by replacing `threads`, which would
+   * rebuild the diff and lose text typed in other threads' Reply boxes; the
+   * card shows it, and a rebuilt diff finds it on the thread.
+   */
+  async function replyToThread(thread: ReviewThread, body: string): Promise<ReplyResult> {
+    const at = range.value;
+    if (!at || thread.reply_to === null) return { ok: false, error: "This thread can't be replied to." };
+    try {
+      const comment = await invoke<ThreadComment>("reply_to_thread", { ...prOf(at), commentId: thread.reply_to, body });
+      thread.comments = [...thread.comments, comment];
+      return { ok: true, comment };
+    } catch (err) {
+      return { ok: false, error: messageOf(err) };
+    }
   }
 
   /** The PR's pending comments, oldest first; `null` until they've loaded. */
@@ -354,6 +372,7 @@ export const useReviewStore = defineStore("review", () => {
     threadsError,
     outdated,
     threadsIn,
+    replyToThread,
     drafts,
     draftsError,
     draftCounts,

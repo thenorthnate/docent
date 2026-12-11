@@ -113,8 +113,8 @@ watch(
         new: shown.new,
         hunks: shown.hunks,
         extensions: basics,
-        oldExtensions: [threadWidgets(placeOnSide(onSide("left"), oldText)), draftMarkers.of(oldMarkers(fileDrafts.value))],
-        newExtensions: [threadWidgets(placeOnSide(onSide("right"), newText)), draftMarkers.of(newMarkers(fileDrafts.value))],
+        oldExtensions: [threadWidgets(placeOnSide(onSide("left"), oldText), review.replyToThread), draftMarkers.of(oldMarkers(fileDrafts.value))],
+        newExtensions: [threadWidgets(placeOnSide(onSide("right"), newText), review.replyToThread), draftMarkers.of(newMarkers(fileDrafts.value))],
         parent,
         collapse,
       });
@@ -125,7 +125,7 @@ watch(
       ];
       return;
     }
-    const threadsShown = threadWidgets(placeUnified(inline, oldText, newText, shown.hunks));
+    const threadsShown = threadWidgets(placeUnified(inline, oldText, newText, shown.hunks), review.replyToThread);
     const markers = (all: readonly Draft[]) => unifiedMarkers(all, newText, shown.hunks);
     const extensions = [basics, gitDiffView(shown.old, shown.hunks, { collapse }), threadsShown, draftMarkers.of(markers(fileDrafts.value))];
     const unified = new EditorView({ parent, state: EditorState.create({ doc: shown.new, extensions }) });
@@ -281,11 +281,13 @@ function isSubmodule(file: ChangedFile): boolean {
         v-for="(thread, i) in shownThreads.onFile"
         :key="`file-${i}`"
         :thread="thread"
+        :reply="review.replyToThread"
       />
       <ReviewThreadCard
         v-for="(thread, i) in unplaced"
         :key="`line-${i}`"
         :thread="thread"
+        :reply="review.replyToThread"
         with-line
       />
     </div>

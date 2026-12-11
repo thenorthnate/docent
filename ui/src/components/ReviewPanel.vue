@@ -9,7 +9,9 @@ import { useReviewStore } from "@/stores/review";
  * The right-hand panel of the review page (PLAN §5.4): Your review, then the
  * threads the diff can't show. The agents' tabs join it later.
  */
-const { outdated, threads, threadsError, threadsTruncated } = storeToRefs(useReviewStore());
+const review = useReviewStore();
+const { outdated, threads, threadsError, threadsTruncated } = storeToRefs(review);
+const { replyToThread } = review;
 
 /** How many lines of the diff hunk show, ending at the line the thread was on. */
 const CODE_LINES = 4;
@@ -81,7 +83,10 @@ function codeOf(thread: ReviewThread): string {
             v-if="codeOf(thread)"
             class="overflow-x-auto rounded-md border bg-muted/40 px-2 py-1 font-mono text-xs"
           >{{ codeOf(thread) }}</pre>
-          <ReviewThreadCard :thread="thread" />
+          <ReviewThreadCard
+            :thread="thread"
+            :reply="replyToThread"
+          />
         </li>
       </ol>
     </section>

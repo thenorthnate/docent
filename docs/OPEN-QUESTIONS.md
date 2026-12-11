@@ -17,10 +17,6 @@ M0.5 answered 1, 2, 3, 6 and 7 (see Resolved). These still need a real test. The
 7a. Can a restricted Kiro custom agent run one allowlisted shell command (for verification), while other commands are refused? Which layer refuses: Kiro's policy or Docent's permission answer?
 7b. What is the shape of Kiro's usage in `_meta` and `_kiro.dev/metadata`?
 
-### To test before relying on Claude Code
-
-8. Does the combined lockdown work (`settingSources: []`, `tools`, `strictMcpConfig`, `disableAllHooks`)? Each option was found in source or docs, but the combination is untested, and dropping user settings may drop auth config. Also test `settingSources: ["user"]` (Inherit mode), which keeps user settings and may fix the auth question.
-
 ### To decide later
 
 9. **OS sandbox** around the agent process: decide at M8, before public release. Windows is the weak spot.
@@ -134,6 +130,16 @@ See [`spikes/work-laptop-proof.md`](spikes/work-laptop-proof.md).
 | 3 | Kiro workspace trust under ACP | **Not applied** on the default (v2) engine. `AGENTS.md` and steering injections ran commands; a workspace `kiro_default` agent replaced the default and its prompt, hooks and MCP server ran. Docent always names its agent and fails if it doesn't load (`PLAN.md` 5.6). Follow-ups 3b–3d |
 | 6 | `gh` token under SSO | Every call Docent needs works, including `/notifications` with a 304 on a conditional repeat |
 | 7 | Kiro usage reporting | No `usage_update`; usage comes in `_meta` and `_kiro.dev/metadata`. Per-agent usage adapter (`PLAN.md` 5.5). Shape is 7b |
+
+### Added by the Claude Code lockdown spike (#132)
+
+See [`spikes/claude-lockdown.md`](spikes/claude-lockdown.md).
+
+| # | Question | Answer |
+|---|---|---|
+| 8 | Does the combined Claude Code lockdown work? | **Yes**, with `settingSources: []` and with `["user"]`, and a claude.ai login works with both. Without it, opening a session runs the repo's hooks, MCP servers and `apiKeyHelper` |
+| | Which controls are needed | All of them. `tools` can't be left to permission answers: read-only shell commands and some documentation sites never ask. The mode must be set before the first prompt, because sessions start in `auto` |
+| | Claude Code's own transcripts | Off, with `persistSession: false`, so Docent's retention and Clear all cover everything |
 
 ### Added by the UI mockups spike
 

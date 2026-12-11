@@ -11,7 +11,7 @@ import { type Extension, Text } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 import ReviewThreadCard from "@/components/ReviewThreadCard.vue";
 import { span } from "@/lib/gitChunks";
-import type { Hunk, ReviewThread } from "@/lib/review";
+import type { Hunk, ReplyToThread, ReviewThread } from "@/lib/review";
 
 /** Where a thread's widget goes: a document position, and which side of it. */
 type Placed = { thread: ReviewThread; at: number; side: number };
@@ -75,7 +75,10 @@ export function unchangedNewLine(line: number, hunks: readonly Hunk[]): number {
 const mounted = new WeakMap<HTMLElement, App>();
 
 class ThreadWidget extends WidgetType {
-  constructor(readonly thread: ReviewThread) {
+  constructor(
+    readonly thread: ReviewThread,
+    readonly reply: ReplyToThread | undefined,
+  ) {
     super();
   }
 
@@ -86,7 +89,7 @@ class ThreadWidget extends WidgetType {
   toDOM(): HTMLElement {
     const dom = document.createElement("div");
     dom.className = "cm-review-thread";
-    const app = createApp(ReviewThreadCard, { thread: this.thread });
+    const app = createApp(ReviewThreadCard, { thread: this.thread, reply: this.reply });
     app.mount(dom);
     mounted.set(dom, app);
     return dom;
@@ -97,7 +100,7 @@ class ThreadWidget extends WidgetType {
     mounted.delete(dom);
   }
 
-  /** The card handles its own clicks, so opening a thread doesn't move the cursor. */
+  /** The card handles its own clicks and typing, so opening a thread or replying doesn't move the cursor. */
   ignoreEvent(): boolean {
     return true;
   }
@@ -108,8 +111,8 @@ const threadTheme = EditorView.theme({
   ".cm-review-thread": { whiteSpace: "normal", padding: "4px 8px", maxWidth: "48rem" },
 });
 
-/** Shows `placed` threads as block widgets. The document never changes, so the set is fixed. */
-export function threadWidgets(placed: readonly Placed[]): Extension {
-  const ranges = placed.map(({ thread, at, side }) => Decoration.widget({ widget: new ThreadWidget(thread), block: true, side }).range(at));
+/** Shows `placed` threads as block widgets, replied to with `reply`. The document never changes, so the set is fixed. */
+export function threadWidgets(placed: readonly Placed[], reply?: ReplyToThread): Extension {
+  const ranges = placed.map(({ thread, at, side }) => Decoration.widget({ widget: new ThreadWidget(thread, reply), block: true, side }).range(at));
   return [threadTheme, EditorView.decorations.of(Decoration.set(ranges, true))];
 }
