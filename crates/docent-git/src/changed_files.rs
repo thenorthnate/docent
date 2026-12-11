@@ -54,6 +54,43 @@ impl Git {
         base_sha: &str,
         head_sha: &str,
     ) -> Result<Vec<ChangedFile>, GitError> {
+        let merge_base = self
+            .merge_base(clone, remote, dest, base_sha, head_sha)
+            .await?;
+        // `merge_base` has just checked it.
+        let worktree = dest.path();
+        // Plumbing, so the user's `diff.*` display settings don't apply, and
+        // attributes in the PR can't pick out a configured diff command.
+        let diff = [
+            "diff-tree",
+            "-r",
+            "-M",
+            "-z",
+            "--raw",
+            "--numstat",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--end-of-options",
+            &merge_base,
+            head_sha,
+        ];
+        let output = self
+            .run_hardened_bytes(worktree, &diff, NETWORK_TIMEOUT)
+            .await?;
+        parse(&output).ok_or_else(|| GitError::Failed("unexpected diff-tree output".to_string()))
+    }
+
+    /// The merge base of `base_sha` and `head_sha`, whose files are the old
+    /// side of the PR's diff, asked in `clone`'s open worktree at `dest`. A
+    /// base the clone doesn't have is fetched from `remote` first.
+    pub async fn merge_base(
+        &self,
+        clone: &Path,
+        remote: &str,
+        dest: &PrWorktreePath,
+        base_sha: &str,
+        head_sha: &str,
+    ) -> Result<String, GitError> {
         for sha in [base_sha, head_sha] {
             if !is_full_sha(sha) {
                 return Err(GitError::InvalidSha(sha.to_string()));
@@ -79,25 +116,7 @@ impl Git {
                 NETWORK_TIMEOUT,
             )
             .await?;
-        // Plumbing, so the user's `diff.*` display settings don't apply, and
-        // attributes in the PR can't pick out a configured diff command.
-        let diff = [
-            "diff-tree",
-            "-r",
-            "-M",
-            "-z",
-            "--raw",
-            "--numstat",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--end-of-options",
-            merge_base.trim(),
-            head_sha,
-        ];
-        let output = self
-            .run_hardened_bytes(worktree, &diff, NETWORK_TIMEOUT)
-            .await?;
-        parse(&output).ok_or_else(|| GitError::Failed("unexpected diff-tree output".to_string()))
+        Ok(merge_base.trim().to_string())
     }
 
     /// Whether `clone` still has commit `sha`, asked in its open worktree at

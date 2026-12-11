@@ -1,4 +1,4 @@
-//! Moving a PR's pending comments to its current head when the review page
+//! Moving a PR's pending comments to its current commits when the review page
 //! opens it (PLAN §5.8).
 
 use std::collections::HashMap;
@@ -10,9 +10,9 @@ use docent_store::{Anchor, Draft, LineChange, Side, Store, StoreError, reanchor}
 use crate::changed_files::{PullRange, pr_worktree};
 use crate::command_error::CommandError;
 
-/// Moves `range`'s PR's pending comments written on another head to
-/// `range.head_sha`, marking those whose lines changed stale, and returns
-/// all of the PR's, oldest first. Nothing is recorded until every comment's
+/// Moves `range`'s PR's pending comments written on another head or merge base
+/// to `range`'s, marking those whose lines changed stale, and returns all of
+/// the PR's, oldest first. Nothing is recorded until every comment's
 /// place is known, so a git failure changes none of them.
 pub async fn reanchor_drafts(
     store: &Store,
@@ -24,30 +24,42 @@ pub async fn reanchor_drafts(
         .watched_repo_named(&range.host, &range.owner, &range.repo)
         .await?;
     let drafts = store.drafts(repo.id, range.number).await?;
+    if drafts.is_empty() {
+        return Ok(drafts);
+    }
+    let (clone, dest) = pr_worktree(store, git, worktrees, range).await?;
+    let (base, head) = (&range.base_sha, &range.head_sha);
+    let merge_base = git
+        .merge_base(&clone.path, &clone.remote, &dest, base, head)
+        .await?;
     let behind: Vec<&Draft> = drafts
         .iter()
-        // A stale one's lines may be back, even at the head it was written on.
-        .filter(|draft| draft.stale || draft.head_sha != range.head_sha)
+        // A stale one's lines may be back, even at the commits it was written
+        // on. The base can take in some of the PR's commits, or be another
+        // branch, while the head stays.
+        .filter(|draft| {
+            draft.stale
+                || draft.head_sha != *head
+                || draft.merge_base_sha.as_ref() != Some(&merge_base)
+        })
         .collect();
     if behind.is_empty() {
         return Ok(drafts);
     }
-    let (clone, dest) = pr_worktree(store, git, worktrees, range).await?;
-    let pull = Pull {
-        git,
-        clone,
-        dest,
-        base: &range.base_sha,
-    };
-    let new_files = pull.files_at(&range.head_sha).await?;
+    let pull = Pull { git, clone, dest };
+    let new_files = pull.files(&merge_base, head).await?;
     let mut old_files = HashMap::new();
     let mut placed = Vec::new();
     for draft in behind {
-        let head = draft.head_sha.as_str();
-        if !old_files.contains_key(head) {
-            old_files.insert(head, pull.files_if_there(head).await?);
+        // For a comment saved before merge bases were recorded, today's base is
+        // the best guess.
+        let old_base = draft.merge_base_sha.as_ref().unwrap_or(base);
+        let written_on = (old_base.as_str(), draft.head_sha.as_str());
+        if !old_files.contains_key(&written_on) {
+            let (base, head) = written_on;
+            old_files.insert(written_on, pull.files_if_there(base, head).await?);
         }
-        let anchor = match &old_files[head] {
+        let anchor = match &old_files[&written_on] {
             Some(old_files) => {
                 let (old, new) = (file(old_files, &draft.path), file(&new_files, &draft.path));
                 pull.place(&draft.anchor, old, new).await?
@@ -57,9 +69,8 @@ pub async fn reanchor_drafts(
         placed.push((draft, anchor));
     }
     for (draft, anchor) in placed {
-        let (from, to) = (&draft.head_sha, &range.head_sha);
         match store
-            .reanchor_draft(draft.id, from, to, anchor.as_ref())
+            .reanchor_draft(draft, &merge_base, head, anchor.as_ref())
             .await
         {
             // The user may drop a comment meanwhile.
@@ -76,36 +87,40 @@ fn file<'a>(files: &'a [ChangedFile], path: &str) -> Option<&'a ChangedFile> {
     files.iter().find(|file| file.path == path)
 }
 
-/// The PR's open worktree, and the base its files are compared with.
+/// The PR's open worktree.
 struct Pull<'a> {
     git: &'a Git,
     clone: BoundClone,
     dest: PrWorktreePath,
-    base: &'a str,
 }
 
 impl Pull<'_> {
-    /// The files the PR changes as of `head`.
-    async fn files_at(&self, head: &str) -> Result<Vec<ChangedFile>, CommandError> {
+    /// The files the PR changes from its merge base with `base` to `head`.
+    async fn files(&self, base: &str, head: &str) -> Result<Vec<ChangedFile>, CommandError> {
         let (clone, remote) = (&self.clone.path, &self.clone.remote);
         Ok(self
             .git
-            .changed_files(clone, remote, &self.dest, self.base, head)
+            .changed_files(clone, remote, &self.dest, base, head)
             .await?)
     }
 
-    /// The files the PR changed as of a comment's `head`, or `None` if the
-    /// clone no longer has that commit.
-    async fn files_if_there(&self, head: &str) -> Result<Option<Vec<ChangedFile>>, CommandError> {
+    /// The files the PR changed as of a comment's `base` and `head`, or `None`
+    /// if the clone no longer has that head. A merge base is an ancestor of
+    /// its head, so the clone has both or neither.
+    async fn files_if_there(
+        &self,
+        base: &str,
+        head: &str,
+    ) -> Result<Option<Vec<ChangedFile>>, CommandError> {
         let clone = &self.clone.path;
         if !self.git.has_commit(clone, &self.dest, head).await? {
             return Ok(None);
         }
-        self.files_at(head).await.map(Some)
+        self.files(base, head).await.map(Some)
     }
 
     /// Where `anchor`, read on `old`, belongs on `new`: the same file at the
-    /// comment's head and at the new one. `None` if it is stale.
+    /// comment's commits and at the new ones. `None` if it is stale.
     async fn place(
         &self,
         anchor: &Anchor,
@@ -158,18 +173,27 @@ impl Pull<'_> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::drafts::{DraftInput, create_draft};
     use crate::pr_fixture::Fixture;
     use docent_store::NewDraft;
 
     impl Fixture {
+        /// Saves a comment on the open PR, with `main` as its base.
         async fn draft(&self, path: &str, anchor: Anchor, head: &str) -> Draft {
-            let draft = NewDraft {
+            self.draft_on("main", path, anchor, head).await
+        }
+
+        /// Saves a comment on the open PR, which targets branch `base`.
+        async fn draft_on(&self, base: &str, path: &str, anchor: Anchor, head: &str) -> Draft {
+            let draft = DraftInput {
                 path: path.into(),
                 anchor,
                 body: "Hm.".into(),
-                head_sha: head.into(),
             };
-            self.store.create_draft(self.repo, 7, &draft).await.unwrap()
+            let range = self.range(base, head);
+            create_draft(&self.store, &self.git, self.data.path(), &range, draft)
+                .await
+                .expect("saves")
         }
 
         async fn drafts(&self) -> Vec<Draft> {
@@ -199,6 +223,15 @@ mod tests {
             head_sha: head.into(),
             stale: false,
             ..draft.clone()
+        }
+    }
+
+    /// `draft` as it is once moved to `anchor` at `head`, compared with
+    /// `merge_base`.
+    fn rebased(draft: &Draft, anchor: Anchor, merge_base: &str, head: &str) -> Draft {
+        Draft {
+            merge_base_sha: Some(merge_base.into()),
+            ..moved(draft, anchor, head)
         }
     }
 
@@ -239,7 +272,7 @@ mod tests {
         let changed = f.draft("a.txt", lines(Side::Left, 2, 3), &old).await;
         let renamed = f.draft("c.txt", lines(Side::Left, 2, 2), &old).await;
         f.sh_git(&["checkout", "--quiet", "main"]);
-        f.commit(&[
+        let main = f.commit(&[
             ("a.txt", "0\n1\ntwo\n3\n4\n5\n"),
             ("b.txt", "0\n1\n2\n3\n4\n"),
         ]);
@@ -258,9 +291,9 @@ mod tests {
         assert_eq!(
             drafts,
             [
-                moved(&kept, lines(Side::Left, 6, 6), &merged),
+                rebased(&kept, lines(Side::Left, 6, 6), &main, &merged),
                 stale(&changed),
-                moved(&renamed, lines(Side::Left, 3, 3), &merged),
+                rebased(&renamed, lines(Side::Left, 3, 3), &main, &merged),
             ]
         );
     }
@@ -278,12 +311,91 @@ mod tests {
 
         let drafts = f.reanchor(&head).await.expect("re-anchors");
 
-        let anchors: Vec<_> = drafts.iter().map(|d| (d.anchor, d.stale)).collect();
         assert_eq!(
-            anchors,
-            [(lines(Side::Left, 6, 6), false), (changed.anchor, true),]
+            drafts,
+            [
+                rebased(&kept, lines(Side::Left, 6, 6), &first, &head),
+                stale(&changed),
+            ]
         );
-        assert_eq!(drafts[0].id, kept.id);
+    }
+
+    /// The head can move in the same step, so each comment must be read from
+    /// the merge base it was written on, not from its head's with today's base.
+    #[tokio::test]
+    async fn comments_follow_a_base_and_a_head_that_both_moved() {
+        let f = Fixture::new(&[("a.txt", "1\n2\n3\n4\n")]).await;
+        let old = f.push(&[("a.txt", "0\n1\n2\n3\n4\n")]).await;
+        let old_side = f.draft("a.txt", lines(Side::Left, 3, 3), &old).await;
+        let new_side = f.draft("a.txt", lines(Side::Right, 4, 4), &old).await;
+        let on_file = f.draft("a.txt", Anchor::File, &old).await;
+        // All the PR changed so far.
+        f.sh_git(&["update-ref", "refs/heads/main", &old]);
+        let new = f.push(&[("a.txt", "!\n0\n1\n2\n3\nfour\n")]).await;
+
+        let drafts = f.reanchor(&new).await.expect("re-anchors");
+
+        assert_eq!(
+            drafts,
+            [
+                rebased(&old_side, lines(Side::Left, 4, 4), &old, &new),
+                rebased(&new_side, lines(Side::Right, 5, 5), &old, &new),
+                rebased(&on_file, Anchor::File, &old, &new),
+            ]
+        );
+    }
+
+    /// A stacked PR is retargeted once its parent is squash-merged. Its old
+    /// side is then the new base's, here without the parent's own commits.
+    #[tokio::test]
+    async fn old_side_comments_follow_a_pr_retargeted_to_another_base() {
+        let f = Fixture::new(&[("a.txt", "1\n2\n3\n4\n5\n")]).await;
+        let main = f.sh_git(&["rev-parse", "main"]);
+        f.sh_git(&["checkout", "--quiet", "-b", "parent"]);
+        f.commit(&[("a.txt", "0\n1\ntwo\n3\n4\n5\n")]);
+        f.sh_git(&["checkout", "--quiet", "pr"]);
+        f.sh_git(&["reset", "--quiet", "--hard", "parent"]);
+        let head = f.push(&[("a.txt", "0\n1\ntwo\n3\n4\nfive\n")]).await;
+        let on_lines =
+            |start, end| f.draft_on("parent", "a.txt", lines(Side::Left, start, end), &head);
+        let kept = on_lines(5, 6).await;
+        let changed = on_lines(3, 3).await;
+        f.sh_git(&["checkout", "--quiet", "main"]);
+        f.sh_git(&["merge", "--quiet", "--squash", "parent"]);
+        f.commit(&[]);
+        f.sh_git(&["checkout", "--quiet", "pr"]);
+
+        let drafts = f.reanchor_on("main", &head).await.expect("re-anchors");
+
+        assert_eq!(
+            drafts,
+            [
+                rebased(&kept, lines(Side::Left, 4, 5), &main, &head),
+                stale(&changed),
+            ]
+        );
+    }
+
+    /// Nothing says what a comment saved before merge bases were recorded was
+    /// compared with, so it is read against the base as it is now, which is
+    /// then recorded.
+    #[tokio::test]
+    async fn a_comment_with_no_recorded_merge_base_gets_todays() {
+        let f = Fixture::new(&[("a.txt", "1\n2\n3\n")]).await;
+        let head = f.push(&[("a.txt", "1\ntwo\n3\n")]).await;
+        let draft = NewDraft {
+            path: "a.txt".into(),
+            anchor: lines(Side::Left, 2, 2),
+            body: "Hm.".into(),
+            head_sha: head.clone(),
+            merge_base_sha: None,
+        };
+        let draft = f.store.create_draft(f.repo, 7, &draft).await.unwrap();
+
+        let drafts = f.reanchor(&head).await.expect("re-anchors");
+
+        let main = f.sh_git(&["rev-parse", "main"]);
+        assert_eq!(drafts, [rebased(&draft, draft.anchor, &main, &head)]);
     }
 
     /// A file the PR no longer changes is gone from it: GitHub takes no
