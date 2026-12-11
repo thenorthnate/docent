@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { kindOf, messageOf } from "@/lib/ipc";
 import { fileTreeRows } from "@/lib/fileTree";
 import type { LineCommentRefusal } from "@/lib/commentable";
-import type { ChangedFile, Draft, DraftAnchor, MovedBlock, PullThreads, ReplyResult, ReviewEvent, ReviewThread, ThreadComment } from "@/lib/review";
+import type { ChangedFile, Draft, DraftAnchor, MovedBlock, MoveSide, PullThreads, ReplyResult, ReviewEvent, ReviewThread, ThreadComment } from "@/lib/review";
 import { useInboxStore } from "@/stores/inbox";
 import { type ViewedFile, type ViewedState, viewedState } from "@/lib/viewed";
 
@@ -55,6 +55,41 @@ export const useReviewStore = defineStore("review", () => {
   const moves = shallowRef<MovedBlock[] | null>(null);
   /** Why moves could not be found. */
   const movesError = ref<string | null>(null);
+
+  /**
+   * The moves with an end in `file`: the blocks that left its old side, and
+   * those that arrived on its new one. Moves name files by path, so a file
+   * whose path reads the same as another's has none: they could be either's.
+   */
+  function movesIn(file: ChangedFile): { old: MovedBlock[]; new: MovedBlock[] } {
+    const found = fileAt(file.path) ? (moves.value ?? []) : [];
+    return {
+      old: found.filter((move) => move.old.path === file.path),
+      new: found.filter((move) => move.new.path === file.path),
+    };
+  }
+
+  /** The one changed file at `path`, or `null` when none or several read that way. */
+  function fileAt(path: string): ChangedFile | null {
+    const [found, ...others] = (files.value ?? []).filter((file) => file.path === path);
+    return found && others.length === 0 ? found : null;
+  }
+
+  /** The end of a move the diff should go to once it shows `file`; `null` when there is none. */
+  const jump = shallowRef<{ file: ChangedFile; side: MoveSide; line: number } | null>(null);
+
+  /** Opens the file holding the end of `move` on `side`, for the diff to go to that end. */
+  function jumpToEnd(move: MovedBlock, side: MoveSide) {
+    const file = fileAt(move[side].path);
+    if (!file) return;
+    current.value = file;
+    jump.value = { file, side, line: move[side].start };
+  }
+
+  /** The diff went to the end asked for. */
+  function jumpDone() {
+    jump.value = null;
+  }
 
   /** Each ticked path's head-side blob when it was ticked. */
   const viewed = shallowRef<ReadonlyMap<string, string | null>>(new Map());
@@ -158,6 +193,7 @@ export const useReviewStore = defineStore("review", () => {
     viewed.value = new Map();
     moves.value = null;
     movesError.value = null;
+    jump.value = null;
     threads.value = null;
     threadsTruncated.value = false;
     threadsError.value = null;
@@ -337,6 +373,7 @@ export const useReviewStore = defineStore("review", () => {
 
   function select(file: ChangedFile) {
     current.value = file;
+    jump.value = null;
   }
 
   function stateOf(file: ChangedFile): ViewedState {
@@ -369,7 +406,7 @@ export const useReviewStore = defineStore("review", () => {
     viewed.value = next;
     if (tick && file === currentFile.value) {
       const following = nextUnviewed(file);
-      if (following) current.value = following;
+      if (following) select(following);
     }
   }
 
@@ -388,6 +425,10 @@ export const useReviewStore = defineStore("review", () => {
     currentFile,
     moves,
     movesError,
+    movesIn,
+    jump,
+    jumpToEnd,
+    jumpDone,
     viewed,
     viewedError,
     threads,
