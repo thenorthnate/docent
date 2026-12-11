@@ -29,7 +29,7 @@ use std::time::Duration;
 use clone::CloneUpdate;
 use command_error::CommandError;
 use data_folder::{DataAndStorage, DataFolder, SystemDirs};
-use docent_agents::{AcpBackend, AgentBackend, AgentInfo, RunningAgents};
+use docent_agents::{AcpBackend, AgentBackend, AgentInfo, RunningAgents, profiles};
 use docent_forge::{
     AccountSummary, Accounts, GhCli, PullOverview, PullThreads, Section, SectionPulls,
     ThreadComment,
@@ -409,8 +409,8 @@ async fn submit_review(
 #[tauri::command]
 async fn list_agent_profiles(
     store: State<'_, Store>,
-) -> Result<Vec<docent_agents::ListedProfile>, CommandError> {
-    Ok(docent_agents::list(&store).await?)
+) -> Result<Vec<profiles::ListedProfile>, CommandError> {
+    Ok(profiles::list(&store).await?)
 }
 
 /// The agents Docent can run, and where each is on the login shell's `PATH`.
@@ -418,8 +418,8 @@ async fn list_agent_profiles(
 #[tauri::command]
 async fn detect_agents(
     state: State<'_, AppState>,
-) -> Result<Vec<docent_agents::DetectedAgent>, CommandError> {
-    Ok(docent_agents::detect(&state.child_path().await))
+) -> Result<Vec<profiles::DetectedAgent>, CommandError> {
+    Ok(profiles::detect(&state.child_path().await))
 }
 
 /// Saves a new agent profile.
@@ -428,7 +428,7 @@ async fn create_agent_profile(
     profile: NewAgentProfile,
     store: State<'_, Store>,
 ) -> Result<(), CommandError> {
-    Ok(docent_agents::create(&store, profile).await?)
+    Ok(profiles::create(&store, profile).await?)
 }
 
 /// Replaces an agent profile.
@@ -438,7 +438,7 @@ async fn update_agent_profile(
     profile: NewAgentProfile,
     store: State<'_, Store>,
 ) -> Result<(), CommandError> {
-    Ok(docent_agents::update(&store, id, profile).await?)
+    Ok(profiles::update(&store, id, profile).await?)
 }
 
 /// Starts saved profile `id`'s agent in an empty folder, asks who it is and
@@ -450,7 +450,7 @@ async fn test_agent_profile(
     state: State<'_, AppState>,
     store: State<'_, Store>,
 ) -> Result<Option<AgentInfo>, CommandError> {
-    let profile = docent_agents::find(&store, id).await?;
+    let profile = profiles::find(&store, id).await?;
     Ok(state.agents().await.test_launch(&profile).await?)
 }
 

@@ -327,8 +327,9 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 |---|---|
 | An agent's environment | An allowlist, as for git, not a list of tokens to strip, which would miss some. An API key exported in a shell doesn't reach the agent, even when Docent is started from that shell; it has to be the agent's own login or in the profile |
 | Where a test runs | A new private folder in the system's temp folder, deleted afterwards. Refused if any parent folder is a repo |
-| What a test does | The ACP handshake only. No session is opened, since that is what loads an agent's hooks and MCP servers |
+| What a test does | The ACP handshake only. No session is opened, which is when Claude Code loads hooks and MCP servers. Kiro loads them when it starts, so it may run the user's own, but never a repo's: the folder is empty. Naming Docent's Kiro agent comes with its lockdown (#142) |
 | Which agents can be tested | Claude Code and Kiro. Others don't start at all until they have a lockdown |
 | Output that isn't ACP | Fails the launch and is quoted, rather than being skipped until the time limit |
 | ACP crate | `agent-client-protocol` for the protocol, without its `process` feature: that passes Docent's whole environment on and can't set the working folder |
-| If Docent crashes | Agents aren't killed, but their input closes, which asks them to exit |
+| If Docent crashes or is killed by a signal | Agents aren't killed, but their input closes, which asks them to exit |
+| A child that leaves the agent's process group | Not killed by Docent. The agent has two seconds to stop it after its input closes, except when Docent is quitting |

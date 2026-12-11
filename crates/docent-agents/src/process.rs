@@ -9,7 +9,7 @@ use std::time::Duration;
 use rustix::process::{
     Pid, Signal, WaitId, WaitIdOptions, kill_process, kill_process_group, waitid,
 };
-use tokio::process::{Child, Command};
+use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 
 use crate::LaunchError;
 
@@ -70,12 +70,21 @@ impl RunningAgents {
 /// process group. A child that moved to a group of its own is the agent's to
 /// stop, so ask the agent to exit first where there is time.
 pub(crate) struct AgentProcess {
-    pub(crate) child: Child,
+    child: Child,
     group: Pid,
     running: RunningAgents,
 }
 
 impl AgentProcess {
+    /// Its input, output and error output, once.
+    pub(crate) fn pipes(&mut self) -> Result<(ChildStdin, ChildStdout, ChildStderr), LaunchError> {
+        let child = &mut self.child;
+        match (child.stdin.take(), child.stdout.take(), child.stderr.take()) {
+            (Some(stdin), Some(stdout), Some(stderr)) => Ok((stdin, stdout, stderr)),
+            _ => Err(LaunchError::Spawn(io::Error::other("it has no pipes"))),
+        }
+    }
+
     /// Waits for the agent itself to exit, without collecting it. Until it
     /// is collected, its process id can't be given to another process, so
     /// its group is safe to kill.

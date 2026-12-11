@@ -18,6 +18,8 @@ enum Step {
     Read,
     /// Answer the last request read with this result.
     Reply(Value),
+    /// Answer with the result, and print the line after it in the same write.
+    ReplyThen(Value, String),
     /// Answer the last request read with this error.
     Error(Value),
     /// Send a request of its own, such as `session/request_permission`.
@@ -27,6 +29,8 @@ enum Step {
     },
     /// Print this line as it is, such as malformed JSON.
     Raw(String),
+    /// Send empty requests until the output closes, reading nothing.
+    Flood,
     /// Print this to stderr.
     Stderr(String),
     /// Start a child that outlives its parent unless it is killed.
@@ -58,11 +62,19 @@ fn main() {
                 write(&mut log, &json!({ "received": message }));
             }
             Step::Reply(result) => send(&json!({ "id": request_id, "result": result })),
+            Step::ReplyThen(result, line) => {
+                let reply = json!({ "jsonrpc": "2.0", "id": request_id, "result": result });
+                write_line(&format!("{reply}\n{line}"));
+            }
             Step::Error(error) => send(&json!({ "id": request_id, "error": error })),
             Step::Request { method, params } => {
                 send(&json!({ "id": "mock-1", "method": method, "params": params }));
             }
             Step::Raw(line) => write_line(&line),
+            Step::Flood => {
+                let mut out = std::io::stdout().lock();
+                while writeln!(out, r#"{{"jsonrpc":"2.0","id":1,"method":"x"}}"#).is_ok() {}
+            }
             Step::Stderr(text) => eprintln!("{text}"),
             Step::Child => {
                 let child = std::process::Command::new("/bin/sleep").arg("600").spawn();
@@ -102,7 +114,7 @@ fn send(message: &Value) {
 
 fn write_line(line: &str) {
     // Docent may have stopped reading, which is not the mock's failure.
-    let _ = writeln!(std::io::stdout(), "{line}");
+    let _ = std::io::stdout().write_all(format!("{line}\n").as_bytes());
 }
 
 fn write(log: &mut File, line: &Value) {

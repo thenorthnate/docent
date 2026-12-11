@@ -1,6 +1,7 @@
 //! Agents that speak the Agent Client Protocol over stdin and stdout.
 
 use std::ffi::{OsStr, OsString};
+use std::future::ready;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -19,7 +20,7 @@ use tokio::process::{ChildStdin, ChildStdout, Command};
 use tokio_util::codec::{FramedRead, FramedWrite, LinesCodec};
 
 use crate::backend::{AgentBackend, AgentInfo, LaunchError};
-use crate::process::{AgentProcess, RunningAgents};
+use crate::process::RunningAgents;
 use crate::profiles::{find_program, known_agent};
 
 /// Parent variables passed on to agents, so they find the user's login and
@@ -38,16 +39,22 @@ const ALLOWED: [&str; 7] = [
 /// Long enough for an agent that starts slowly, such as on first use.
 const TIME_LIMIT: Duration = Duration::from_secs(30);
 
-/// How long an agent that answered has to stop by itself, and its children
-/// with it, before it is killed.
+/// How long an agent has to stop by itself once its input closes, and its
+/// children with it, before it is killed.
 const EXIT_LIMIT: Duration = Duration::from_secs(2);
 
-/// How long to wait for the last output of an agent that has exited.
+/// How long to wait for what an agent printed just before it exited.
 const DRAIN_LIMIT: Duration = Duration::from_millis(200);
 
-const MAX_LINE_BYTES: usize = 1024 * 1024;
+/// How much an agent may send before it answers. An answer is a few hundred
+/// bytes.
+const MAX_HANDSHAKE_BYTES: usize = 1024 * 1024;
 
-/// How much of an agent's text is kept to show in an error.
+/// The system's own folders, for a profile whose `PATH` has none to use. An
+/// empty `PATH` would mean the working folder.
+const SYSTEM_PATH: &str = "/usr/bin:/bin";
+
+/// How many characters of an agent's text an error shows.
 const MAX_SHOWN: usize = 300;
 
 /// Runs agents over ACP.
@@ -114,7 +121,10 @@ impl AcpBackend {
         // A relative folder would resolve against `cwd`.
         let folders = std::env::split_paths(path).filter(|dir| dir.is_absolute());
         // Only fails on a `:` inside a folder, which `split_paths` can't give.
-        let path = std::env::join_paths(folders).unwrap_or_default();
+        let mut path = std::env::join_paths(folders).unwrap_or_default();
+        if path.is_empty() {
+            path = SYSTEM_PATH.into();
+        }
         let program = find_program(&profile.command, &path)
             .ok_or_else(|| LaunchError::NotFound(profile.command.clone()))?;
 
@@ -137,14 +147,12 @@ impl AcpBackend {
         let mut agent = self
             .running
             .spawn(&mut self.command(profile, folder.path())?)?;
-        let stdin = agent.child.stdin.take().expect("stdin was piped above");
-        let stdout = agent.child.stdout.take().expect("stdout was piped above");
-        let stderr = agent.child.stderr.take().expect("stderr was piped above");
+        let (stdin, stdout, stderr) = agent.pipes()?;
         let printed = Tail::of(stderr);
 
         let answer = tokio::select! {
             answer = handshake(stdin, stdout) => answer,
-            // It may have answered first.
+            // It may have answered first. A child can hold its output open.
             () = async {
                 agent.exited().await;
                 tokio::time::sleep(DRAIN_LIMIT).await;
@@ -153,18 +161,19 @@ impl AcpBackend {
                 Err(Failure::Launch(LaunchError::TimedOut(self.time_limit)))
             }
         };
+        // Its input is closed now, which asks it to exit.
+        let by_itself = tokio::time::timeout(EXIT_LIMIT, agent.exited()).await;
+        let status = agent.stop().await;
         match answer {
-            Ok(info) => {
-                // Its input is closed now, which asks it to exit.
-                let _ = tokio::time::timeout(EXIT_LIMIT, agent.exited()).await;
-                let _ = agent.stop().await;
-                Ok(info)
-            }
-            Err(Failure::Launch(err)) => {
-                let _ = agent.stop().await;
-                Err(err)
-            }
-            Err(Failure::Closed) => Err(exited(agent, printed).await),
+            Ok(info) => Ok(info),
+            Err(Failure::Launch(err)) => Err(err),
+            Err(Failure::Closed) => Err(LaunchError::Exited {
+                how: match (by_itself, status) {
+                    (Ok(()), Ok(status)) => status.to_string(),
+                    _ => "it closed its output".to_string(),
+                },
+                stderr: shown(&printed.finish().await),
+            }),
         }
     }
 }
@@ -176,8 +185,8 @@ impl AgentBackend for AcpBackend {
     ) -> Result<Option<AgentInfo>, LaunchError> {
         let result = self.launch(profile).await;
         if let Err(err) = &result {
-            // Never its arguments or environment, which may hold secrets.
-            eprintln!("Test launch of {} failed: {err}", profile.command);
+            // Not its arguments, environment or output, which may hold secrets.
+            eprintln!("Test launch of {} failed: {}", profile.command, err.kind());
         }
         result
     }
@@ -195,22 +204,32 @@ enum Failure {
 async fn handshake(stdin: ChildStdin, stdout: ChildStdout) -> Result<Option<AgentInfo>, Failure> {
     let malformed = Arc::new(OnceLock::new());
     let seen = malformed.clone();
+    let lines = FramedRead::new(stdout, LinesCodec::new_with_max_length(MAX_HANDSHAKE_BYTES));
     // Ends at the first line that isn't a message, which the connection would
-    // otherwise skip, leaving the request unanswered.
-    let lines = FramedRead::new(stdout, LinesCodec::new_with_max_length(MAX_LINE_BYTES));
-    let lines = lines.map(move |line| {
+    // otherwise skip, leaving the request unanswered. It ends as if the agent
+    // had closed its output, so an answer before that line still counts.
+    let lines = lines.scan(MAX_HANDSHAKE_BYTES, move |left, line| {
         let bad = match line {
-            Ok(line) => match TransportFrame::parse_json(&line) {
-                TransportFrame::Malformed { .. } => line,
-                _ => return Ok(line),
-            },
+            Ok(line) if line.len() >= *left => "it sent too much before it answered".to_string(),
+            Ok(line) => {
+                *left -= line.len() + 1;
+                match TransportFrame::parse_json(&line) {
+                    TransportFrame::Malformed { .. } if !line.trim().is_empty() => line,
+                    _ => return ready(Some(Ok(line))),
+                }
+            }
             Err(err) => err.to_string(),
         };
         let _ = seen.set(shown(&bad));
-        Err(std::io::ErrorKind::InvalidData.into())
+        ready(None)
     });
+    // An agent that stops reading may still have answered, so a failed write
+    // is ignored. If it has gone, its output closes too.
     let input = FramedWrite::new(stdin, LinesCodec::new());
-    let input = SinkExt::<String>::sink_map_err(input, std::io::Error::other);
+    let input = futures_util::sink::unfold(input, async |mut input, line: String| {
+        let _ = input.send(line).await;
+        Ok(input)
+    });
 
     let (answered, answer) = tokio::sync::oneshot::channel();
     let connection = Builder::new(Client)
@@ -237,12 +256,10 @@ async fn handshake(stdin: ChildStdin, stdout: ChildStdout) -> Result<Option<Agen
         _ = connection => None,
     };
 
-    if let Some(line) = malformed.get() {
-        return Err(Failure::Launch(LaunchError::Malformed(line.clone())));
-    }
-    match answer {
-        Some(Ok(answer)) => who(answer).map_err(Failure::Launch),
-        Some(Err(err))
+    match (answer, malformed.get()) {
+        (Some(Ok(answer)), _) => agent_info(answer).map_err(Failure::Launch),
+        (_, Some(line)) => Err(Failure::Launch(LaunchError::Malformed(line.clone()))),
+        (Some(Err(err)), None)
             if !agent_client_protocol::is_incoming_transport_closed(&err)
                 && !agent_client_protocol::is_connection_terminated(&err) =>
         {
@@ -254,7 +271,7 @@ async fn handshake(stdin: ChildStdin, stdout: ChildStdout) -> Result<Option<Agen
 }
 
 /// Who answered `initialize`, if it speaks the same protocol version.
-fn who(answer: serde_json::Value) -> Result<Option<AgentInfo>, LaunchError> {
+fn agent_info(answer: serde_json::Value) -> Result<Option<AgentInfo>, LaunchError> {
     let answer: InitializeResponse = serde_json::from_value(answer)
         .map_err(|err| LaunchError::Malformed(shown(&err.to_string())))?;
     if answer.protocol_version != ProtocolVersion::V1 {
@@ -265,20 +282,6 @@ fn who(answer: serde_json::Value) -> Result<Option<AgentInfo>, LaunchError> {
         name: shown(&info.title.unwrap_or(info.name)),
         version: shown(&info.version),
     }))
-}
-
-/// Stops an agent that closed its output, and says how it ended.
-async fn exited(agent: AgentProcess, printed: Tail) -> LaunchError {
-    let by_itself = tokio::time::timeout(DRAIN_LIMIT, agent.exited()).await;
-    let status = agent.stop().await;
-    let how = match (by_itself, status) {
-        (Ok(()), Ok(status)) => status.to_string(),
-        _ => "it closed its output".to_string(),
-    };
-    LaunchError::Exited {
-        how,
-        stderr: shown(&printed.finish().await),
-    }
 }
 
 /// A new, private, empty folder in `root`, deleted when dropped. Refused if
@@ -294,7 +297,6 @@ fn empty_folder(root: &Path) -> Result<tempfile::TempDir, LaunchError> {
     // Only this user can open it, whatever their umask.
     let mut folder = tempfile::Builder::new();
     folder.prefix("docent-agent-test-");
-    #[cfg(unix)]
     folder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
     folder.tempdir_in(root).map_err(failed)
 }
@@ -329,7 +331,7 @@ impl Tail {
             while let Ok(n @ 1..) = output.read(&mut chunk).await {
                 let mut kept = keep.lock().unwrap_or_else(PoisonError::into_inner);
                 kept.extend_from_slice(&chunk[..n]);
-                let extra = kept.len().saturating_sub(MAX_SHOWN);
+                let extra = kept.len().saturating_sub(MAX_SHOWN * 4);
                 kept.drain(..extra);
             }
         });

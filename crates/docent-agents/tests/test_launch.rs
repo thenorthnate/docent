@@ -120,6 +120,28 @@ async fn an_agent_may_leave_out_who_it_is() {
     assert_eq!(mock.launch(script).await.expect("launches"), None);
 }
 
+/// What comes after the answer doesn't matter, nor does an agent that won't
+/// wait for a reply.
+#[tokio::test]
+async fn an_answer_counts_whatever_else_the_agent_does() {
+    let ask = json!({ "method": "session/request_permission", "params": {} });
+    for script in [
+        json!(["read", { "raw": "" }, { "reply": hello() }]),
+        json!(["read", { "request": ask }, { "reply": hello() }, { "exit": 0 }]),
+    ] {
+        for _ in 0..10 {
+            let mock = Mock::new();
+            let launched = mock.launch(script.clone()).await;
+            assert!(launched.expect("launches").is_some(), "{script}");
+        }
+    }
+
+    // In one write, so both are read together.
+    let mock = Mock::new();
+    let launched = mock.launch(json!(["read", { "reply_then": [hello(), "Bye!"] }]));
+    assert!(launched.await.expect("launches").is_some());
+}
+
 // Denials.
 
 #[tokio::test]
@@ -242,6 +264,25 @@ async fn a_missing_command_is_named() {
 /// It would resolve against the working folder, which for a run on a PR is
 /// the PR's own code.
 #[tokio::test]
+async fn a_relative_command_is_not_started() {
+    let mock = Mock::new();
+    let mut profile = mock.profile(&json!(["read", { "reply": hello() }]));
+    // Up to the root from anywhere, then down to a program that exists.
+    profile.command = format!(
+        "{}{}",
+        "../".repeat(30),
+        mock.folder("bin/kiro-cli").display()
+    );
+    assert!(Path::new(&profile.command).exists());
+
+    let refused = mock.backend(&[]).test_launch(&profile).await;
+
+    assert_eq!(refused.unwrap_err().kind(), "agent_not_found");
+    assert!(!mock.folder("log").exists(), "it never started");
+}
+
+/// As for a relative command.
+#[tokio::test]
 async fn a_relative_path_folder_is_neither_searched_nor_passed_on() {
     let mock = Mock::new();
     let mut profile = mock.profile(&json!(["read", { "reply": hello() }]));
@@ -257,6 +298,33 @@ async fn a_relative_path_folder_is_neither_searched_nor_passed_on() {
         .expect("launches");
 
     assert_eq!(mock.logged("env").await["PATH"], bin.to_str().unwrap());
+}
+
+/// An empty `PATH` also means the working folder.
+#[tokio::test]
+async fn a_path_with_only_relative_folders_is_replaced() {
+    let mock = Mock::new();
+    let mut profile = mock.profile(&json!(["read", { "reply": hello() }]));
+    profile.command = mock.folder("bin/kiro-cli").to_str().unwrap().into();
+    profile.env = vec![EnvVar {
+        name: "PATH".into(),
+        value: "bin:.".into(),
+    }];
+
+    let launched = mock.backend(&[]).test_launch(&profile).await;
+
+    launched.expect("launches");
+    assert_eq!(mock.logged("env").await["PATH"], "/usr/bin:/bin");
+}
+
+#[tokio::test]
+async fn an_agent_that_floods_docent_is_stopped() {
+    let mock = Mock::new();
+
+    let err = mock.launch(json!(["flood"])).await.unwrap_err();
+
+    assert_eq!(err.kind(), "agent_malformed");
+    assert!(err.to_string().contains("too much"), "{err}");
 }
 
 #[tokio::test]

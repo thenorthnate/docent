@@ -5,11 +5,9 @@
 mod acp;
 mod backend;
 mod process;
-mod profiles;
+pub mod profiles;
 
 pub use acp::AcpBackend;
 pub use backend::{AgentBackend, AgentInfo, LaunchError};
 pub use process::RunningAgents;
-pub use profiles::{
-    DetectedAgent, ListedProfile, ProfileError, create, detect, find, list, update,
-};
+pub use profiles::ProfileError;
