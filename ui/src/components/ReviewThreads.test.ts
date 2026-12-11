@@ -69,6 +69,8 @@ async function mountApp(threads: ReviewThread[] | string, reply: (args: ReplyArg
       case "reanchor_drafts":
       case "list_drafts":
         return [];
+      case "pull_trust":
+        return { trusted: true, head_repo: "same" };
       case "review_threads":
         if (typeof threads === "string") throw { kind: "unreachable", message: threads };
         return { threads, truncated: false } satisfies PullThreads;

@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
 import ReviewThreadCard from "@/components/ReviewThreadCard.vue";
+import TrustCard from "@/components/TrustCard.vue";
 import YourReview from "@/components/YourReview.vue";
 import type { ReviewThread } from "@/lib/review";
 import { useReviewStore } from "@/stores/review";
 
 /**
- * The right-hand panel of the review page (PLAN §5.4): Your review, then the
- * threads the diff can't show. The agents' tabs join it later.
+ * The right-hand panel of the review page (PLAN §5.4): Your review, the trust
+ * card while the PR is untrusted, then the threads the diff can't show. The
+ * agents' tabs join it later.
  */
 const review = useReviewStore();
 const { outdated, threads, threadsError, threadsTruncated } = storeToRefs(review);
@@ -35,6 +37,7 @@ function codeOf(thread: ReviewThread): string {
     class="space-y-3 text-sm"
   >
     <YourReview />
+    <TrustCard />
     <p
       v-if="threadsError"
       role="alert"

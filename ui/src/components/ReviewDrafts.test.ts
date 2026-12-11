@@ -49,6 +49,8 @@ async function mountApp(stored: Draft[] = []) {
         return DIFF;
       case "viewed_files":
         return [];
+      case "pull_trust":
+        return { trusted: true, head_repo: "same" };
       case "review_threads":
         return { threads: [], truncated: false };
       case "moved_blocks":

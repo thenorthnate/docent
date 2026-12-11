@@ -178,6 +178,18 @@ describe("Trust card", () => {
     expect(card().findAll("button")).toHaveLength(0);
   });
 
+  it("closes the dialog when another PR opens, so it can't trust a repo it wasn't opened for", async () => {
+    const { card, router, argsOf } = await mountApp(() => trust(false));
+    await press(card().element, "Trust repo…");
+
+    await router.push("/review/ghe.corp.test/octocat/Hello-World/9");
+    await flushPromises();
+
+    expect(card().exists()).toBe(true);
+    expect(dialog()).toBeNull();
+    expect(argsOf("trust_repo")).toEqual([]);
+  });
+
   it("ignores an answer for a PR that is no longer open", async () => {
     let answerFirst!: (found: PullTrust) => void;
     const answers = [new Promise<PullTrust>((r) => (answerFirst = r)), trust(false)];
