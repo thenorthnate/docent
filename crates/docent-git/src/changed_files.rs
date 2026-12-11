@@ -54,31 +54,11 @@ impl Git {
         base_sha: &str,
         head_sha: &str,
     ) -> Result<Vec<ChangedFile>, GitError> {
-        for sha in [base_sha, head_sha] {
-            if !is_full_sha(sha) {
-                return Err(GitError::InvalidSha(sha.to_string()));
-            }
-        }
-        let worktree = self.checked_worktree(clone, dest).await?;
-        // A partial clone fetches the objects it lacks as each of these asks for
-        // them, so they get as long as a fetch.
-        let commit = format!("{base_sha}^{{commit}}");
-        if self
-            .run_hardened(worktree, &["cat-file", "-e", &commit], NETWORK_TIMEOUT)
-            .await
-            .is_err()
-        {
-            let base_ref = format!("{}base", pull_refs(remote, dest.number()));
-            let refspec = format!("+{base_sha}:{base_ref}");
-            self.fetch_into(clone, remote, &refspec).await?;
-        }
         let merge_base = self
-            .run_hardened(
-                worktree,
-                &["merge-base", base_sha, head_sha],
-                NETWORK_TIMEOUT,
-            )
+            .merge_base(clone, remote, dest, base_sha, head_sha)
             .await?;
+        // `merge_base` has just checked it.
+        let worktree = dest.path();
         // Plumbing, so the user's `diff.*` display settings don't apply, and
         // attributes in the PR can't pick out a configured diff command.
         let diff = [
@@ -91,13 +71,64 @@ impl Git {
             "--no-ext-diff",
             "--no-textconv",
             "--end-of-options",
-            merge_base.trim(),
+            &merge_base,
             head_sha,
         ];
         let output = self
             .run_hardened_bytes(worktree, &diff, NETWORK_TIMEOUT)
             .await?;
         parse(&output).ok_or_else(|| GitError::Failed("unexpected diff-tree output".to_string()))
+    }
+
+    /// The merge base of `base_sha` and `head_sha`, whose files are the old
+    /// side of the PR's diff, asked in `clone`'s open worktree at `dest`. A
+    /// base the clone doesn't have is fetched from `remote` first.
+    pub async fn merge_base(
+        &self,
+        clone: &Path,
+        remote: &str,
+        dest: &PrWorktreePath,
+        base_sha: &str,
+        head_sha: &str,
+    ) -> Result<String, GitError> {
+        for sha in [base_sha, head_sha] {
+            if !is_full_sha(sha) {
+                return Err(GitError::InvalidSha(sha.to_string()));
+            }
+        }
+        let worktree = self.checked_worktree(clone, dest).await?;
+        // A partial clone fetches the objects it lacks as each of these asks for
+        // them, so they get as long as a fetch.
+        let commit = format!("{base_sha}^{{commit}}");
+        let look = ["cat-file", "-e", &commit];
+        if self
+            .run_hardened(worktree, &look, NETWORK_TIMEOUT)
+            .await
+            .is_err()
+        {
+            let base_ref = format!("{}base", pull_refs(remote, dest.number()));
+            let refspec = format!("+{base_sha}:{base_ref}");
+            let fetched = self.fetch_into(clone, remote, &refspec).await;
+            // Opening a PR asks for its base several times at once, and git
+            // fails a fetch whose ref another one wrote meanwhile. The commit
+            // is there all the same.
+            if fetched.is_err()
+                && self
+                    .run_hardened(worktree, &look, NETWORK_TIMEOUT)
+                    .await
+                    .is_err()
+            {
+                fetched?;
+            }
+        }
+        let merge_base = self
+            .run_hardened(
+                worktree,
+                &["merge-base", base_sha, head_sha],
+                NETWORK_TIMEOUT,
+            )
+            .await?;
+        Ok(merge_base.trim().to_string())
     }
 
     /// Whether `clone` still has commit `sha`, asked in its open worktree at

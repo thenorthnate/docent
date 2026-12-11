@@ -13,13 +13,14 @@ use tokio::sync::RwLock;
 use crate::changed_files::{self, FileBlobs, PullRange};
 use crate::closed;
 use crate::command_error::CommandError;
+use crate::drafts::{self, DraftInput};
 use crate::evict::evict;
 use crate::moves::MovesCache;
 use crate::reanchor;
 use crate::worktree::{self, OpenedPr};
 
 /// Read while a PR's worktree is being opened, its files listed, diffed or
-/// searched for moves, or its comments re-anchored; written while worktrees
+/// searched for moves, or its comments saved or re-anchored; written while worktrees
 /// are evicted or those of closed PRs removed. So one is never removed while
 /// it is in use.
 /// Whatever reads it must end with `evict_soon`.
@@ -118,6 +119,21 @@ impl Worktrees {
             reanchor::reanchor_drafts(&self.store, &self.git, &self.root, range).await
         };
         (drafts, self.evict_soon())
+    }
+
+    /// Adds a pending comment to a PR, reading what its diff was compared with
+    /// in its open worktree, then enforces the disk cap in the background, as
+    /// a listing does.
+    pub async fn create_draft(
+        &self,
+        range: &PullRange,
+        draft: DraftInput,
+    ) -> (Result<Draft, CommandError>, JoinHandle<()>) {
+        let created = {
+            let _reading = self.in_use.read().await;
+            drafts::create_draft(&self.store, &self.git, &self.root, range, draft).await
+        };
+        (created, self.evict_soon())
     }
 
     /// Removes the worktrees and pins of PRs the forge says are closed or

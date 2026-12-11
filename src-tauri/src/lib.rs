@@ -8,6 +8,8 @@ mod drafts;
 mod evict;
 mod inbox;
 mod moves;
+#[cfg(all(test, unix))]
+mod pr_fixture;
 mod profiles;
 mod reanchor;
 mod remember;
@@ -334,7 +336,7 @@ async fn list_drafts(
     drafts::list_drafts(&store, &pr).await
 }
 
-/// Moves a PR's pending comments to the head its worktree is open at, marks
+/// Moves a PR's pending comments to the commits its diff now compares, marks
 /// those whose lines changed stale, and returns them all, oldest first. The
 /// review page asks on opening a PR. A failure changes none of them.
 #[tauri::command]
@@ -350,14 +352,20 @@ async fn reanchor_drafts(
     drafts
 }
 
-/// Adds a pending comment to a PR's review.
+/// Adds a pending comment to a PR's review, on lines of the diff that `range`
+/// compares. The PR's worktree must be open.
 #[tauri::command]
 async fn create_draft(
-    pr: viewed::PullRef,
+    range: changed_files::PullRange,
     draft: drafts::DraftInput,
+    app: AppHandle,
+    state: State<'_, AppState>,
     store: State<'_, Store>,
 ) -> Result<Draft, CommandError> {
-    drafts::create_draft(&store, &pr, draft).await
+    let worktrees = worktrees(&app, &state, &store).await?;
+    // The eviction carries on in the background.
+    let (created, _evicting) = worktrees.create_draft(&range, draft).await;
+    created
 }
 
 /// Replaces a pending comment's text.

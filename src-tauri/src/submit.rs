@@ -117,6 +117,7 @@ mod tests {
     use docent_store::{NewDraft, NewRepo, RepoId};
 
     const HEAD: &str = "6dcb09b5b57875f334f61aebed695e2e4193db5e";
+    const BASE: &str = "3333333333333333333333333333333333333333";
     const NEWER: &str = "7fd1a60b01f91b314f59955a4e4d4e80d8edf11d";
 
     fn pr(repo: &str) -> PullRef {
@@ -154,6 +155,7 @@ mod tests {
             anchor,
             body: body.into(),
             head_sha: HEAD.into(),
+            merge_base_sha: Some(BASE.into()),
         };
         store.create_draft(repo, 7, &draft).await.unwrap()
     }
@@ -236,7 +238,7 @@ mod tests {
         let (store, repo) = watching_hello_world().await;
         let stale = draft(&store, repo, lines(Side::Right, 2, 2), "Hm.").await;
         store
-            .reanchor_draft(stale.id, HEAD, NEWER, None)
+            .reanchor_draft(&stale, BASE, NEWER, None)
             .await
             .unwrap();
         let forge = FakeForge::default();

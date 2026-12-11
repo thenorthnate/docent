@@ -14,6 +14,9 @@ pub struct NewDraft {
     pub body: String,
     /// The PR head the anchor's lines were read at.
     pub head_sha: String,
+    /// The merge base they were compared with, whose files are the old side.
+    /// `None` if it isn't known.
+    pub merge_base_sha: Option<String>,
 }
 
 /// A pending comment, as the UI sees it.
@@ -24,8 +27,12 @@ pub struct Draft {
     pub anchor: Anchor,
     pub body: String,
     pub head_sha: String,
-    /// Its lines changed at a later head, so it can't be submitted until it
-    /// is placed again or dropped.
+    /// As in [`NewDraft`]; `None` for a comment saved before it was recorded.
+    /// The UI has no use for it.
+    #[serde(skip_serializing)]
+    pub merge_base_sha: Option<String>,
+    /// Its lines changed at a later head or merge base, so it can't be
+    /// submitted until it is placed again or dropped.
     pub stale: bool,
     /// General (`None`) or a review lens, from M4.
     pub kind: Option<String>,
@@ -34,7 +41,8 @@ pub struct Draft {
 /// The columns of a [`DraftRow`]. A macro for the reason `select_repo!` is.
 macro_rules! draft_columns {
     () => {
-        "id, path, side, line, line_start, body_md, head_sha, stale, kind "
+        "id, path, side, line, line_start, body_md, head_sha, merge_base_sha, \
+         stale, kind "
     };
 }
 
@@ -63,6 +71,7 @@ struct DraftRow {
     line_start: Option<i64>,
     body_md: String,
     head_sha: String,
+    merge_base_sha: Option<String>,
     stale: bool,
     kind: Option<String>,
 }
@@ -91,6 +100,7 @@ impl TryFrom<DraftRow> for Draft {
             anchor,
             body: row.body_md,
             head_sha: row.head_sha,
+            merge_base_sha: row.merge_base_sha,
             stale: row.stale,
             kind: row.kind,
         })
@@ -128,8 +138,8 @@ impl Store {
         let (side, line, line_start) = anchor_columns(&draft.anchor)?;
         let row: DraftRow = sqlx::query_as(concat!(
             "INSERT INTO pending_comments ",
-            "(repo_id, number, path, side, line, line_start, body_md, head_sha) ",
-            "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ",
+            "(repo_id, number, path, side, line, line_start, body_md, head_sha, merge_base_sha) ",
+            "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ",
             "RETURNING ",
             draft_columns!()
         ))
@@ -141,6 +151,7 @@ impl Store {
         .bind(line_start)
         .bind(&draft.body)
         .bind(&draft.head_sha)
+        .bind(&draft.merge_base_sha)
         .fetch_one(&self.pool)
         .await?;
         row.try_into()
@@ -160,44 +171,50 @@ impl Store {
         row.ok_or(StoreError::DraftNotFound(id))?.try_into()
     }
 
-    /// Records where a pending comment written at `from_head` belongs at
-    /// `to_head`, as [`crate::reanchor`] or the user placed it. With no
-    /// anchor it is marked stale, keeping the lines and head it was written
-    /// on. Returns `None`, changing nothing, if the comment is no longer at
-    /// `from_head`.
+    /// Records where `draft` belongs at `head` compared with `merge_base`, as
+    /// [`crate::reanchor`] or the user placed it. With no anchor it is marked
+    /// stale, keeping the lines and commits it was written on. Returns
+    /// `None`, changing nothing, if the comment is no longer on the commits
+    /// `draft` has.
     pub async fn reanchor_draft(
         &self,
-        id: DraftId,
-        from_head: &str,
-        to_head: &str,
+        draft: &Draft,
+        merge_base: &str,
+        head: &str,
         anchor: Option<&Anchor>,
     ) -> Result<Option<Draft>, StoreError> {
+        let id = draft.id;
         let row: Option<DraftRow> = match anchor {
             None => {
                 sqlx::query_as(concat!(
-                    "UPDATE pending_comments SET stale = 1 WHERE id = ?1 AND head_sha = ?2 ",
+                    "UPDATE pending_comments SET stale = 1 ",
+                    "WHERE id = ?1 AND head_sha = ?2 AND merge_base_sha IS ?3 ",
                     "RETURNING ",
                     draft_columns!()
                 ))
                 .bind(id)
-                .bind(from_head)
+                .bind(&draft.head_sha)
+                .bind(&draft.merge_base_sha)
                 .fetch_optional(&self.pool)
                 .await?
             }
             Some(anchor) => {
                 let (side, line, line_start) = anchor_columns(anchor)?;
                 sqlx::query_as(concat!(
-                    "UPDATE pending_comments SET side = ?3, line = ?4, line_start = ?5, ",
-                    "head_sha = ?6, stale = 0 WHERE id = ?1 AND head_sha = ?2 ",
+                    "UPDATE pending_comments SET side = ?4, line = ?5, line_start = ?6, ",
+                    "head_sha = ?7, merge_base_sha = ?8, stale = 0 ",
+                    "WHERE id = ?1 AND head_sha = ?2 AND merge_base_sha IS ?3 ",
                     "RETURNING ",
                     draft_columns!()
                 ))
                 .bind(id)
-                .bind(from_head)
+                .bind(&draft.head_sha)
+                .bind(&draft.merge_base_sha)
                 .bind(side)
                 .bind(line)
                 .bind(line_start)
-                .bind(to_head)
+                .bind(head)
+                .bind(merge_base)
                 .fetch_optional(&self.pool)
                 .await?
             }

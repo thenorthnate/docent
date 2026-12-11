@@ -3,6 +3,8 @@
 use docent_store::{Anchor, Draft, NewDraft, RepoId, Side, Store, StoreError};
 
 const HEAD: &str = "1111111111111111111111111111111111111111";
+const BASE: &str = "3333333333333333333333333333333333333333";
+const NEW_BASE: &str = "4444444444444444444444444444444444444444";
 const NEW_HEAD: &str = "2222222222222222222222222222222222222222";
 
 async fn watched(store: &Store) -> RepoId {
@@ -25,6 +27,7 @@ fn on_lines(start: u64, end: u64, body: &str) -> NewDraft {
         },
         body: body.to_string(),
         head_sha: HEAD.to_string(),
+        merge_base_sha: Some(BASE.to_string()),
     }
 }
 
@@ -59,11 +62,10 @@ async fn drafts_are_listed_per_pr_oldest_first() {
             (Anchor::File, "Split this file?")
         ]
     );
-    assert!(
-        drafts
-            .iter()
-            .all(|d| d.head_sha == HEAD && !d.stale && d.kind.is_none())
-    );
+    assert!(drafts.iter().all(|d| d.head_sha == HEAD
+        && d.merge_base_sha.as_deref() == Some(BASE)
+        && !d.stale
+        && d.kind.is_none()));
 }
 
 #[tokio::test]
@@ -148,19 +150,20 @@ async fn reanchoring_moves_a_draft_to_the_new_head() {
     let moved = on_lines(6, 8, "").anchor;
 
     let result = store
-        .reanchor_draft(draft.id, HEAD, NEW_HEAD, Some(&moved))
+        .reanchor_draft(&draft, NEW_BASE, NEW_HEAD, Some(&moved))
         .await;
 
     let expected = Draft {
         anchor: moved,
         head_sha: NEW_HEAD.to_string(),
+        merge_base_sha: Some(NEW_BASE.to_string()),
         ..draft
     };
     assert_eq!(result, Ok(Some(expected.clone())));
     assert_eq!(store.drafts(repo, 7).await.unwrap(), [expected]);
 }
 
-/// It keeps its lines and head, so the UI can show where it was written.
+/// It keeps its lines and commits, so the UI can show where it was written.
 #[tokio::test]
 async fn a_draft_with_no_new_place_is_marked_stale() {
     let store = Store::open_in_memory().await.unwrap();
@@ -170,7 +173,7 @@ async fn a_draft_with_no_new_place_is_marked_stale() {
         .await
         .unwrap();
 
-    let result = store.reanchor_draft(draft.id, HEAD, NEW_HEAD, None).await;
+    let result = store.reanchor_draft(&draft, NEW_BASE, NEW_HEAD, None).await;
 
     let expected = Draft {
         stale: true,
@@ -189,18 +192,19 @@ async fn placing_a_stale_draft_again_makes_it_current() {
         .await
         .unwrap();
     store
-        .reanchor_draft(draft.id, HEAD, NEW_HEAD, None)
+        .reanchor_draft(&draft, NEW_BASE, NEW_HEAD, None)
         .await
         .unwrap();
 
     let placed = Anchor::File;
     let result = store
-        .reanchor_draft(draft.id, HEAD, NEW_HEAD, Some(&placed))
+        .reanchor_draft(&draft, NEW_BASE, NEW_HEAD, Some(&placed))
         .await;
 
     let expected = Draft {
         anchor: placed,
         head_sha: NEW_HEAD.to_string(),
+        merge_base_sha: Some(NEW_BASE.to_string()),
         ..draft
     };
     assert_eq!(result, Ok(Some(expected)));
@@ -215,13 +219,37 @@ async fn a_draft_that_changed_since_it_was_read_is_left_alone() {
         .await
         .unwrap();
     store
-        .reanchor_draft(draft.id, HEAD, NEW_HEAD, Some(&draft.anchor))
+        .reanchor_draft(&draft, NEW_BASE, NEW_HEAD, Some(&draft.anchor))
         .await
         .unwrap();
     let current = store.drafts(repo, 7).await.unwrap();
 
     for anchor in [None, Some(&Anchor::File)] {
-        let result = store.reanchor_draft(draft.id, HEAD, NEW_HEAD, anchor).await;
+        let result = store
+            .reanchor_draft(&draft, NEW_BASE, NEW_HEAD, anchor)
+            .await;
+        assert_eq!(result, Ok(None));
+    }
+    assert_eq!(store.drafts(repo, 7).await.unwrap(), current);
+}
+
+/// The base can move on its own, so the head alone doesn't tell.
+#[tokio::test]
+async fn a_draft_whose_merge_base_changed_since_it_was_read_is_left_alone() {
+    let store = Store::open_in_memory().await.unwrap();
+    let repo = watched(&store).await;
+    let draft = store
+        .create_draft(repo, 7, &on_lines(4, 6, "Why?"))
+        .await
+        .unwrap();
+    store
+        .reanchor_draft(&draft, NEW_BASE, HEAD, Some(&draft.anchor))
+        .await
+        .unwrap();
+    let current = store.drafts(repo, 7).await.unwrap();
+
+    for anchor in [None, Some(&Anchor::File)] {
+        let result = store.reanchor_draft(&draft, BASE, HEAD, anchor).await;
         assert_eq!(result, Ok(None));
     }
     assert_eq!(store.drafts(repo, 7).await.unwrap(), current);
@@ -230,10 +258,61 @@ async fn a_draft_that_changed_since_it_was_read_is_left_alone() {
 #[tokio::test]
 async fn reanchoring_a_draft_that_is_gone_fails() {
     let store = Store::open_in_memory().await.unwrap();
+    let repo = watched(&store).await;
+    let gone = store
+        .create_draft(repo, 7, &on_lines(1, 1, "Hm"))
+        .await
+        .unwrap();
+    store.delete_draft(gone.id).await.unwrap();
 
-    let result = store.reanchor_draft(42, HEAD, NEW_HEAD, None).await;
+    let result = store.reanchor_draft(&gone, NEW_BASE, NEW_HEAD, None).await;
 
-    assert_eq!(result, Err(StoreError::DraftNotFound(42)));
+    assert_eq!(result, Err(StoreError::DraftNotFound(gone.id)));
+}
+
+/// A comment saved before merge bases were recorded has none until it is
+/// placed again.
+#[tokio::test]
+async fn a_draft_from_before_the_merge_base_migration_loads_and_is_placed() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("docent.db");
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(&path)
+        .create_if_missing(true);
+    let pool = sqlx::SqlitePool::connect_with(options).await.unwrap();
+    let mut before = sqlx::migrate!("./migrations");
+    before.migrations.to_mut().retain(|m| m.version < 10);
+    before.run(&pool).await.expect("migrates to version 9");
+    sqlx::raw_sql(
+        "INSERT INTO accounts (id, forge, host, login, auth_source) \
+         VALUES (1, 'github', 'github.com', 'octocat', 'gh'); \
+         INSERT INTO repos (id, account_id, owner, name, default_branch) \
+         VALUES (1, 1, 'octocat', 'hello', 'main'); \
+         INSERT INTO pending_comments (repo_id, number, path, side, line, body_md, head_sha) \
+         VALUES (1, 7, 'src/lib.rs', 'LEFT', 4, 'Why?', '1111111111111111111111111111111111111111')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+
+    let store = Store::open(&path).await.expect("migrates");
+
+    let drafts = store.drafts(1, 7).await.expect("lists");
+    let [draft] = &drafts[..] else {
+        panic!("one draft: {drafts:?}")
+    };
+    assert_eq!((draft.body.as_str(), draft.stale), ("Why?", false));
+    assert_eq!(draft.merge_base_sha, None);
+    let placed = store
+        .reanchor_draft(draft, NEW_BASE, NEW_HEAD, Some(&draft.anchor))
+        .await;
+    let expected = Draft {
+        head_sha: NEW_HEAD.to_string(),
+        merge_base_sha: Some(NEW_BASE.to_string()),
+        ..draft.clone()
+    };
+    assert_eq!(placed, Ok(Some(expected)));
 }
 
 #[tokio::test]

@@ -342,7 +342,7 @@ ACP gives Docent no way to read an agent's settings; Inherit mode works by not o
 
 - Existing review threads show inline in the diff under their lines. Threads whose lines aren't in the current diff are listed under **Outdated** in the right-hand panel, with their file, original line and code.
 - Click a line number or select lines within one hunk → a new comment box at the top of the right-hand panel, under **Your review** (markdown, preview, GitHub `suggestion` blocks). GitHub accepts line comments only inside a hunk or its 3 context lines; other lines offer a **file comment** instead. Comments on deleted lines need split view (whether unified view gets them is in `OPEN-QUESTIONS.md`).
-- Pending comments are local drafts in the store until you submit, so they survive restarts and stay private. Each records the head SHA it was written on. When the head moves, opening the PR re-anchors drafts whose lines are unchanged and marks the rest **stale**, as it does a draft whose file left the PR or whose old head is gone; submit is blocked until each is fixed or dropped. If you already have a pending review on github.com, submitting fails with a clear error and the drafts are kept.
+- Pending comments are local drafts in the store until you submit, so they survive restarts and stay private. Each records the head SHA it was written on and the merge base its diff was read from, since the base can take in some of the PR's commits, or the PR be retargeted, while the head stays. When either moves, opening the PR re-anchors drafts whose lines are unchanged and marks the rest **stale**, as it does a draft whose file left the PR or whose old head is gone; submit is blocked until each is fixed or dropped. If you already have a pending review on github.com, submitting fails with a clear error and the drafts are kept.
 - Comments collect into a **pending review**, then go out together with **Comment / Approve / Request changes**.
 - Reply to, resolve and unresolve existing threads. Single comments can also post immediately.
 
@@ -489,8 +489,9 @@ lens_runs(id, lens, lens_hash, profile_id, pr_id NULL, project_id NULL, repo_id,
           started_at, finished_at, transcript_path, transcript_expires_at)
 findings(id, lens_run_id, repo_id, fingerprint, file, line_start, line_end, anchored BOOL, severity, category,
          title, body_md, suggestion, steering_rule_id NULL, test_code NULL, dismissed BOOL, saved BOOL)
-pending_comments(id, repo_id, number, path, side NULL, line NULL, line_start NULL, body_md, head_sha, stale BOOL,
-                 kind NULL, from_finding_id NULL)               -- line NULL = file comment; kind NULL = General (M4);
+pending_comments(id, repo_id, number, path, side NULL, line NULL, line_start NULL, body_md, head_sha,
+                 merge_base_sha NULL, stale BOOL, kind NULL, from_finding_id NULL)
+                                                                -- line NULL = file comment; kind NULL = General (M4);
                                                                 -- from_finding_id added with findings (M4)
 bookmarks(id, repo_id, file, line, snippet, origin_sha, label)
 projects(id, name)
