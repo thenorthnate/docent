@@ -8,6 +8,8 @@ mod drafts;
 mod evict;
 mod inbox;
 mod moves;
+#[cfg(all(test, unix))]
+mod pr_fixture;
 mod profiles;
 mod reanchor;
 mod remember;
