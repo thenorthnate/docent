@@ -271,7 +271,7 @@ describe("AgentProfilesSection", () => {
 
     await click(wrapper, "Test launch Kiro");
 
-    expect(calls.at(-1)).toEqual({ cmd: "test_agent_profile", args: { id: 7 } });
+    expect(calls[calls.length - 1]).toEqual({ cmd: "test_agent_profile", args: { id: 7 } });
     expect(wrapper.get("[data-testid=launch-result]").text()).toBe("It works: Kiro CLI 1.2.3");
   });
 
