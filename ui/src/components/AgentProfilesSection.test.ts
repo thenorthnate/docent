@@ -152,10 +152,10 @@ describe("AgentProfilesSection", () => {
     await click(wrapper, "Edit Gemini");
     await fill(wrapper, { name: "Gemini 2" });
 
-    const { name: _, id: __, agent: ___, ...rest } = gemini;
+    const { command, args, env } = gemini;
     expect(calls).toContainEqual({
       cmd: "update_agent_profile",
-      args: { id: 1, profile: { name: "Gemini 2", ...rest } },
+      args: { id: 1, profile: { name: "Gemini 2", command, args, env } },
     });
     expect(texts(wrapper, "profile")).toEqual([expect.stringContaining("Gemini 2")]);
   });
