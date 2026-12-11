@@ -5,7 +5,7 @@ use std::sync::{Mutex, PoisonError};
 
 use crate::github::RepoName;
 use crate::{
-    Forge, HeadRepo, ManualMove, NewReview, PullOverview, PullRef, PullStates, PullThreads,
+    Forge, ManualMove, NewReview, PullOrigin, PullOverview, PullRef, PullStates, PullThreads,
     RepoError, Section, SectionPulls, ThreadComment,
 };
 
@@ -13,7 +13,7 @@ use crate::{
 /// section whatever the manual moves, [`Forge::pull_overview`] with a fixed
 /// overview for any PR, and [`Forge::pull_states`] with the fixed states of
 /// the PRs asked about, [`Forge::review_threads`] with fixed threads for any
-/// PR, [`Forge::head_repo`] with a fixed head repo for any PR,
+/// PR, [`Forge::pull_origin`] with a fixed origin for any PR,
 /// [`Forge::submit_review`] with success or a fixed error,
 /// [`Forge::reply_to_thread`] with the reply as `octocat` posted it, and
 /// records what was asked.
@@ -24,8 +24,8 @@ pub struct FakeForge {
     asked: Mutex<Vec<Vec<Section>>>,
     moves_asked: Mutex<Vec<Vec<ManualMove>>>,
     overviews_asked: Mutex<Vec<String>>,
-    head_repo: Option<HeadRepo>,
-    head_repos_asked: Mutex<Vec<String>>,
+    origin: Option<PullOrigin>,
+    origins_asked: Mutex<Vec<String>>,
     states: PullStates,
     states_asked: Mutex<Vec<Vec<PullRef>>>,
     threads: Option<PullThreads>,
@@ -52,11 +52,11 @@ impl FakeForge {
         }
     }
 
-    /// A forge where every PR's branch is in `head_repo`. Without one, every PR
-    /// is not found.
-    pub fn with_head_repo(head_repo: HeadRepo) -> Self {
+    /// A forge that answers every PR's origin with `origin`. Without one, every
+    /// PR is not found.
+    pub fn with_origin(origin: PullOrigin) -> Self {
         Self {
-            head_repo: Some(head_repo),
+            origin: Some(origin),
             ..Self::default()
         }
     }
@@ -97,9 +97,9 @@ impl FakeForge {
             .clone()
     }
 
-    /// The head repos asked for so far, as `host/owner/name#number`.
-    pub fn head_repos_asked(&self) -> Vec<String> {
-        self.head_repos_asked
+    /// The origins asked for so far, as `host/owner/name#number`.
+    pub fn origins_asked(&self) -> Vec<String> {
+        self.origins_asked
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
@@ -189,18 +189,18 @@ impl Forge for FakeForge {
         })
     }
 
-    async fn head_repo(
+    async fn pull_origin(
         &self,
         host: &str,
         repo: &RepoName,
         number: u64,
-    ) -> Result<HeadRepo, RepoError> {
+    ) -> Result<PullOrigin, RepoError> {
         let name = repo.to_string();
-        self.head_repos_asked
+        self.origins_asked
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(format!("{host}/{name}#{number}"));
-        self.head_repo.ok_or(RepoError::PullNotFound {
+        self.origin.clone().ok_or(RepoError::PullNotFound {
             host: host.to_string(),
             repo: name,
             number,

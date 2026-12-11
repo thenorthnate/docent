@@ -34,24 +34,25 @@ pub async fn pull_trust(
     pr: &PullRef,
 ) -> Result<PullTrust, CommandError> {
     let (name, repo) = watched_repo(store, &pr.host, &pr.owner, &pr.repo).await?;
-    let head_repo = forge.head_repo(&pr.host, &name, pr.number).await?;
-    let repo_trusted = store.repo_trusted(repo.id).await?;
+    let origin = forge.pull_origin(&pr.host, &name, pr.number).await?;
+    let repo_trusted = store.repo_trusted(repo.id, &origin.repo_id).await?;
     Ok(PullTrust {
-        trusted: decide(head_repo, repo_trusted),
-        head_repo,
+        trusted: decide(origin.head_repo, repo_trusted),
+        head_repo: origin.head_repo,
     })
 }
 
-/// **Trust repo and all future branches**, for the watched repo `owner/repo`
-/// on `host`.
+/// **Trust repo and all future branches**, for the watched repo `pr` is in.
+/// Asks the forge for the repo's ID, so the trust stays with this repo and not
+/// its name.
 pub async fn trust_repo(
+    forge: &impl Forge,
     store: &Store,
-    host: &str,
-    owner: &str,
-    repo: &str,
+    pr: &PullRef,
 ) -> Result<(), CommandError> {
-    let (_, repo) = watched_repo(store, host, owner, repo).await?;
-    Ok(store.trust_repo(repo.id).await?)
+    let (name, repo) = watched_repo(store, &pr.host, &pr.owner, &pr.repo).await?;
+    let origin = forge.pull_origin(&pr.host, &name, pr.number).await?;
+    Ok(store.trust_repo(repo.id, &origin.repo_id).await?)
 }
 
 #[cfg(test)]

@@ -141,6 +141,15 @@ pub enum HeadRepo {
     Unknown,
 }
 
+/// The repo a PR is in, and where its branch is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullOrigin {
+    /// The forge's own ID for the repo. Unlike its name, it stays with the repo
+    /// through a rename, and no other repo can take it.
+    pub repo_id: String,
+    pub head_repo: HeadRepo,
+}
+
 /// Whether a PR is still open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PullState {
@@ -208,14 +217,14 @@ pub trait Forge: Sync {
         number: u64,
     ) -> impl Future<Output = Result<PullOverview, RepoError>> + Send;
 
-    /// Whether the branch of PR `number` in `repo` on `host` is in that repo or
-    /// in a fork.
-    fn head_repo(
+    /// The repo PR `number` in `repo` on `host` is in, and whether its branch
+    /// is there too or in a fork.
+    fn pull_origin(
         &self,
         host: &str,
         repo: &RepoName,
         number: u64,
-    ) -> impl Future<Output = Result<HeadRepo, RepoError>> + Send;
+    ) -> impl Future<Output = Result<PullOrigin, RepoError>> + Send;
 
     /// The review threads on PR `number` in `repo` on `host`, for showing
     /// them in the diff.

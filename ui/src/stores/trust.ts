@@ -48,7 +48,7 @@ export const useTrustStore = defineStore("trust", () => {
   async function trustRepo() {
     const at = pr.value;
     if (!at) return;
-    await invoke("trust_repo", { host: at.host, owner: at.owner, repo: at.repo });
+    await invoke("trust_repo", { pr: at });
     await load();
   }
 

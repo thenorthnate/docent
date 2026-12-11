@@ -297,3 +297,13 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | A load that failed | Reused like any other, showing its error, since asking again at once would add to a rate limit. Refresh retries |
 | What makes a load out of date early | Submitting a review, replying to a thread (which GitHub may count as a review) and connecting a host, even when they fail, since any of them may have taken effect: the next visit loads. Moving a PR by hand and watching or unwatching a repo load at once, as before |
 | Closed PRs' worktrees | Checked with each load, so not when one is reused |
+
+### Added while building repo trust (#134)
+
+| Topic | Decision |
+|---|---|
+| Deleted or unknown head repo | Counts as a fork PR: trust in the repo doesn't cover it |
+| Forge can't be asked | The PR is untrusted, and the card says why, with **Retry**. No earlier answer is reused |
+| What trust is tied to | The forge's own ID for the repo, stored when trust is granted and compared each time. Another repo that takes the name of a renamed or deleted one isn't trusted; a plain rename keeps its trust |
+| Unwatching a repo | Keeps its trust, like its binding, so watching it again doesn't ask twice. It covers nothing while unwatched. Revoking is Settings' job (#140) |
+| The `trust` table | Only the columns repo trust needs. Branch and PR trust add theirs (#135) |

@@ -307,7 +307,7 @@ On top of trust, a repo can be marked **allow verification** (a separate checkbo
 - **Trust repo and all future branches**: covers all branches and future commits. Later PRs and branches auto-run under the rules in 5.5.
 - **Trust this branch only**: resets on each new push.
 
-Fork PRs always need **Trust this PR**, even in a trusted repo, and that resets on each push. A PR whose head repo is deleted or unknown counts as a fork PR. The core decides trust, asking the forge where the PR's branch is each time; if it can't find out, the PR is untrusted. Trust is stored locally and can be revoked in Settings.
+Fork PRs always need **Trust this PR**, even in a trusted repo, and that resets on each push. A PR whose head repo is deleted or unknown counts as a fork PR. The core decides trust, asking the forge where the PR's branch is each time; if it can't find out, the PR is untrusted. Trust goes with the forge's own ID for the repo, not its name, so a repo that takes the name of a renamed or deleted one isn't trusted. Trust is stored locally and can be revoked in Settings.
 
 **What trust means**: ACP permission requests are optional for agents, and not advertising `fs/write_text_file` doesn't stop an agent's built-in tools. So read-only is **best-effort**, not guaranteed, and the Trust dialog says so plainly. Controls:
 
@@ -464,7 +464,7 @@ accounts(id, forge, host, login, auth_source, keychain_ref NULL)   -- one login 
 repos(id, account_id, owner, name, default_branch, local_path NULL, watched BOOL, profile_id NULL)
 worktrees(repo_id, number, clone_path, remote, last_opened, title NULL)   -- PR worktrees; the path follows from repo_id + number; title for Open reviews (5.4)
 settings(key, value)                                          -- worktree_cap_bytes
-trust(id, repo_id, scope, granted_at)                          -- scope: repo | branch | pr; the branch, PR number and head commit
+trust(id, repo_id, scope, forge_repo_id, granted_at)           -- scope: repo | branch | pr; forge_repo_id: see 5.6; the branch, PR number and head commit
                                                                 -- are added with branch and PR trust (#135)
 pull_requests(id, repo_id, number, title, author, state, is_draft, is_fork, head_sha, base_sha, updated_at, raw_json)
 review_state(pr_id, last_reviewed_sha, last_seen_event_at)

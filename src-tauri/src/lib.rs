@@ -543,16 +543,15 @@ async fn pull_trust(
     trust::pull_trust(state.accounts(&store).await, &store, &pr).await
 }
 
-/// Trusts the watched repo `owner/repo` on `host` and all its future
-/// branches. The UI confirms with the user first.
+/// Trusts the watched repo a PR is in, and all its future branches. The UI
+/// confirms with the user first.
 #[tauri::command]
 async fn trust_repo(
-    host: String,
-    owner: String,
-    repo: String,
+    pr: viewed::PullRef,
+    state: State<'_, AppState>,
     store: State<'_, Store>,
 ) -> Result<(), CommandError> {
-    trust::trust_repo(&store, &host, &owner, &repo).await
+    trust::trust_repo(state.accounts(&store).await, &store, &pr).await
 }
 
 /// The app version, shown in the UI so a bug report can name it.
