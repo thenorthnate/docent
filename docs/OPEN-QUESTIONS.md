@@ -307,3 +307,12 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | What trust is tied to | The forge's own ID for the repo, stored when trust is granted and compared each time. Another repo that takes the name of a renamed or deleted one isn't trusted; a plain rename keeps its trust |
 | Unwatching a repo | Keeps its trust, like its binding, so watching it again doesn't ask twice. It covers nothing while unwatched. Revoking is Settings' job (#140) |
 | The `trust` table | Only the columns repo trust needs. Branch and PR trust add theirs (#135) |
+
+### Added while building agent profiles (#136)
+
+| Topic | Decision |
+|---|---|
+| Which agent a profile starts | Decided in the core by the command's file name: `claude-agent-acp` or `kiro-cli`. Anything else, including a wrapper script or `npx`, is an agent Docent can't run yet |
+| Command | A bare name, found on the login shell's `PATH` at launch, or an absolute path. Relative paths are refused: agents run in a PR's worktree, so the PR could supply the program. Offered profiles use the bare name, so they outlive an upgrade that moves the program |
+| Arguments and environment | One per line in the form, passed as written: no shell, quoting or expansion |
+| Profile names | Unique in any case, so a picker can tell them apart |
