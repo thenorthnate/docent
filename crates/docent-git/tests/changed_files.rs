@@ -354,6 +354,33 @@ async fn a_missing_commit_is_told_apart_from_a_failed_look() {
     assert_eq!(f.has(&head).await.unwrap_err().kind(), "git_failed");
 }
 
+/// A git that is killed says nothing, like one that finds the commit missing.
+#[tokio::test]
+async fn a_killed_git_does_not_call_a_commit_gone() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = Fixture::new(&[("a.txt", b"a\n")]);
+    let head = f.open_pr().await;
+    let path = std::env::var("PATH").expect("tests run with a PATH");
+    for (killed, expected) in [
+        ("*' cat-file '*", Ok(true)),
+        ("*' cat-file '*|*' rev-list '*", Err("git_failed")),
+    ] {
+        let bin = tempfile::tempdir().unwrap();
+        let script = bin.path().join("git");
+        let body = format!(
+            "#!/bin/sh\ncase \" $* \" in {killed}) kill -9 $$;; esac\nPATH='{path}' exec git \"$@\"\n"
+        );
+        std::fs::write(&script, body).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let git = Git::new(format!("{}:{path}", bin.path().display()).into());
+
+        let has = git.has_commit(&f.clone, &f.dest(), &head).await;
+
+        assert_eq!(has.map_err(|err| err.kind()), expected, "{killed}");
+    }
+}
+
 /// A partial clone asks the forge for what it lacks. Only the forge saying
 /// it doesn't have the commit means it is gone; being offline doesn't.
 #[tokio::test]

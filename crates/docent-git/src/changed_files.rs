@@ -119,10 +119,15 @@ impl Git {
             .await
         {
             Ok(_) => Ok(true),
-            // Git fails without a word when the commit is missing. A partial
-            // clone asks the forge for it first, whose answer is quoted.
-            Err(GitError::Failed(why)) if why.is_empty() || why.contains("not our ref") => {
-                Ok(false)
+            // A partial clone asked the forge, which doesn't have it either.
+            Err(GitError::Failed(why)) if why.contains("not our ref") => Ok(false),
+            // Git says nothing when the commit is missing, but nor does one
+            // that was killed. So ask again in a way that succeeds, printing
+            // nothing, if the commit is missing.
+            Err(GitError::Failed(why)) if why.is_empty() => {
+                let look = ["rev-list", "--no-walk", "--ignore-missing", sha];
+                let found = self.run_hardened(worktree, &look, NETWORK_TIMEOUT).await?;
+                Ok(!found.trim().is_empty())
             }
             Err(err) => Err(err),
         }
