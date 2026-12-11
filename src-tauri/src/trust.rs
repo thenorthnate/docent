@@ -19,29 +19,39 @@ pub struct PullTrust {
 
 /// The policy: trust in a repo covers the PRs from its own branches, and no
 /// others.
-fn decide(_head_repo: HeadRepo, _repo_trusted: bool) -> bool {
-    todo!()
+fn decide(head_repo: HeadRepo, repo_trusted: bool) -> bool {
+    match head_repo {
+        HeadRepo::Same => repo_trusted,
+        HeadRepo::Fork | HeadRepo::Unknown => false,
+    }
 }
 
 /// Whether `pr`, in a watched repo, is trusted. Asks the forge each time, and
 /// an error means untrusted.
 pub async fn pull_trust(
-    _forge: &impl Forge,
-    _store: &Store,
-    _pr: &PullRef,
+    forge: &impl Forge,
+    store: &Store,
+    pr: &PullRef,
 ) -> Result<PullTrust, CommandError> {
-    todo!()
+    let (name, repo) = watched_repo(store, &pr.host, &pr.owner, &pr.repo).await?;
+    let head_repo = forge.head_repo(&pr.host, &name, pr.number).await?;
+    let repo_trusted = store.repo_trusted(repo.id).await?;
+    Ok(PullTrust {
+        trusted: decide(head_repo, repo_trusted),
+        head_repo,
+    })
 }
 
 /// **Trust repo and all future branches**, for the watched repo `owner/repo`
 /// on `host`.
 pub async fn trust_repo(
-    _store: &Store,
-    _host: &str,
-    _owner: &str,
-    _repo: &str,
+    store: &Store,
+    host: &str,
+    owner: &str,
+    repo: &str,
 ) -> Result<(), CommandError> {
-    todo!()
+    let (_, repo) = watched_repo(store, host, owner, repo).await?;
+    Ok(store.trust_repo(repo.id).await?)
 }
 
 #[cfg(test)]
