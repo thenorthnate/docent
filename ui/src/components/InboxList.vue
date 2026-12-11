@@ -36,14 +36,14 @@ const showHost = computed(() => new Set(pulls.value.map((pr) => pr.host)).size >
 const rowId = (index: number) => `inbox-row-${index}`;
 const selectedIndex = computed(() => pulls.value.findIndex((pr) => pullKey(pr) === selectedPull.value));
 
-// Keep the selected row on screen as j/k move it.
+// Keep the selected row on screen as j/k move it, and on coming back to the inbox.
 watch(selectedIndex, async (index) => {
   if (index === -1) return;
   await nextTick();
   document.getElementById(rowId(index))?.scrollIntoView({ block: "nearest" });
-});
+}, { immediate: true });
 
-onMounted(inbox.load);
+onMounted(inbox.loadIfStale);
 </script>
 
 <template>

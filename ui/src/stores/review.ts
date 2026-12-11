@@ -5,6 +5,7 @@ import { kindOf, messageOf } from "@/lib/ipc";
 import { fileTreeRows } from "@/lib/fileTree";
 import type { LineCommentRefusal } from "@/lib/commentable";
 import type { ChangedFile, Draft, DraftAnchor, MovedBlock, PullThreads, ReplyResult, ReviewEvent, ReviewThread, ThreadComment } from "@/lib/review";
+import { useInboxStore } from "@/stores/inbox";
 import { type ViewedFile, type ViewedState, viewedState } from "@/lib/viewed";
 
 /** The PR being reviewed, and the commits its diff compares. */
@@ -110,6 +111,10 @@ export const useReviewStore = defineStore("review", () => {
       return { ok: true, comment };
     } catch (err) {
       return { ok: false, error: messageOf(err) };
+    } finally {
+      // GitHub may count the reply as a review, so the PR now waits on its
+      // author. As in `submitReview`, a failed one may have gone out.
+      useInboxStore().markStale();
     }
   }
 
@@ -294,6 +299,9 @@ export const useReviewStore = defineStore("review", () => {
       }
     } finally {
       submitting.value = false;
+      // The PR now waits on its author. Even after a failure: the review may
+      // have gone out, if only the forge's answer was lost.
+      useInboxStore().markStale();
     }
     if (range.value !== at) return true;
     await Promise.all([loadDrafts(latest, at), loadThreads(latest, at)]);

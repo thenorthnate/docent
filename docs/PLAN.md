@@ -202,7 +202,9 @@ For PRs in the second search, Docent fetches your latest review's commit and tim
 
 ### 5.3 Change tracking
 
-**In the MVP (M1–M4), refreshed when you open a PR or the inbox:**
+**In the MVP (M1–M4), refreshed when you open a PR, and when you open the inbox unless its last load is recent:**
+
+- **The inbox reuses its last load for 60 seconds**, counted from when the load started, so going to a PR and back doesn't repeat every search. GitHub allows 30 searches a minute, shared with `gh` and anything else on the account. **Refresh** always loads. So do moving a PR by hand and watching or unwatching a repo. After submitting a review, replying to a thread or connecting a host, the next visit to the inbox loads.
 
 - **"Reviewed" means** you submitted a review or clicked **Mark reviewed**. Opening a PR never counts.
 - On first sight of a PR, `last_reviewed_sha` comes from the commit of your latest submitted review on GitHub, so existing PRs and other machines start correctly.
@@ -332,7 +334,7 @@ ACP gives Docent no way to read an agent's settings; Inherit mode works by not o
 - Fetch PR heads, including `refs/pull/N/head` for forks, into `refs/docent/*` only. Old SHAs stay reachable for interdiffs after a force-push.
 - A PR's diff runs from the merge base of its head and the base SHA the forge gives for it, not the base branch, whose tip contains the head once the PR merges. A base the clone lacks is fetched by SHA, also into `refs/docent/*`.
 - Check out in detached HEAD, so your branches stay clean.
-- Delete a worktree when its PR closes or merges, checked at startup and on each inbox refresh with one GraphQL query per host for up to 100 PRs, and enforce a disk cap (10 GB by default, configurable) with least-recently-used eviction. Each open, listing of a PR's files and file diff ends with a check in the background, and nothing is evicted during any of them; the worktree opened last is never evicted. Eviction keeps the PR's `refs/docent/*` refs; they go when it closes or merges.
+- Delete a worktree when its PR closes or merges, checked at startup and each time the inbox loads (not when it reuses a recent load, see 5.3) with one GraphQL query per host for up to 100 PRs, and enforce a disk cap (10 GB by default, configurable) with least-recently-used eviction. Each open, listing of a PR's files and file diff ends with a check in the background, and nothing is evicted during any of them; the worktree opened last is never evicted. Eviction keeps the PR's `refs/docent/*` refs; they go when it closes or merges.
 
 ### 5.8 Commenting and submitting reviews (M1.5, M4)
 

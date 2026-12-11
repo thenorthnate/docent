@@ -3,6 +3,7 @@ import { onMounted, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/button";
 import { messageOf } from "@/lib/ipc";
+import { useInboxStore } from "@/stores/inbox";
 
 /**
  * A host the user connected, as the Rust core reports it. It never includes
@@ -20,6 +21,7 @@ const host = ref("github.com");
 const connecting = ref(false);
 /** The last error to show, or null when there is none. */
 const error = ref<string | null>(null);
+const inbox = useInboxStore();
 
 async function refresh() {
   try {
@@ -39,7 +41,9 @@ async function connect(target: string = host.value) {
     error.value = messageOf(err);
   } finally {
     // Even a failed connect can change the list: a reconnect's new error, or
-    // a host that connected but couldn't be saved.
+    // a host that connected but couldn't be saved. The inbox asks every
+    // connected host, so its last load may be out of date too.
+    inbox.markStale();
     await refresh();
     connecting.value = false;
   }

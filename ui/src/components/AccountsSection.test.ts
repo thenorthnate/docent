@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { createPinia } from "pinia";
 import AccountsSection from "./AccountsSection.vue";
 
 type Account = { host: string; login: string; error?: { kind: string; message: string } | null };
@@ -35,7 +36,7 @@ function mockCore(logins: Record<string, string>, failure?: { kind: string; mess
 }
 
 async function mountSection() {
-  const wrapper = mount(AccountsSection);
+  const wrapper = mount(AccountsSection, { global: { plugins: [createPinia()] } });
   await flushPromises();
   return wrapper;
 }

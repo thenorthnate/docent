@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted } from "vue";
 import { storeToRefs } from "pinia";
 import { useRouter } from "vue-router";
 import InboxPreview from "@/components/InboxPreview.vue";
@@ -8,11 +8,10 @@ import { pullKey } from "@/lib/pull";
 import { useInboxStore, type PullSummary } from "@/stores/inbox";
 
 const router = useRouter();
-const { selectedSection } = storeToRefs(useInboxStore());
+const { selectedSection, selectedPullKey } = storeToRefs(useInboxStore());
 /** The rows of the section the list shows. */
 const pulls = computed(() => selectedSection.value.pulls);
-const selectedKey = ref<string | null>(null);
-const selectedIndex = computed(() => pulls.value.findIndex((pr) => pullKey(pr) === selectedKey.value));
+const selectedIndex = computed(() => pulls.value.findIndex((pr) => pullKey(pr) === selectedPullKey.value));
 /** The selected PR, or `null` once a reload no longer lists it. */
 const selected = computed(() => pulls.value[selectedIndex.value] ?? null);
 
@@ -21,7 +20,7 @@ function move(step: number) {
   if (!pulls.value.length) return;
   const at = selectedIndex.value;
   const next = at === -1 ? 0 : Math.min(Math.max(at + step, 0), pulls.value.length - 1);
-  selectedKey.value = pullKey(pulls.value[next]);
+  selectedPullKey.value = pullKey(pulls.value[next]);
 }
 
 function open(pr: PullSummary) {
@@ -62,7 +61,7 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
         Inbox
       </h1>
       <InboxList
-        v-model:selected-pull="selectedKey"
+        v-model:selected-pull="selectedPullKey"
         @open="open"
       />
     </div>
