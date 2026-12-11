@@ -2,6 +2,9 @@
 
 use docent_store::{NewRepo, RepoId, Store, StoreError};
 
+/// The forge's own ID for a repo, which a rename doesn't change.
+const FORGE_ID: &str = "R_hello";
+
 async fn watched(store: &Store, host: &str, name: &str) -> RepoId {
     let account = store.upsert_account(host, "octocat").await.unwrap();
     let repo = NewRepo {
@@ -16,15 +19,15 @@ async fn watched(store: &Store, host: &str, name: &str) -> RepoId {
 async fn a_repo_is_untrusted_until_it_is_trusted() {
     let store = Store::open_in_memory().await.unwrap();
     let repo = watched(&store, "github.com", "a").await;
-    assert!(!store.repo_trusted(repo).await.unwrap());
+    assert!(!store.repo_trusted(repo, FORGE_ID).await.unwrap());
 
-    store.trust_repo(repo).await.unwrap();
+    store.trust_repo(repo, FORGE_ID).await.unwrap();
     store
-        .trust_repo(repo)
+        .trust_repo(repo, FORGE_ID)
         .await
         .expect("trusting again is fine");
 
-    assert!(store.repo_trusted(repo).await.unwrap());
+    assert!(store.repo_trusted(repo, FORGE_ID).await.unwrap());
 }
 
 #[tokio::test]
@@ -33,12 +36,12 @@ async fn trust_survives_a_restart() {
     let path = dir.path().join("docent.db");
     let store = Store::open(&path).await.unwrap();
     let repo = watched(&store, "github.com", "a").await;
-    store.trust_repo(repo).await.unwrap();
+    store.trust_repo(repo, FORGE_ID).await.unwrap();
     store.close().await;
 
     let reopened = Store::open(&path).await.unwrap();
 
-    assert!(reopened.repo_trusted(repo).await.unwrap());
+    assert!(reopened.repo_trusted(repo, FORGE_ID).await.unwrap());
 }
 
 /// Denial: including the same owner and name on another host.
@@ -49,10 +52,10 @@ async fn trusting_one_repo_does_not_trust_another() {
     let other_name = watched(&store, "github.com", "b").await;
     let other_host = watched(&store, "ghe.corp.test", "a").await;
 
-    store.trust_repo(trusted).await.unwrap();
+    store.trust_repo(trusted, FORGE_ID).await.unwrap();
 
-    assert!(!store.repo_trusted(other_name).await.unwrap());
-    assert!(!store.repo_trusted(other_host).await.unwrap());
+    assert!(!store.repo_trusted(other_name, FORGE_ID).await.unwrap());
+    assert!(!store.repo_trusted(other_host, FORGE_ID).await.unwrap());
 }
 
 /// Denial: the repo may have been unwatched since the dialog opened.
@@ -63,9 +66,25 @@ async fn a_repo_that_is_not_watched_cannot_be_trusted() {
     store.unwatch_repo(repo).await.unwrap();
 
     for id in [repo, 999] {
-        let refused = store.trust_repo(id).await;
+        let refused = store.trust_repo(id, FORGE_ID).await;
 
         assert_eq!(refused, Err(StoreError::RepoNotFound(id)));
-        assert!(!store.repo_trusted(id).await.unwrap());
+        assert!(!store.repo_trusted(id, FORGE_ID).await.unwrap());
     }
+}
+
+/// Denial: someone else's repo can take the name of one that was renamed or
+/// deleted. Trusting the new one moves the trust to it.
+#[tokio::test]
+async fn trust_does_not_pass_to_another_repo_that_takes_the_name() {
+    let store = Store::open_in_memory().await.unwrap();
+    let repo = watched(&store, "github.com", "a").await;
+    store.trust_repo(repo, FORGE_ID).await.unwrap();
+
+    assert!(!store.repo_trusted(repo, "R_impostor").await.unwrap());
+
+    store.trust_repo(repo, "R_impostor").await.unwrap();
+
+    assert!(store.repo_trusted(repo, "R_impostor").await.unwrap());
+    assert!(!store.repo_trusted(repo, FORGE_ID).await.unwrap());
 }

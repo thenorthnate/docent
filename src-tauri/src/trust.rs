@@ -57,11 +57,19 @@ pub async fn trust_repo(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use docent_forge::FakeForge;
+    use docent_forge::{FakeForge, PullOrigin};
     use docent_store::NewRepo;
 
     const GITHUB: &str = "github.com";
     const GHE: &str = "ghe.corp.test";
+
+    /// A forge where every PR's branch is in `head_repo`.
+    fn forge(head_repo: HeadRepo) -> FakeForge {
+        FakeForge::with_origin(PullOrigin {
+            repo_id: "R_hello".into(),
+            head_repo,
+        })
+    }
 
     /// A store watching octocat/Hello-World on two hosts, and
     /// octocat/Spoon-Knife on github.com.
@@ -93,8 +101,7 @@ mod tests {
     }
 
     async fn trusted(store: &Store, head: HeadRepo, pr: &PullRef) -> bool {
-        let forge = FakeForge::with_head_repo(head);
-        pull_trust(&forge, store, pr).await.unwrap().trusted
+        pull_trust(&forge(head), store, pr).await.unwrap().trusted
     }
 
     #[test]
@@ -120,7 +127,7 @@ mod tests {
         assert!(!trusted(&store, HeadRepo::Same, &hello).await);
 
         // The page's URL may spell the repo in another case.
-        trust_repo(&store, GITHUB, "OctoCat", "hello-world")
+        trust_repo(&forge(HeadRepo::Same), &store, &pr(GITHUB, "hello-world"))
             .await
             .unwrap();
 
@@ -137,7 +144,7 @@ mod tests {
     async fn a_fork_or_unknown_head_in_a_trusted_repo_is_untrusted() {
         let store = watching().await;
         let hello = pr(GITHUB, "Hello-World");
-        trust_repo(&store, GITHUB, "octocat", "Hello-World")
+        trust_repo(&forge(HeadRepo::Same), &store, &pr(GITHUB, "Hello-World"))
             .await
             .unwrap();
 
@@ -150,7 +157,7 @@ mod tests {
     #[tokio::test]
     async fn trusting_one_repo_does_not_trust_another() {
         let store = watching().await;
-        trust_repo(&store, GITHUB, "octocat", "Hello-World")
+        trust_repo(&forge(HeadRepo::Same), &store, &pr(GITHUB, "Hello-World"))
             .await
             .unwrap();
 
@@ -159,11 +166,30 @@ mod tests {
         }
     }
 
+    /// Denial: the trusted repo was renamed or deleted, and someone else's took
+    /// its name.
+    #[tokio::test]
+    async fn another_repo_that_takes_a_trusted_name_is_untrusted() {
+        let store = watching().await;
+        let hello = pr(GITHUB, "Hello-World");
+        trust_repo(&forge(HeadRepo::Same), &store, &hello)
+            .await
+            .unwrap();
+        let impostor = FakeForge::with_origin(PullOrigin {
+            repo_id: "R_impostor".into(),
+            head_repo: HeadRepo::Same,
+        });
+
+        let found = pull_trust(&impostor, &store, &hello).await.unwrap();
+
+        assert!(!found.trusted);
+    }
+
     /// Denial: an answer Docent couldn't get is not a yes.
     #[tokio::test]
     async fn a_pr_the_forge_cannot_place_is_an_error() {
         let store = watching().await;
-        trust_repo(&store, GITHUB, "octocat", "Hello-World")
+        trust_repo(&forge(HeadRepo::Same), &store, &pr(GITHUB, "Hello-World"))
             .await
             .unwrap();
 
@@ -178,7 +204,7 @@ mod tests {
     #[tokio::test]
     async fn an_unwatched_repo_is_refused_without_asking_the_forge() {
         let store = watching().await;
-        trust_repo(&store, GITHUB, "octocat", "Hello-World")
+        trust_repo(&forge(HeadRepo::Same), &store, &pr(GITHUB, "Hello-World"))
             .await
             .unwrap();
         let hello = store
@@ -186,22 +212,22 @@ mod tests {
             .await
             .unwrap();
         store.unwatch_repo(hello.id).await.unwrap();
-        let forge = FakeForge::with_head_repo(HeadRepo::Same);
+        let forge = forge(HeadRepo::Same);
 
         for (repo, kind) in [("Hello-World", "not_watched"), ("..", "invalid_name")] {
             let asked = pull_trust(&forge, &store, &pr(GITHUB, repo)).await;
-            let granted = trust_repo(&store, GITHUB, "octocat", repo).await;
+            let granted = trust_repo(&forge, &store, &pr(GITHUB, repo)).await;
 
             assert_eq!(asked.unwrap_err().kind, kind);
             assert_eq!(granted.unwrap_err().kind, kind);
         }
-        assert_eq!(forge.head_repos_asked(), Vec::<String>::new());
+        assert_eq!(forge.origins_asked(), Vec::<String>::new());
     }
 
     #[tokio::test]
     async fn the_ui_receives_the_answer_and_where_the_branch_is() {
         let store = watching().await;
-        let forge = FakeForge::with_head_repo(HeadRepo::Fork);
+        let forge = forge(HeadRepo::Fork);
 
         let found = pull_trust(&forge, &store, &pr(GITHUB, "Hello-World"))
             .await
@@ -211,9 +237,6 @@ mod tests {
             serde_json::to_value(found).unwrap(),
             serde_json::json!({ "trusted": false, "head_repo": "fork" })
         );
-        assert_eq!(
-            forge.head_repos_asked(),
-            ["github.com/octocat/Hello-World#7"]
-        );
+        assert_eq!(forge.origins_asked(), ["github.com/octocat/Hello-World#7"]);
     }
 }

@@ -10,8 +10,7 @@ import type { PullTrust } from "@/stores/trust";
 
 const BASE = "b".repeat(40);
 const HEAD = "a".repeat(40);
-const REPO = { host: "github.com", owner: "octocat", repo: "Hello-World" };
-const PR = { ...REPO, number: 1347 };
+const PR = { host: "github.com", owner: "octocat", repo: "Hello-World", number: 1347 };
 
 type Answer = () => unknown;
 
@@ -117,7 +116,7 @@ describe("Trust card", () => {
 
     await press(dialog(), "Trust repo and all future branches");
 
-    expect(argsOf("trust_repo")).toEqual([REPO]);
+    expect(argsOf("trust_repo")).toEqual([{ pr: PR }]);
     expect(card().exists()).toBe(false);
     expect(dialog()).toBeNull();
   });
@@ -215,7 +214,7 @@ describe("Trust card", () => {
     expect(dialog()?.textContent).toContain("octocat/Hello-World on ghe.corp.test");
     expect(dialog()?.querySelector("[role=alert]")).toBeNull();
     await press(dialog(), "Trust repo and all future branches");
-    expect(argsOf("trust_repo")).toEqual([REPO, { ...REPO, host: "ghe.corp.test" }]);
+    expect(argsOf("trust_repo")).toEqual([{ pr: PR }, { pr: { ...PR, host: "ghe.corp.test", number: 9 } }]);
   });
 
   it("ignores an answer for a PR that is no longer open", async () => {

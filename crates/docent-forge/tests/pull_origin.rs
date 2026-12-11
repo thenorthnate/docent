@@ -7,16 +7,16 @@ mod common;
 
 use common::{FakeGh, accounts_against, github_for};
 use docent_forge::github::RepoName;
-use docent_forge::{Forge, HeadRepo, RepoError};
+use docent_forge::{Forge, HeadRepo, PullOrigin, RepoError};
 use serde_json::{Value, json};
 use wiremock::matchers::{body_partial_json, body_string_contains, header, method, path};
 use wiremock::{Mock, ResponseTemplate};
 
 const TOKEN: &str = "gho_secret_a";
-const HEAD_REPO_JSON: &str = include_str!("fixtures/github-graphql-head-repo.json");
+const ORIGIN_JSON: &str = include_str!("fixtures/github-graphql-pull-origin.json");
 
 /// What Docent makes of octocat/Hello-World#1347 when GitHub answers `response`.
-async fn head_repo(response: ResponseTemplate) -> Result<HeadRepo, RepoError> {
+async fn origin(response: ResponseTemplate) -> Result<PullOrigin, RepoError> {
     let api = github_for(TOKEN, "octocat").await;
     Mock::given(method("POST"))
         .and(path("/graphql"))
@@ -26,6 +26,7 @@ async fn head_repo(response: ResponseTemplate) -> Result<HeadRepo, RepoError> {
         })))
         // Without these in the query, GitHub wouldn't send them.
         .and(body_string_contains("isCrossRepository"))
+        .and(body_string_contains("baseRepository"))
         .and(body_string_contains("headRepository"))
         .respond_with(response)
         .mount(&api)
@@ -34,34 +35,50 @@ async fn head_repo(response: ResponseTemplate) -> Result<HeadRepo, RepoError> {
     let accounts = accounts_against(vec![("github.com", &api)]);
     accounts.connect("github.com", &gh.cli()).await.unwrap();
     let repo = RepoName::parse("octocat/Hello-World").unwrap();
-    accounts.head_repo("github.com", &repo, 1347).await
+    accounts.pull_origin("github.com", &repo, 1347).await
 }
 
-/// The fixture with `pull` in place of its PR.
+/// GitHub's ID for octocat/Hello-World, as in the fixture.
+const REPO_ID: &str = "MDEwOlJlcG9zaXRvcnkxMjk2MjY5";
+
+fn from(head_repo: HeadRepo) -> Result<PullOrigin, RepoError> {
+    Ok(PullOrigin {
+        repo_id: REPO_ID.to_string(),
+        head_repo,
+    })
+}
+
+/// GitHub's answer with `pull` as the PR, in octocat/Hello-World unless it
+/// says otherwise.
 fn answer(pull: &Value) -> ResponseTemplate {
-    let mut body: Value = serde_json::from_str(HEAD_REPO_JSON).unwrap();
-    body["data"]["repository"]["pullRequest"] = pull.clone();
+    let mut pull = pull.clone();
+    if let Some(fields) = pull.as_object_mut() {
+        fields
+            .entry("baseRepository")
+            .or_insert(json!({ "id": REPO_ID }));
+    }
+    let body = json!({ "data": { "repository": { "pullRequest": pull } } });
     ResponseTemplate::new(200).set_body_json(body)
 }
 
 #[tokio::test]
 async fn a_branch_in_the_repo_itself_is_the_same_repo() {
-    let body = ResponseTemplate::new(200).set_body_raw(HEAD_REPO_JSON, "application/json");
+    let body = ResponseTemplate::new(200).set_body_raw(ORIGIN_JSON, "application/json");
 
-    assert_eq!(head_repo(body).await, Ok(HeadRepo::Same));
+    assert_eq!(origin(body).await, from(HeadRepo::Same));
 }
 
 #[tokio::test]
 async fn a_branch_in_another_repo_is_a_fork() {
     let pull = json!({ "isCrossRepository": true, "headRepository": { "id": "R_fork" } });
 
-    assert_eq!(head_repo(answer(&pull)).await, Ok(HeadRepo::Fork));
+    assert_eq!(origin(answer(&pull)).await, from(HeadRepo::Fork));
 }
 
 /// Denial: never read as the repo itself.
 #[tokio::test]
 async fn a_head_repo_that_is_deleted_or_unclear_is_unknown() {
-    let head = json!({ "id": "R_head" });
+    let head = json!({ "id": REPO_ID });
     for pull in [
         json!({ "isCrossRepository": true, "headRepository": null }),
         json!({ "isCrossRepository": false, "headRepository": null }),
@@ -69,10 +86,12 @@ async fn a_head_repo_that_is_deleted_or_unclear_is_unknown() {
         json!({ "isCrossRepository": null, "headRepository": head }),
         json!({ "headRepository": head }),
         json!({}),
+        // It claims to be the repo itself, but the IDs differ.
+        json!({ "isCrossRepository": false, "headRepository": { "id": "R_other" } }),
     ] {
         assert_eq!(
-            head_repo(answer(&pull)).await,
-            Ok(HeadRepo::Unknown),
+            origin(answer(&pull)).await,
+            from(HeadRepo::Unknown),
             "{pull}"
         );
     }
@@ -80,7 +99,17 @@ async fn a_head_repo_that_is_deleted_or_unclear_is_unknown() {
 
 #[tokio::test]
 async fn a_pr_github_does_not_show_is_not_found() {
-    let err = head_repo(answer(&Value::Null)).await.unwrap_err();
+    let err = origin(answer(&Value::Null)).await.unwrap_err();
 
     assert_eq!(err.kind(), "pull_not_found");
+}
+
+/// Denial: without the repo's ID, trust can't be matched to it.
+#[tokio::test]
+async fn an_answer_without_the_repos_id_is_an_error() {
+    let pull = json!({
+        "baseRepository": null, "isCrossRepository": false, "headRepository": { "id": REPO_ID }
+    });
+
+    assert!(origin(answer(&pull)).await.is_err());
 }
