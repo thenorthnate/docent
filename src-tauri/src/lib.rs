@@ -33,7 +33,9 @@ use docent_forge::{
     ThreadComment,
 };
 use docent_git::{ChangedFile, DiffOptions, FileDiff, Git, PrMovedBlock};
-use docent_store::{Draft, DraftId, OpenReview, RepoId, Store, ViewedFile, WatchedRepo};
+use docent_store::{
+    Draft, DraftId, NewAgentProfile, OpenReview, ProfileId, RepoId, Store, ViewedFile, WatchedRepo,
+};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -388,6 +390,48 @@ async fn submit_review(
     submit::submit_review(accounts, &store, &pr, review).await
 }
 
+/// The saved agent profiles, each with the known agent it starts, if any.
+#[tauri::command]
+async fn list_agent_profiles(
+    store: State<'_, Store>,
+) -> Result<Vec<profiles::ListedProfile>, CommandError> {
+    profiles::list(&store).await
+}
+
+/// The agents Docent can run, and where each is on the login shell's `PATH`.
+/// Starts none of them.
+#[tauri::command]
+async fn detect_agents(
+    state: State<'_, AppState>,
+) -> Result<Vec<profiles::DetectedAgent>, CommandError> {
+    Ok(profiles::detect(&state.child_path().await))
+}
+
+/// Saves a new agent profile.
+#[tauri::command]
+async fn create_agent_profile(
+    profile: NewAgentProfile,
+    store: State<'_, Store>,
+) -> Result<(), CommandError> {
+    profiles::create(&store, profile).await
+}
+
+/// Replaces an agent profile.
+#[tauri::command]
+async fn update_agent_profile(
+    id: ProfileId,
+    profile: NewAgentProfile,
+    store: State<'_, Store>,
+) -> Result<(), CommandError> {
+    profiles::update(&store, id, profile).await
+}
+
+/// Deletes an agent profile.
+#[tauri::command]
+async fn delete_agent_profile(id: ProfileId, store: State<'_, Store>) -> Result<(), CommandError> {
+    Ok(store.delete_agent_profile(id).await?)
+}
+
 /// The folder in Docent's data folder that holds every PR worktree, and what
 /// working in it needs.
 async fn worktrees(
@@ -602,12 +646,16 @@ pub fn run() {
             changed_files,
             clone_repo,
             connect_host,
+            create_agent_profile,
             create_draft,
             data_and_storage,
+            delete_agent_profile,
             delete_draft,
+            detect_agents,
             edit_draft,
             file_diff,
             list_accounts,
+            list_agent_profiles,
             list_drafts,
             list_open_reviews,
             list_sections,
@@ -625,6 +673,7 @@ pub fn run() {
             submit_review,
             trust_repo,
             unwatch_repo,
+            update_agent_profile,
             viewed_files,
             wait_on_author,
             watch_repo

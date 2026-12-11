@@ -1,3 +1,178 @@
+//! Settings → Agent profiles (PLAN §4): the agents found on this machine,
+//! and the checks on a profile before it is saved. Nothing is launched here.
+
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+
+use docent_store::{AgentProfile, EnvVar, NewAgentProfile, ProfileId, Store};
+
+use crate::command_error::CommandError;
+
+/// An agent Docent knows how to run safely. Any other can be saved as a
+/// profile, but doesn't start until it has a lockdown of its own.
+struct KnownAgent {
+    /// A stable name for the UI to match profiles to agents by.
+    id: &'static str,
+    name: &'static str,
+    command: &'static str,
+    args: &'static [&'static str],
+    install: &'static str,
+}
+
+const KNOWN_AGENTS: [KnownAgent; 2] = [
+    KnownAgent {
+        id: "claude_code",
+        name: "Claude Code",
+        command: "claude-agent-acp",
+        args: &[],
+        install: "Run npm install -g @agentclientprotocol/claude-agent-acp",
+    },
+    KnownAgent {
+        id: "kiro",
+        name: "Kiro",
+        command: "kiro-cli",
+        args: &["acp"],
+        install: "Follow https://kiro.dev/docs/getting-started/installation/",
+    },
+];
+
+/// A known agent, and whether it is on this machine.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectedAgent {
+    agent: &'static str,
+    /// `None` when it isn't on the `PATH`.
+    found_at: Option<PathBuf>,
+    /// How to get it. Docent never installs an agent.
+    install: &'static str,
+    /// Ready to save. It names the command rather than `found_at`, so it
+    /// outlives an upgrade that moves the program.
+    profile: NewAgentProfile,
+}
+
+/// A saved profile, as the UI sees it.
+#[derive(Debug, serde::Serialize)]
+pub struct ListedProfile {
+    #[serde(flatten)]
+    profile: AgentProfile,
+    /// The known agent its command starts. `None` can't run yet.
+    agent: Option<&'static str>,
+}
+
+/// Looks for each known agent in the folders of `path`, without running any.
+pub fn detect(path: &OsStr) -> Vec<DetectedAgent> {
+    KNOWN_AGENTS
+        .iter()
+        .map(|known| DetectedAgent {
+            agent: known.id,
+            found_at: std::env::split_paths(path)
+                .map(|dir| dir.join(known.command))
+                .find(|file| is_executable(file)),
+            install: known.install,
+            profile: NewAgentProfile {
+                name: known.name.to_string(),
+                command: known.command.to_string(),
+                args: known.args.iter().map(ToString::to_string).collect(),
+                env: vec![],
+            },
+        })
+        .collect()
+}
+
+fn is_executable(file: &Path) -> bool {
+    let Ok(metadata) = file.metadata() else {
+        return false;
+    };
+    #[cfg(unix)]
+    let runs = std::os::unix::fs::PermissionsExt::mode(&metadata.permissions()) & 0o111 != 0;
+    #[cfg(not(unix))]
+    let runs = true;
+    metadata.is_file() && runs
+}
+
+/// Every saved profile, sorted by name.
+pub async fn list(store: &Store) -> Result<Vec<ListedProfile>, CommandError> {
+    let profiles = store.agent_profiles().await?;
+    Ok(profiles
+        .into_iter()
+        .map(|profile| ListedProfile {
+            agent: known_agent(&profile.profile.command),
+            profile,
+        })
+        .collect())
+}
+
+/// The known agent `command` starts, going by its file name.
+fn known_agent(command: &str) -> Option<&'static str> {
+    let file = Path::new(command).file_name()?;
+    KNOWN_AGENTS
+        .iter()
+        .find(|known| file == known.command)
+        .map(|known| known.id)
+}
+
+/// Saves a new profile, once it is checked.
+pub async fn create(store: &Store, profile: NewAgentProfile) -> Result<(), CommandError> {
+    store.create_agent_profile(&checked(profile)?).await?;
+    Ok(())
+}
+
+/// Replaces profile `id`, once the new one is checked.
+pub async fn update(
+    store: &Store,
+    id: ProfileId,
+    profile: NewAgentProfile,
+) -> Result<(), CommandError> {
+    Ok(store.update_agent_profile(id, &checked(profile)?).await?)
+}
+
+/// `profile` without the spaces around its name and command, if it could be
+/// launched as written.
+fn checked(profile: NewAgentProfile) -> Result<NewAgentProfile, CommandError> {
+    let refuse = |message: String| {
+        Err(CommandError {
+            kind: "invalid_profile",
+            message,
+        })
+    };
+    let name = profile.name.trim();
+    let command = profile.command.trim();
+    if name.is_empty() || command.is_empty() {
+        return refuse("A profile needs a name and a command.".to_string());
+    }
+    // Agents run in a PR's worktree, where a relative path could name a
+    // program the PR supplies.
+    let bare = !command.contains(['/', '\\']);
+    if !bare && !Path::new(command).is_absolute() {
+        return refuse(format!(
+            "{command} is a relative path. Give the command's name or its full path."
+        ));
+    }
+    if bare && command.contains(char::is_whitespace) {
+        return refuse(format!(
+            "{command} has a space in it. Put the command's arguments under Arguments."
+        ));
+    }
+    if let Some(var) = profile.env.iter().find(|var| !is_variable_name(var)) {
+        return refuse(format!(
+            "{:?} can't be an environment variable's name. Use letters, digits and _, \
+             not starting with a digit.",
+            var.name
+        ));
+    }
+    Ok(NewAgentProfile {
+        name: name.to_string(),
+        command: command.to_string(),
+        ..profile
+    })
+}
+
+fn is_variable_name(var: &EnvVar) -> bool {
+    let name = var.name.as_bytes();
+    name.first().is_some_and(|first| !first.is_ascii_digit())
+        && name.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
