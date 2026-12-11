@@ -319,4 +319,16 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | Command | A bare name, found on the login shell's `PATH` at launch, or an absolute path. Relative paths are refused: agents run in a PR's worktree, so the PR could supply the program. Offered profiles use the bare name, so they outlive an upgrade that moves the program |
 | Arguments and environment | One per line in the form, passed as written: no shell, quoting or expansion |
 | Profile names | Unique in any case, so a picker can tell them apart |
-| Where profiles live in the code | `src-tauri/src/profiles.rs`, until #138 adds `docent-agents` with something to launch |
+| Where profiles live in the code | `docent-agents`, moved there by #138 |
+
+### Added while building test launch (#138)
+
+| Topic | Decision |
+|---|---|
+| An agent's environment | An allowlist, as for git, not a list of tokens to strip, which would miss some. An API key exported in a shell doesn't reach the agent, even when Docent is started from that shell; it has to be the agent's own login or in the profile |
+| Where a test runs | A new private folder in the system's temp folder, deleted afterwards. Refused if any parent folder is a repo |
+| What a test does | The ACP handshake only. No session is opened, since that is what loads an agent's hooks and MCP servers |
+| Which agents can be tested | Claude Code and Kiro. Others don't start at all until they have a lockdown |
+| Output that isn't ACP | Fails the launch and is quoted, rather than being skipped until the time limit |
+| ACP crate | `agent-client-protocol` for the protocol, without its `process` feature: that passes Docent's whole environment on and can't set the working folder |
+| If Docent crashes | Agents aren't killed, but their input closes, which asks them to exit |
