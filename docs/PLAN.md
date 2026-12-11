@@ -302,12 +302,12 @@ Otherwise lenses are on demand. Each lens uses one session per PR on the whole d
 
 On top of trust, a repo can be marked **allow verification** (a separate checkbox in Trust settings), which lets agents run the PR's code (see 5.15). Fork PRs never get verification in v1.
 
-**Granting trust**: clicking `?` in an untrusted repo opens a dialog with two choices, and Docent remembers the answer:
+**Granting trust**: an untrusted PR shows a trust card under **Your review** (5.4). The card, or clicking `?`, opens a dialog with two choices, and Docent remembers the answer:
 
 - **Trust repo and all future branches**: covers all branches and future commits. Later PRs and branches auto-run under the rules in 5.5.
 - **Trust this branch only**: resets on each new push.
 
-Fork PRs always need **Trust this PR**, even in a trusted repo, and that resets on each push. Trust is stored locally and can be revoked in Settings.
+Fork PRs always need **Trust this PR**, even in a trusted repo, and that resets on each push. A PR whose head repo is deleted or unknown counts as a fork PR. The core decides trust, asking the forge where the PR's branch is each time; if it can't find out, the PR is untrusted. Trust is stored locally and can be revoked in Settings.
 
 **What trust means**: ACP permission requests are optional for agents, and not advertising `fs/write_text_file` doesn't stop an agent's built-in tools. So read-only is **best-effort**, not guaranteed, and the Trust dialog says so plainly. Controls:
 
@@ -464,7 +464,8 @@ accounts(id, forge, host, login, auth_source, keychain_ref NULL)   -- one login 
 repos(id, account_id, owner, name, default_branch, local_path NULL, watched BOOL, profile_id NULL)
 worktrees(repo_id, number, clone_path, remote, last_opened, title NULL)   -- PR worktrees; the path follows from repo_id + number; title for Open reviews (5.4)
 settings(key, value)                                          -- worktree_cap_bytes
-trust(id, repo_id, scope, ref NULL, pr_id NULL, head_sha NULL, granted_at)   -- scope: repo | branch | pr
+trust(id, repo_id, scope, granted_at)                          -- scope: repo | branch | pr; the branch, PR number and head commit
+                                                                -- are added with branch and PR trust (#135)
 pull_requests(id, repo_id, number, title, author, state, is_draft, is_fork, head_sha, base_sha, updated_at, raw_json)
 review_state(pr_id, last_reviewed_sha, last_seen_event_at)
 viewed_files(repo_id, number, path, blob_id NULL, viewed_at)   -- local Viewed (5.4); viewed while blob_id matches the head; NULL = deleted
@@ -508,7 +509,7 @@ Each milestone is a set of short-lived branches off `main`.
 | **UI** | **UI mockups** | Throwaway mockups of the shell, inbox, PR view, Explore, Projects and Settings, to fix the layout before M1. **Done: activity bar, mail-split inbox, three-pane review** ([write-up](spikes/ui-mockups.md)). |
 | **M1** | GitHub inbox + read-only PR view | Auth via `gh`, watched repos, Bind/Clone, inbox with review lifecycle, PR overview, diff viewer, worktree lifecycle, CSP. Tracked in [#10](https://github.com/thenorthnate/docent/issues/10) |
 | **M1.5** | Manual reviews and readable diffs | Brought forward from M3, M4 and later: commenting and submitting reviews without agents, existing threads, moved-code detection and display, syntax highlighting, local Viewed checkboxes, collapse unchanged; Settings tabs, watched repos in Settings, Open reviews in the Review drawer, Markdown in the inbox preview. Tracked in [#79](https://github.com/thenorthnate/docent/issues/79) |
-| **M2** | Explain + trust + agent settings | Trust model, profiles and detection, tool policy, Explain, PR summary, Chat, activity drawer |
+| **M2** | Explain + trust + agent settings | Trust model, profiles and detection, tool policy, Explain, PR summary, Chat, activity drawer. Tracked in [#131](https://github.com/thenorthnate/docent/issues/131) |
 | **M3** | Review lenses | Bugs, Style, Modernize & lint; findings in gutter and file tree; fingerprints; caching; lens files; lens management (global library, repo lens sets, custom lenses, tombstones, toggles, Run anyway); moved lines left out of lens prompts |
 | **M4** | Since-last-review and steering | Promote finding, comment kinds, review state, "updated since your last review" inbox badge, interdiff/range-diff, new-comment highlighting, steering (staging, scope, UI, citations). Basic commenting, reviews and moved code landed in M1.5 |
 | **M4b** | Verification + permission modes | Docent-managed and Inherit modes, Trust + allow verification, verify worktree, command detection and allowlist, limits |
