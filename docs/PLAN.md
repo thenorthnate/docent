@@ -140,7 +140,7 @@ Apps launched from Finder don't inherit your shell's `PATH`, so Docent reads `PA
 - **Repo binding**: a watched repo mapped to a local clone. **Bind** points at an existing clone; **Clone** makes a normal full clone into a folder you pick, using your existing git credentials (for example `gh auth setup-git`). The URL is https; git's `insteadOf` config can redirect it, for example to ssh. The clone goes in a new folder named after the repo, deleted again if the clone fails. Docent never hands a forge token to git. Diffs always come from local git.
 - **Worktree**: a git worktree Docent creates under its own data dir, in detached HEAD at the PR's head SHA. Agents run with `cwd` set to it, so they see the full repo at the reviewed commit. Your working tree is untouched, though your clone's `.git` gains `refs/docent/*` refs and worktree metadata.
 - **Trust**: your local decision that a repo, branch or PR may be given to agents and linters (see 5.6).
-- **Agent profile**: how to launch an ACP agent (command, args, env), plus its MCP tool allowlist. Assigned per forge account, with optional per-repo overrides. If nothing matches, no agent runs and Docent asks you to choose.
+- **Agent profile**: how to launch an ACP agent (command, args, env), plus its MCP tool allowlist. Assigned per forge account, with optional per-repo overrides. If nothing matches, no agent runs and Docent asks you to choose. Managed in Settings → Agent profiles, which offers a ready-made profile for each supported agent on the login shell's `PATH` (`claude-agent-acp`, `kiro-cli`) and says how to install the others; Docent never installs an agent. A profile for any other agent can be saved, but can't run until that agent has a lockdown of its own. The command is a bare name or a full path, never a relative one, which a PR's worktree could supply. Environment values are stored unencrypted, and the form says so.
 - **Lens**: a reusable review job: a prompt template, an expected output schema, and when it runs. Lenses are markdown files with frontmatter. They come from the **global library** (defaults and your own) or are **repo-only** (see 5.12).
 - **Lens set**: which lenses are on for a repo, with per-PR overrides.
 - **Steering rule**: a short, general instruction attached to one lens (or to **General**, which applies to all review lenses), usually drawn from one of your review comments (see 5.13).
@@ -473,7 +473,8 @@ waiting_on_author(repo_id, number, moved_at, head_sha)        -- manual "Waiting
 events(id, pr_id, kind, actor, created_at, seen BOOL)          -- commits, comments, reviews, CI
 agent_profiles(id, name, command, args_json, env_json, mcp_allowlist_json,
                permission_mode, allow_writes BOOL, allow_shell BOOL, allow_web_search BOOL, allow_web_fetch BOOL)
-                                                                -- permission_mode: docent | inherit
+                                                                -- permission_mode: docent | inherit; the allowlist column comes with the MCP
+                                                                -- allowlist (#151), the permission columns in M4b
 account_profiles(account_id, profile_id)
 lenses(id, lens_key, source, repo_id NULL, path, tombstoned BOOL, edited_from_default_hash NULL)
                                                                 -- source: default | global | repo_local | repo_committed
