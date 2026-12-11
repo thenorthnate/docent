@@ -83,10 +83,7 @@ pub fn detect(path: &OsStr) -> Vec<DetectedAgent> {
         .iter()
         .map(|known| DetectedAgent {
             agent: known.id,
-            found_at: std::env::split_paths(path)
-                .filter(|dir| dir.is_absolute())
-                .map(|dir| dir.join(known.command))
-                .find(|file| is_executable(file)),
+            found_at: find_program(known.command, path),
             install: known.install,
             profile: NewAgentProfile {
                 name: known.name.to_string(),
@@ -96,6 +93,23 @@ pub fn detect(path: &OsStr) -> Vec<DetectedAgent> {
             },
         })
         .collect()
+}
+
+/// The program `command` names: a full path, or a name to look for in the
+/// folders of `path`. A relative path or folder names nothing, since it would
+/// resolve against the working directory.
+pub(crate) fn find_program(command: &str, path: &OsStr) -> Option<PathBuf> {
+    let whole = PathBuf::from(command);
+    let files = if command.contains(['/', '\\']) {
+        vec![whole]
+    } else {
+        std::env::split_paths(path)
+            .map(|dir| dir.join(&whole))
+            .collect()
+    };
+    files
+        .into_iter()
+        .find(|file| file.is_absolute() && is_executable(file))
 }
 
 fn is_executable(file: &Path) -> bool {
@@ -122,7 +136,7 @@ pub async fn list(store: &Store) -> Result<Vec<ListedProfile>, ProfileError> {
 }
 
 /// The known agent `command` starts, going by its file name.
-fn known_agent(command: &str) -> Option<&'static str> {
+pub(crate) fn known_agent(command: &str) -> Option<&'static str> {
     let file = Path::new(command).file_name()?;
     KNOWN_AGENTS
         .iter()

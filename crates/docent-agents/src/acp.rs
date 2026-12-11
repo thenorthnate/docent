@@ -1,0 +1,346 @@
+//! Agents that speak the Agent Client Protocol over stdin and stdout.
+
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::Duration;
+
+use agent_client_protocol::schema::ProtocolVersion;
+use agent_client_protocol::v1::schema::{
+    InitializeRequest, InitializeResponse, RequestPermissionOutcome, RequestPermissionRequest,
+    RequestPermissionResponse,
+};
+use agent_client_protocol::{Builder, Client, Lines, TransportFrame, UntypedMessage};
+use docent_store::NewAgentProfile;
+use futures_util::{SinkExt, StreamExt};
+use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::process::{ChildStdin, ChildStdout, Command};
+use tokio_util::codec::{FramedRead, FramedWrite, LinesCodec};
+
+use crate::backend::{AgentBackend, AgentInfo, LaunchError};
+use crate::process::{AgentProcess, RunningAgents};
+use crate::profiles::{find_program, known_agent};
+
+/// Parent variables passed on to agents, so they find the user's login and
+/// settings. Anything else, forge tokens included, is dropped: a list of
+/// tokens to strip would miss some.
+const ALLOWED: [&str; 7] = [
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "TMPDIR",
+    "LANG",
+    "TZ",
+    "XDG_CONFIG_HOME",
+];
+
+/// Long enough for an agent that starts slowly, such as on first use.
+const TIME_LIMIT: Duration = Duration::from_secs(30);
+
+/// How long an agent that answered has to stop by itself, and its children
+/// with it, before it is killed.
+const EXIT_LIMIT: Duration = Duration::from_secs(2);
+
+/// How long to wait for the last output of an agent that has exited.
+const DRAIN_LIMIT: Duration = Duration::from_millis(200);
+
+const MAX_LINE_BYTES: usize = 1024 * 1024;
+
+/// How much of an agent's text is kept to show in an error.
+const MAX_SHOWN: usize = 300;
+
+/// Runs agents over ACP.
+#[derive(Debug, Clone)]
+pub struct AcpBackend {
+    /// The `PATH` to find agents on, unless a profile sets its own.
+    path: OsString,
+    env: Vec<(OsString, OsString)>,
+    running: RunningAgents,
+    time_limit: Duration,
+    /// Where the empty folders for test launches are made.
+    scratch_root: PathBuf,
+}
+
+impl AcpBackend {
+    /// `path` is the `PATH` to find agents on, normally the login shell's.
+    pub fn new(path: OsString, running: RunningAgents) -> Self {
+        Self::with_env(path, running, std::env::vars_os())
+    }
+
+    /// Like [`AcpBackend::new`], but filters `parent` instead of this
+    /// process's environment. For tests.
+    #[doc(hidden)]
+    pub fn with_env(
+        path: OsString,
+        running: RunningAgents,
+        parent: impl IntoIterator<Item = (OsString, OsString)>,
+    ) -> Self {
+        let allowed = |name: &OsStr| {
+            name.to_str()
+                .is_some_and(|name| ALLOWED.contains(&name) || name.starts_with("LC_"))
+        };
+        Self {
+            path,
+            env: parent.into_iter().filter(|(k, _)| allowed(k)).collect(),
+            running,
+            time_limit: TIME_LIMIT,
+            scratch_root: std::env::temp_dir(),
+        }
+    }
+
+    /// Replaces how long an agent has to answer. For tests.
+    #[doc(hidden)]
+    pub fn with_time_limit(mut self, limit: Duration) -> Self {
+        self.time_limit = limit;
+        self
+    }
+
+    /// Replaces where test folders are made. For tests.
+    #[doc(hidden)]
+    pub fn with_scratch_root(mut self, root: PathBuf) -> Self {
+        self.scratch_root = root;
+        self
+    }
+
+    /// The profile's command, ready to start in `cwd`. The agent gets only
+    /// the allowed variables, the `PATH`, and the profile's own variables.
+    fn command(&self, profile: &NewAgentProfile, cwd: &Path) -> Result<Command, LaunchError> {
+        if known_agent(&profile.command).is_none() {
+            return Err(LaunchError::Unsupported);
+        }
+        let own_path = profile.env.iter().rfind(|var| var.name == "PATH");
+        let path = own_path.map_or(&*self.path, |var| OsStr::new(&var.value));
+        // A relative folder would resolve against `cwd`.
+        let folders = std::env::split_paths(path).filter(|dir| dir.is_absolute());
+        // Only fails on a `:` inside a folder, which `split_paths` can't give.
+        let path = std::env::join_paths(folders).unwrap_or_default();
+        let program = find_program(&profile.command, &path)
+            .ok_or_else(|| LaunchError::NotFound(profile.command.clone()))?;
+
+        let mut command = Command::new(program);
+        command
+            .args(&profile.args)
+            .current_dir(cwd)
+            .env_clear()
+            .envs(self.env.iter().map(|(k, v)| (k, v)))
+            .envs(profile.env.iter().map(|var| (&var.name, &var.value)))
+            .env("PATH", path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        Ok(command)
+    }
+
+    async fn launch(&self, profile: &NewAgentProfile) -> Result<Option<AgentInfo>, LaunchError> {
+        let folder = empty_folder(&self.scratch_root)?;
+        let mut agent = self
+            .running
+            .spawn(&mut self.command(profile, folder.path())?)?;
+        let stdin = agent.child.stdin.take().expect("stdin was piped above");
+        let stdout = agent.child.stdout.take().expect("stdout was piped above");
+        let stderr = agent.child.stderr.take().expect("stderr was piped above");
+        let printed = Tail::of(stderr);
+
+        let answer = tokio::select! {
+            answer = handshake(stdin, stdout) => answer,
+            // It may have answered first.
+            () = async {
+                agent.exited().await;
+                tokio::time::sleep(DRAIN_LIMIT).await;
+            } => Err(Failure::Closed),
+            () = tokio::time::sleep(self.time_limit) => {
+                Err(Failure::Launch(LaunchError::TimedOut(self.time_limit)))
+            }
+        };
+        match answer {
+            Ok(info) => {
+                // Its input is closed now, which asks it to exit.
+                let _ = tokio::time::timeout(EXIT_LIMIT, agent.exited()).await;
+                let _ = agent.stop().await;
+                Ok(info)
+            }
+            Err(Failure::Launch(err)) => {
+                let _ = agent.stop().await;
+                Err(err)
+            }
+            Err(Failure::Closed) => Err(exited(agent, printed).await),
+        }
+    }
+}
+
+impl AgentBackend for AcpBackend {
+    async fn test_launch(
+        &self,
+        profile: &NewAgentProfile,
+    ) -> Result<Option<AgentInfo>, LaunchError> {
+        let result = self.launch(profile).await;
+        if let Err(err) = &result {
+            // Never its arguments or environment, which may hold secrets.
+            eprintln!("Test launch of {} failed: {err}", profile.command);
+        }
+        result
+    }
+}
+
+/// Why a handshake gave no answer.
+enum Failure {
+    /// The agent closed its output. Its process says why.
+    Closed,
+    Launch(LaunchError),
+}
+
+/// Connects to a started agent and asks who it is. Returning closes the
+/// agent's input.
+async fn handshake(stdin: ChildStdin, stdout: ChildStdout) -> Result<Option<AgentInfo>, Failure> {
+    let malformed = Arc::new(OnceLock::new());
+    let seen = malformed.clone();
+    // Ends at the first line that isn't a message, which the connection would
+    // otherwise skip, leaving the request unanswered.
+    let lines = FramedRead::new(stdout, LinesCodec::new_with_max_length(MAX_LINE_BYTES));
+    let lines = lines.map(move |line| {
+        let bad = match line {
+            Ok(line) => match TransportFrame::parse_json(&line) {
+                TransportFrame::Malformed { .. } => line,
+                _ => return Ok(line),
+            },
+            Err(err) => err.to_string(),
+        };
+        let _ = seen.set(shown(&bad));
+        Err(std::io::ErrorKind::InvalidData.into())
+    });
+    let input = FramedWrite::new(stdin, LinesCodec::new());
+    let input = SinkExt::<String>::sink_map_err(input, std::io::Error::other);
+
+    let (answered, answer) = tokio::sync::oneshot::channel();
+    let connection = Builder::new(Client)
+        .on_receive_request(
+            // Nothing here was asked for, so nothing is allowed. `Cancelled`
+            // picks none of the options the agent offers.
+            async move |_: RequestPermissionRequest, responder, _| {
+                responder.respond(RequestPermissionResponse::new(
+                    RequestPermissionOutcome::Cancelled,
+                ))
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .connect_with(Lines::new(input, lines), async move |agent| {
+            // Untyped, so an answer that doesn't fit can be told apart from
+            // an error the agent sent.
+            let ask = InitializeRequest::new(ProtocolVersion::V1);
+            let ask = UntypedMessage::new("initialize", ask)?;
+            let _ = answered.send(agent.send_request(ask).block_task().await);
+            std::future::pending::<Result<(), _>>().await
+        });
+    let answer = tokio::select! {
+        answer = answer => answer.ok(),
+        _ = connection => None,
+    };
+
+    if let Some(line) = malformed.get() {
+        return Err(Failure::Launch(LaunchError::Malformed(line.clone())));
+    }
+    match answer {
+        Some(Ok(answer)) => who(answer).map_err(Failure::Launch),
+        Some(Err(err))
+            if !agent_client_protocol::is_incoming_transport_closed(&err)
+                && !agent_client_protocol::is_connection_terminated(&err) =>
+        {
+            let refused = LaunchError::Refused(shown(&err.to_string()));
+            Err(Failure::Launch(refused))
+        }
+        _ => Err(Failure::Closed),
+    }
+}
+
+/// Who answered `initialize`, if it speaks the same protocol version.
+fn who(answer: serde_json::Value) -> Result<Option<AgentInfo>, LaunchError> {
+    let answer: InitializeResponse = serde_json::from_value(answer)
+        .map_err(|err| LaunchError::Malformed(shown(&err.to_string())))?;
+    if answer.protocol_version != ProtocolVersion::V1 {
+        let version = answer.protocol_version.to_string();
+        return Err(LaunchError::Protocol(version));
+    }
+    Ok(answer.agent_info.map(|info| AgentInfo {
+        name: shown(&info.title.unwrap_or(info.name)),
+        version: shown(&info.version),
+    }))
+}
+
+/// Stops an agent that closed its output, and says how it ended.
+async fn exited(agent: AgentProcess, printed: Tail) -> LaunchError {
+    let by_itself = tokio::time::timeout(DRAIN_LIMIT, agent.exited()).await;
+    let status = agent.stop().await;
+    let how = match (by_itself, status) {
+        (Ok(()), Ok(status)) => status.to_string(),
+        _ => "it closed its output".to_string(),
+    };
+    LaunchError::Exited {
+        how,
+        stderr: shown(&printed.finish().await),
+    }
+}
+
+/// A new, private, empty folder in `root`, deleted when dropped. Refused if
+/// it would be inside a repo, whose files and agent settings an agent might
+/// look for in its parent folders.
+fn empty_folder(root: &Path) -> Result<tempfile::TempDir, LaunchError> {
+    let failed = |err: std::io::Error| LaunchError::Folder(err.to_string());
+    let root = root.canonicalize().map_err(failed)?;
+    if let Some(repo) = root.ancestors().find(|dir| dir.join(".git").exists()) {
+        let inside = format!("{} is inside the repo {}", root.display(), repo.display());
+        return Err(LaunchError::Folder(inside));
+    }
+    // Only this user can open it, whatever their umask.
+    let mut folder = tempfile::Builder::new();
+    folder.prefix("docent-agent-test-");
+    #[cfg(unix)]
+    folder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    folder.tempdir_in(root).map_err(failed)
+}
+
+/// Text from an agent, on one line and cut to a length that can be shown.
+fn shown(text: &str) -> String {
+    let text = text.trim();
+    let mut shown: String = text
+        .chars()
+        .take(MAX_SHOWN)
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    if text.chars().nth(MAX_SHOWN).is_some() {
+        shown.push('…');
+    }
+    shown
+}
+
+/// The last of what an agent printed to stderr, read as it arrives so the
+/// agent is never blocked on it.
+struct Tail {
+    kept: Arc<Mutex<Vec<u8>>>,
+    reading: tokio::task::JoinHandle<()>,
+}
+
+impl Tail {
+    fn of(mut output: impl AsyncRead + Unpin + Send + 'static) -> Self {
+        let kept = Arc::new(Mutex::new(Vec::new()));
+        let keep = kept.clone();
+        let reading = tokio::spawn(async move {
+            let mut chunk = [0; 4096];
+            while let Ok(n @ 1..) = output.read(&mut chunk).await {
+                let mut kept = keep.lock().unwrap_or_else(PoisonError::into_inner);
+                kept.extend_from_slice(&chunk[..n]);
+                let extra = kept.len().saturating_sub(MAX_SHOWN);
+                kept.drain(..extra);
+            }
+        });
+        Self { kept, reading }
+    }
+
+    async fn finish(mut self) -> String {
+        // A child that left the agent's process group may hold it open.
+        let _ = tokio::time::timeout(DRAIN_LIMIT, &mut self.reading).await;
+        self.reading.abort();
+        let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        String::from_utf8_lossy(&kept).into_owned()
+    }
+}
