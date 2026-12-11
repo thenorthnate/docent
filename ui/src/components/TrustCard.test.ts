@@ -25,6 +25,7 @@ async function mountApp(pullTrust: Answer, trustRepo: Answer = () => null) {
       case "changed_files":
       case "viewed_files":
       case "moved_blocks":
+      case "reanchor_drafts":
       case "list_drafts":
         return [];
       case "open_pr_worktree":
