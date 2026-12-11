@@ -302,8 +302,8 @@ describe("AgentProfilesSection", () => {
   });
 
   it("keeps a profile as it is while it's being tested", async () => {
-    let finish = (_: unknown) => {};
-    mockCore([kiro], {}, () => new Promise((resolve) => (finish = resolve)));
+    let finish = () => {};
+    mockCore([kiro], {}, () => new Promise((resolve) => (finish = () => resolve(null))));
     const wrapper = await mountSection();
     await click(wrapper, "Test launch Kiro");
 
@@ -311,7 +311,7 @@ describe("AgentProfilesSection", () => {
       ["Test launch", "Edit", "Delete"].map((b) => wrapper.get(`[aria-label='${b} Kiro']`).attributes("disabled"));
     expect(disabled()).toEqual(["", "", ""]);
 
-    finish(null);
+    finish();
     await flushPromises();
     expect(disabled()).toEqual([undefined, undefined, undefined]);
   });
