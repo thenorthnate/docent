@@ -1,5 +1,7 @@
 //! A PR in a temp git repo, for tests that read its open worktree.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use docent_git::Git;
 use docent_store::{NewRepo, RepoId, Store};
 
@@ -14,6 +16,8 @@ pub struct Fixture {
     pub store: Store,
     pub git: Git,
     pub repo: RepoId,
+    /// How many commits `commit` has made.
+    commits: AtomicU32,
 }
 
 impl Fixture {
@@ -33,6 +37,7 @@ impl Fixture {
             store,
             git: Git::new(std::env::var_os("PATH").expect("tests run with a PATH")),
             repo,
+            commits: AtomicU32::new(0),
         };
         let path = f.clone.path().canonicalize().unwrap();
         let path = path.to_str().unwrap();
@@ -66,7 +71,11 @@ impl Fixture {
             std::fs::write(self.clone.path().join(path), contents).unwrap();
         }
         self.sh_git(&["add", "--all"]);
-        self.sh_git(&["commit", "--quiet", "--allow-empty", "-m", "x"]);
+        // Two commits with the same parent, files and message made in the same
+        // second would be one commit, as a squashed branch and its copy on
+        // `main` can be.
+        let n = self.commits.fetch_add(1, Ordering::Relaxed).to_string();
+        self.sh_git(&["commit", "--quiet", "--allow-empty", "-m", &n]);
         self.sh_git(&["rev-parse", "HEAD"])
     }
 
