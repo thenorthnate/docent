@@ -166,11 +166,11 @@ export const useReviewStore = defineStore("review", () => {
     target.value = null;
     submitError.value = null;
     if (!range.value) return;
-    // The ticks, moves and threads load on their own, so failing to read them still shows the files.
+    // The ticks, moves, threads and drafts load on their own, so failing to read them still shows the files.
     void loadViewed(id, range.value);
     void loadMoves(id, range.value);
     void loadThreads(id, range.value);
-    void loadDrafts(id, range.value);
+    void reanchorDrafts(id, range.value);
     try {
       const found = await invoke<ChangedFile[]>("changed_files", { range: range.value });
       if (id === latest) files.value = found;
@@ -205,6 +205,25 @@ export const useReviewStore = defineStore("review", () => {
       threadsTruncated.value = found.truncated;
     } catch (err) {
       if (id === latest) threadsError.value = messageOf(err);
+    }
+  }
+
+  /**
+   * Moves the drafts written on another head to the one opened, marking those
+   * whose lines changed stale, and shows them all. If they can't be moved,
+   * shows them where they were and says why.
+   */
+  async function reanchorDrafts(id: number, at: PullRange) {
+    try {
+      const found = await invoke<Draft[]>("reanchor_drafts", { range: at });
+      if (id === latest) drafts.value = found;
+    } catch (err) {
+      if (id !== latest) return;
+      await loadDrafts(id, at);
+      // Failing to read them at all says more.
+      if (id === latest && draftsError.value === null) {
+        draftsError.value = `Your comments couldn't be moved to this commit. ${messageOf(err)}`;
+      }
     }
   }
 

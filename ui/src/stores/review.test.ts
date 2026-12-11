@@ -3,7 +3,7 @@ import { flushPromises } from "@vue/test-utils";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { createPinia, setActivePinia } from "pinia";
 import { type PullRange, useReviewStore } from "./review";
-import type { ChangedFile, MovedBlock } from "@/lib/review";
+import type { ChangedFile, Draft, MovedBlock } from "@/lib/review";
 
 const range: PullRange = {
   host: "github.com",
@@ -27,6 +27,16 @@ const moved: MovedBlock = {
   old: { path: "a.rs", start: 2, lines: 3 },
   new: { path: "b.rs", start: 2, lines: 3 },
   kind: "exact",
+};
+
+const draft: Draft = {
+  id: 1,
+  path: "a.rs",
+  anchor: { kind: "lines", side: "RIGHT", start: 2, end: 2 },
+  body: "Hm.",
+  head_sha: "0".repeat(40),
+  stale: false,
+  kind: null,
 };
 
 afterEach(() => {
@@ -92,5 +102,43 @@ describe("review store", () => {
     expect(review.files).toEqual([file]);
     expect(review.moves).toBeNull();
     expect(review.movesError).toBe("Reopen the PR.");
+  });
+
+  it("moves the drafts to the head it opens, and shows where they went", async () => {
+    const moved = { ...draft, head_sha: range.head_sha, anchor: { kind: "lines", side: "RIGHT", start: 5, end: 5 } };
+    const asked: unknown[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd === "reanchor_drafts") {
+        asked.push(args);
+        return [moved, { ...draft, id: 2, stale: true }];
+      }
+      return [];
+    });
+    setActivePinia(createPinia());
+    const review = useReviewStore();
+
+    await review.show(range);
+    await flushPromises();
+
+    expect(asked).toEqual([{ range }]);
+    expect(review.drafts).toEqual([moved, { ...draft, id: 2, stale: true }]);
+    expect(review.hasStale).toBe(true);
+    expect(review.draftsError).toBeNull();
+  });
+
+  it("still shows the drafts when they can't be moved, and says why", async () => {
+    mockIPC((cmd) => {
+      if (cmd === "reanchor_drafts") throw { kind: "git_failed", message: "git failed: timed out" };
+      if (cmd === "list_drafts") return [draft];
+      return [];
+    });
+    setActivePinia(createPinia());
+    const review = useReviewStore();
+
+    await review.show(range);
+    await flushPromises();
+
+    expect(review.drafts).toEqual([draft]);
+    expect(review.draftsError).toContain("git failed: timed out");
   });
 });

@@ -114,6 +114,10 @@ impl Fixture {
         Ok(files)
     }
 
+    async fn has(&self, sha: &str) -> Result<bool, GitError> {
+        git().has_commit(&self.clone, &self.dest(), sha).await
+    }
+
     async fn diff(&self, file: &ChangedFile) -> Result<FileDiff, GitError> {
         self.diff_with(file, DiffOptions::default()).await
     }
@@ -288,6 +292,7 @@ async fn listing_runs_none_of_the_clones_configured_commands() {
     }
 
     f.changed(&base, &head).await.expect("lists");
+    f.has(&head).await.expect("looks");
 
     assert!(!marker.exists(), "a clone-configured command ran");
 }
@@ -306,6 +311,8 @@ async fn anything_but_a_full_sha_is_refused() {
             let err = f.changed(base, head).await.unwrap_err();
             assert_eq!(err, GitError::InvalidSha(bad.to_string()));
         }
+        let err = f.has(bad).await.unwrap_err();
+        assert_eq!(err, GitError::InvalidSha(bad.to_string()));
     }
 }
 
@@ -320,6 +327,73 @@ async fn a_symlinked_worktree_is_refused() {
     let err = f.changed(&f.main(), &head).await.unwrap_err();
 
     assert_eq!(err.kind(), "outside_worktrees");
+    assert_eq!(f.has(&head).await.unwrap_err(), err);
+}
+
+/// A commit that is gone is an answer, not a failure; anything git couldn't
+/// look up is an error, so the two are never mixed up.
+#[tokio::test]
+async fn a_missing_commit_is_told_apart_from_a_failed_look() {
+    let f = Fixture::new(&[("a.txt", b"a\n")]);
+    f.write("pr.txt", b"pr\n");
+    let head = f.open_pr().await;
+
+    assert_eq!(f.has(&head).await, Ok(true));
+    assert_eq!(f.has(&"1".repeat(40)).await, Ok(false));
+    // There, but unreadable: not gone.
+    let object = f
+        .clone
+        .join(".git/objects")
+        .join(&head[..2])
+        .join(&head[2..]);
+    let readable = std::fs::metadata(&object).unwrap().permissions();
+    std::fs::set_permissions(&object, std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
+    assert_eq!(f.has(&head).await, Ok(true));
+    std::fs::set_permissions(&object, readable).unwrap();
+    std::fs::write(f.clone.join(".git/config"), "[broken").unwrap();
+    assert_eq!(f.has(&head).await.unwrap_err().kind(), "git_failed");
+}
+
+/// A git that is killed says nothing, like one that finds the commit missing.
+#[tokio::test]
+async fn a_killed_git_does_not_call_a_commit_gone() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = Fixture::new(&[("a.txt", b"a\n")]);
+    let head = f.open_pr().await;
+    let path = std::env::var("PATH").expect("tests run with a PATH");
+    for (killed, expected) in [
+        ("*' cat-file '*", Ok(true)),
+        ("*' cat-file '*|*' rev-list '*", Err("git_failed")),
+    ] {
+        let bin = tempfile::tempdir().unwrap();
+        let script = bin.path().join("git");
+        let body = format!(
+            "#!/bin/sh\ncase \" $* \" in {killed}) kill -9 $$;; esac\nPATH='{path}' exec git \"$@\"\n"
+        );
+        std::fs::write(&script, body).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let git = Git::new(format!("{}:{path}", bin.path().display()).into());
+
+        let has = git.has_commit(&f.clone, &f.dest(), &head).await;
+
+        assert_eq!(has.map_err(|err| err.kind()), expected, "{killed}");
+    }
+}
+
+/// A partial clone asks the forge for what it lacks. Only the forge saying
+/// it doesn't have the commit means it is gone; being offline doesn't.
+#[tokio::test]
+async fn a_partial_clone_offline_does_not_call_a_commit_gone() {
+    let f = Fixture::new(&[("a.txt", b"a\n")]);
+    f.open_pr().await;
+    sh_git(&f.clone, &["config", "remote.origin.promisor", "true"]);
+    let missing = "1".repeat(40);
+
+    assert_eq!(f.has(&missing).await, Ok(false));
+    let forge = f.clone.with_file_name("forge.git");
+    std::fs::rename(&forge, f.clone.with_file_name("away.git")).unwrap();
+    assert_eq!(f.has(&missing).await.unwrap_err().kind(), "git_failed");
 }
 
 /// A missing folder must not be reported as a missing `git`.
@@ -345,6 +419,7 @@ async fn a_folder_that_is_not_the_prs_worktree_is_refused() {
     let err = f.changed(&f.main(), &head).await.unwrap_err();
 
     assert_eq!(err.kind(), "worktree_missing");
+    assert_eq!(f.has(&head).await.unwrap_err(), err);
 }
 
 /// Git's own `-U0` hunks for `paths` between two commits, from the test

@@ -136,7 +136,7 @@ export type CommentSide = "LEFT" | "RIGHT";
 /** Where a pending comment sits: on the whole file, or on lines `start..=end` of one side. */
 export type DraftAnchor = { kind: "file" } | { kind: "lines"; side: CommentSide; start: number; end: number };
 
-/** A pending comment, as `list_drafts` reports it. The body is the user's own. */
+/** A pending comment, as `reanchor_drafts` and `list_drafts` report it. The body is the user's own. */
 export type Draft = {
   id: number;
   path: string;

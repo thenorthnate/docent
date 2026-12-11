@@ -100,6 +100,39 @@ impl Git {
         parse(&output).ok_or_else(|| GitError::Failed("unexpected diff-tree output".to_string()))
     }
 
+    /// Whether `clone` still has commit `sha`, asked in its open worktree at
+    /// `dest`. `false` only when git says the commit isn't there; a git that
+    /// couldn't look is an error. One that is there but can't be read counts,
+    /// so reading it gives the error.
+    pub async fn has_commit(
+        &self,
+        clone: &Path,
+        dest: &PrWorktreePath,
+        sha: &str,
+    ) -> Result<bool, GitError> {
+        if !is_full_sha(sha) {
+            return Err(GitError::InvalidSha(sha.to_string()));
+        }
+        let worktree = self.checked_worktree(clone, dest).await?;
+        match self
+            .run_hardened(worktree, &["cat-file", "-e", sha], NETWORK_TIMEOUT)
+            .await
+        {
+            Ok(_) => Ok(true),
+            // A partial clone asked the forge, which doesn't have it either.
+            Err(GitError::Failed(why)) if why.contains("not our ref") => Ok(false),
+            // Git says nothing when the commit is missing, but nor does one
+            // that was killed. So ask again in a way that succeeds, printing
+            // nothing, if the commit is missing.
+            Err(GitError::Failed(why)) if why.is_empty() => {
+                let look = ["rev-list", "--no-walk", "--ignore-missing", sha];
+                let found = self.run_hardened(worktree, &look, NETWORK_TIMEOUT).await?;
+                Ok(!found.trim().is_empty())
+            }
+            Err(err) => Err(err),
+        }
+    }
+
     /// `dest`'s folder, once it is checked to be inside Docent's worktrees
     /// folder and an existing worktree of `clone`.
     pub(crate) async fn checked_worktree<'a>(
