@@ -6,7 +6,7 @@ use std::time::Duration;
 use crate::github::{self, RepoName};
 use crate::{
     ConnectError, Forge, ForgeRepo, GhCli, Host, HostFailure, ManualMove, NewReview, PullOverview,
-    PullRef, PullStates, PullThreads, RepoError, Section, SectionPulls, Token,
+    PullRef, PullStates, PullThreads, RepoError, Section, SectionPulls, ThreadComment, Token,
 };
 
 type ApiBase = Box<dyn Fn(&Host) -> String + Send + Sync>;
@@ -368,6 +368,20 @@ impl Forge for Accounts {
             }),
             github::Submitted::Rejected => Err(RepoError::ReviewRejected(host.to_string())),
         }
+    }
+
+    async fn reply_to_thread(
+        &self,
+        host: &str,
+        repo: &RepoName,
+        number: u64,
+        comment_id: u64,
+        body: &str,
+    ) -> Result<ThreadComment, RepoError> {
+        self.ask_about_pull(host, repo, number, |host, api_base, token| async move {
+            github::reply_to_thread(&host, &api_base, &token, repo, number, comment_id, body).await
+        })
+        .await
     }
 
     async fn pull_states(&self, pulls: &[PullRef]) -> PullStates {

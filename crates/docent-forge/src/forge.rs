@@ -5,7 +5,7 @@
 use std::future::Future;
 
 use crate::github::RepoName;
-use crate::{ConnectError, NewReview, PullOverview, PullThreads, RepoError};
+use crate::{ConnectError, NewReview, PullOverview, PullThreads, RepoError, ThreadComment};
 
 /// An open pull request, as an inbox row shows it. Everything here came from
 /// the forge, so the UI shows it as text only.
@@ -215,6 +215,19 @@ pub trait Forge: Sync {
         number: u64,
         review: &NewReview,
     ) -> impl Future<Output = Result<(), RepoError>> + Send;
+
+    /// Posts `body` as a reply to review comment `comment_id` on PR `number`
+    /// in `repo` on `host`, right away rather than into a pending review,
+    /// and returns the reply as posted. A comment that isn't on that PR is
+    /// not found.
+    fn reply_to_thread(
+        &self,
+        host: &str,
+        repo: &RepoName,
+        number: u64,
+        comment_id: u64,
+        body: &str,
+    ) -> impl Future<Output = Result<ThreadComment, RepoError>> + Send;
 
     /// Whether each of `pulls` is open, closed or merged, asking each host
     /// once for all of its PRs. A host that fails reports no states at all.
