@@ -1,0 +1,218 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { flushPromises, mount } from "@vue/test-utils";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import AgentProfilesSection from "./AgentProfilesSection.vue";
+
+type Profile = { name: string; command: string; args: string[]; env: { name: string; value: string }[] };
+type Saved = Profile & { id: number; agent: string | null };
+
+afterEach(() => {
+  clearMocks();
+});
+
+const claudeReady: Profile = { name: "Claude Code", command: "claude-agent-acp", args: [], env: [] };
+const kiroReady: Profile = { name: "Kiro", command: "kiro-cli", args: ["acp"], env: [] };
+const INSTALL_KIRO = "Follow https://kiro.dev/docs/getting-started/installation/";
+
+/** A fake Rust core with Claude Code on the `PATH` and Kiro not. */
+function mockCore(saved: Saved[] = [], failures: Record<string, { kind: string; message: string }> = {}) {
+  const calls: Array<{ cmd: string; args: unknown }> = [];
+  mockIPC((cmd, args) => {
+    calls.push({ cmd, args });
+    if (failures[cmd]) throw failures[cmd];
+    switch (cmd) {
+      case "list_agent_profiles":
+        return [...saved];
+      case "detect_agents":
+        return [
+          { agent: "claude_code", foundAt: "/opt/homebrew/bin/claude-agent-acp", install: "npm", profile: claudeReady },
+          { agent: "kiro", foundAt: null, install: INSTALL_KIRO, profile: kiroReady },
+        ];
+      case "create_agent_profile": {
+        const { profile } = args as { profile: Profile };
+        const agent = profile.command === "claude-agent-acp" ? "claude_code" : null;
+        saved.push({ ...profile, id: saved.length + 1, agent });
+        return null;
+      }
+      case "update_agent_profile": {
+        const { id, profile } = args as { id: number; profile: Profile };
+        const at = saved.findIndex((p) => p.id === id);
+        saved[at] = { ...saved[at], ...profile };
+        return null;
+      }
+      case "delete_agent_profile":
+        saved.splice(saved.findIndex((p) => p.id === (args as { id: number }).id), 1);
+        return null;
+    }
+    throw new Error(`unexpected command: ${cmd}`);
+  });
+  return { calls };
+}
+
+async function mountSection() {
+  const wrapper = mount(AgentProfilesSection);
+  await flushPromises();
+  return wrapper;
+}
+
+type Wrapper = Awaited<ReturnType<typeof mountSection>>;
+
+function texts(wrapper: Wrapper, testid: string) {
+  return wrapper.findAll(`[data-testid=${testid}]`).map((row) => row.text());
+}
+
+async function click(wrapper: Wrapper, label: string) {
+  const found = wrapper.findAll("button").find((b) => (b.attributes("aria-label") ?? b.text()) === label);
+  if (!found) throw new Error(`no button named ${label}`);
+  await found.trigger("click");
+  await flushPromises();
+}
+
+async function fill(wrapper: Wrapper, fields: Record<string, string>) {
+  for (const [name, value] of Object.entries(fields)) {
+    await wrapper.get(`[name=${name}]`).setValue(value);
+  }
+  await wrapper.get("form").trigger("submit");
+  await flushPromises();
+}
+
+const gemini: Saved = {
+  id: 1,
+  name: "Gemini",
+  command: "gemini",
+  args: ["--experimental-acp", "--note=two words"],
+  env: [{ name: "GEMINI_HOME", value: "/tmp/a=b" }],
+  agent: null,
+};
+
+describe("AgentProfilesSection", () => {
+  it("offers a ready-made profile for a found agent, and stops once it is added", async () => {
+    const { calls } = mockCore();
+    const wrapper = await mountSection();
+    expect(texts(wrapper, "found-agent")).toEqual([
+      expect.stringMatching(/Claude Code.*\/opt\/homebrew\/bin\/claude-agent-acp/),
+    ]);
+
+    await click(wrapper, "Add Claude Code");
+
+    expect(calls).toContainEqual({ cmd: "create_agent_profile", args: { profile: claudeReady } });
+    expect(texts(wrapper, "profile")).toEqual([expect.stringContaining("Claude Code")]);
+    expect(texts(wrapper, "found-agent")).toEqual([]);
+  });
+
+  it("shows how to install an agent that wasn't found", async () => {
+    mockCore();
+
+    const wrapper = await mountSection();
+
+    expect(texts(wrapper, "missing-agent")).toEqual([expect.stringMatching(/Kiro/)]);
+    expect(wrapper.get("[data-testid=missing-agent]").text()).toContain(INSTALL_KIRO);
+  });
+
+  it("marks only a profile for an unsupported agent as not able to run yet", async () => {
+    mockCore([gemini, { ...claudeReady, id: 2, agent: "claude_code" }]);
+
+    const wrapper = await mountSection();
+
+    const [other, claude] = texts(wrapper, "profile");
+    expect(other).toContain("can't run this agent yet");
+    expect(claude).not.toContain("can't run");
+  });
+
+  it("adds a profile typed by hand, one argument and one variable per line", async () => {
+    const { calls } = mockCore();
+    const wrapper = await mountSection();
+
+    await click(wrapper, "Add profile");
+    await fill(wrapper, {
+      name: "Gemini",
+      command: "gemini",
+      args: "--experimental-acp\n\n--note=two words\n",
+      env: "GEMINI_HOME=/tmp/a=b\n\n  DEBUG=\n",
+    });
+
+    const profile = {
+      name: "Gemini",
+      command: "gemini",
+      args: ["--experimental-acp", "--note=two words"],
+      env: [
+        { name: "GEMINI_HOME", value: "/tmp/a=b" },
+        { name: "DEBUG", value: "" },
+      ],
+    };
+    expect(calls).toContainEqual({ cmd: "create_agent_profile", args: { profile } });
+    expect(texts(wrapper, "profile")).toEqual([expect.stringContaining("gemini --experimental-acp")]);
+    expect(wrapper.find("form").exists()).toBe(false);
+  });
+
+  it("edits a profile from its saved values", async () => {
+    const { calls } = mockCore([{ ...gemini }]);
+    const wrapper = await mountSection();
+
+    await click(wrapper, "Edit Gemini");
+    await fill(wrapper, { name: "Gemini 2" });
+
+    const { name: _, id: __, agent: ___, ...rest } = gemini;
+    expect(calls).toContainEqual({
+      cmd: "update_agent_profile",
+      args: { id: 1, profile: { name: "Gemini 2", ...rest } },
+    });
+    expect(texts(wrapper, "profile")).toEqual([expect.stringContaining("Gemini 2")]);
+  });
+
+  it("deletes a profile, closing its form", async () => {
+    const { calls } = mockCore([{ ...gemini }]);
+    const wrapper = await mountSection();
+
+    await click(wrapper, "Edit Gemini");
+    await click(wrapper, "Delete Gemini");
+
+    expect(calls).toContainEqual({ cmd: "delete_agent_profile", args: { id: 1 } });
+    expect(texts(wrapper, "profile")).toEqual([]);
+    expect(wrapper.find("form").exists()).toBe(false);
+  });
+
+  it("warns in the form that environment values are stored unencrypted", async () => {
+    mockCore();
+    const wrapper = await mountSection();
+
+    await click(wrapper, "Add profile");
+
+    const env = wrapper.get("[name=env]");
+    const hint = wrapper.get(`#${env.attributes("aria-describedby")}`).text();
+    expect(hint).toContain("unencrypted");
+    expect(hint).toContain("secrets");
+  });
+
+  it("refuses a variable line with no value, saving nothing", async () => {
+    const { calls } = mockCore();
+    const wrapper = await mountSection();
+
+    await click(wrapper, "Add profile");
+    await fill(wrapper, { name: "Gemini", command: "gemini", env: "DEBUG" });
+
+    expect(wrapper.get("[role=alert]").text()).toContain("NAME=value");
+    expect(calls.map((c) => c.cmd)).not.toContain("create_agent_profile");
+  });
+
+  it("keeps what was typed when the core refuses the profile", async () => {
+    const message = "./gemini is a relative path. Give the command's name or its full path.";
+    mockCore([], { create_agent_profile: { kind: "invalid_profile", message } });
+    const wrapper = await mountSection();
+
+    await click(wrapper, "Add profile");
+    await fill(wrapper, { name: "Gemini", command: "./gemini" });
+
+    expect(wrapper.get("[role=alert]").text()).toBe(message);
+    expect((wrapper.get("[name=command]").element as HTMLInputElement).value).toBe("./gemini");
+  });
+
+  it("lists the saved profiles even when detection fails", async () => {
+    mockCore([{ ...gemini }], { detect_agents: { kind: "x", message: "no shell" } });
+
+    const wrapper = await mountSection();
+
+    expect(texts(wrapper, "profile")).toHaveLength(1);
+    expect(wrapper.get("[role=alert]").text()).toBe("no shell");
+  });
+});

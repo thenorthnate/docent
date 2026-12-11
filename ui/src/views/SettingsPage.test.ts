@@ -20,6 +20,7 @@ function fakeCore() {
     if (cmd === "app_version") return "1.2.3";
     if (cmd === "list_accounts") return [];
     if (cmd === "list_watched_repos") return [];
+    if (cmd === "list_agent_profiles" || cmd === "detect_agents") return [];
     if (cmd === "data_and_storage") return { path: "/data", platform: "macos", webviewFolders: [] };
     throw new Error(`unexpected command: ${cmd}`);
   });
@@ -60,6 +61,7 @@ describe("Settings", () => {
     expect(tabs(wrapper).map((link) => [link.text(), link.attributes("href")])).toEqual([
       ["Accounts", "/settings/accounts"],
       ["Repositories", "/settings/repositories"],
+      ["Agent profiles", "/settings/agents"],
       ["Appearance", "/settings/appearance"],
       ["Data & storage", "/settings/data"],
     ]);
@@ -76,6 +78,7 @@ describe("Settings", () => {
 
   it.each([
     ["/settings/repositories", "Repositories", "Repositories"],
+    ["/settings/agents", "Agent profiles", "Agent profiles"],
     ["/settings/appearance", "Appearance", "Appearance"],
     ["/settings/data", "Data & storage", "Data and Storage"],
   ])("%s shows only its own section", async (path, label, heading) => {
