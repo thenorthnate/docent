@@ -20,6 +20,10 @@ const form = ref<{ id: number | null; name: string; command: string; args: strin
 /** True while a change is being saved, so it can't be sent twice. */
 const saving = ref(false);
 const error = ref<string | null>(null);
+/** The profile whose agent is being test launched, if any. */
+const testing = ref<number | null>(null);
+/** How the last test launch went. Gone once a profile changes. */
+const launched = ref<{ id: number; works: boolean; text: string } | null>(null);
 
 /** Found agents that no profile starts yet. */
 const offers = computed(() =>
@@ -44,6 +48,7 @@ async function refresh() {
 async function apply(change: () => Promise<unknown>): Promise<boolean> {
   saving.value = true;
   error.value = null;
+  launched.value = null;
   try {
     await change();
     await refresh();
@@ -70,6 +75,21 @@ async function addOffer(profile: Profile) {
 
 async function remove(id: number) {
   if ((await apply(() => invoke("delete_agent_profile", { id }))) && form.value?.id === id) form.value = null;
+}
+
+/** Starts a profile's agent to see if it answers. The core stops it again. */
+async function testLaunch(id: number) {
+  testing.value = id;
+  launched.value = null;
+  try {
+    const agent = await invoke<{ name: string; version: string } | null>("test_agent_profile", { id });
+    const text = agent ? `It works: ${agent.name} ${agent.version}` : "It works. The agent didn't give its name.";
+    launched.value = { id, works: true, text };
+  } catch (err) {
+    launched.value = { id, works: false, text: messageOf(err) };
+  } finally {
+    testing.value = null;
+  }
 }
 
 function openForm(from?: Profile & { id?: number }) {
@@ -150,10 +170,20 @@ onMounted(() => {
           <span class="truncate font-medium">{{ p.name }}</span>
           <span class="flex shrink-0 gap-1">
             <Button
+              v-if="p.agent"
+              variant="ghost"
+              size="xs"
+              :aria-label="`Test launch ${p.name}`"
+              :disabled="saving || testing !== null || form !== null"
+              @click="testLaunch(p.id)"
+            >
+              {{ testing === p.id ? "Testing…" : "Test launch" }}
+            </Button>
+            <Button
               variant="ghost"
               size="xs"
               :aria-label="`Edit ${p.name}`"
-              :disabled="saving || form !== null"
+              :disabled="saving || form !== null || testing === p.id"
               @click="openForm(p)"
             >
               Edit
@@ -162,7 +192,7 @@ onMounted(() => {
               variant="ghost"
               size="xs"
               :aria-label="`Delete ${p.name}`"
-              :disabled="saving"
+              :disabled="saving || testing === p.id"
               @click="remove(p.id)"
             >
               Delete
@@ -177,6 +207,15 @@ onMounted(() => {
           class="text-xs text-muted-foreground"
         >
           Docent can't run this agent yet.
+        </p>
+        <p
+          v-if="launched?.id === p.id"
+          data-testid="launch-result"
+          :role="launched.works ? 'status' : 'alert'"
+          class="break-words text-xs"
+          :class="launched.works ? 'text-muted-foreground' : 'text-destructive'"
+        >
+          {{ launched.text }}
         </p>
       </li>
     </ul>

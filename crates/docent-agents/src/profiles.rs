@@ -135,6 +135,14 @@ pub async fn list(store: &Store) -> Result<Vec<ListedProfile>, ProfileError> {
         .collect())
 }
 
+/// Saved profile `id`.
+pub async fn find(store: &Store, id: ProfileId) -> Result<NewAgentProfile, ProfileError> {
+    let profiles = store.agent_profiles().await?;
+    let found = profiles.into_iter().find(|profile| profile.id == id);
+    let found = found.ok_or(StoreError::ProfileNotFound(id))?;
+    Ok(found.profile)
+}
+
 /// The known agent `command` starts, going by its file name.
 pub(crate) fn known_agent(command: &str) -> Option<&'static str> {
     let file = Path::new(command).file_name()?;
@@ -310,6 +318,17 @@ mod tests {
             .collect();
 
         assert_eq!(agents, [Some("claude_code"), Some("kiro"), None, None]);
+    }
+
+    #[tokio::test]
+    async fn a_saved_profile_is_found_by_its_id() {
+        let store = Store::open_in_memory().await.unwrap();
+        create(&store, profile("kiro-cli")).await.unwrap();
+        let id = list(&store).await.unwrap()[0].profile.id;
+
+        assert_eq!(find(&store, id).await.unwrap(), profile("kiro-cli"));
+        let missing = find(&store, id + 1).await;
+        assert_eq!(missing.unwrap_err().kind(), "profile_not_found");
     }
 
     /// Agents will run in a PR's worktree, so a relative command would let

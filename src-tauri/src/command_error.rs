@@ -1,6 +1,6 @@
 //! The error type Tauri commands send to the UI.
 
-use docent_agents::ProfileError;
+use docent_agents::{LaunchError, ProfileError};
 use docent_forge::{ConnectError, RepoError};
 use docent_git::GitError;
 use docent_store::StoreError;
@@ -33,6 +33,15 @@ impl From<StoreError> for CommandError {
 
 impl From<ProfileError> for CommandError {
     fn from(err: ProfileError) -> Self {
+        Self {
+            kind: err.kind(),
+            message: err.to_string(),
+        }
+    }
+}
+
+impl From<LaunchError> for CommandError {
+    fn from(err: LaunchError) -> Self {
         Self {
             kind: err.kind(),
             message: err.to_string(),

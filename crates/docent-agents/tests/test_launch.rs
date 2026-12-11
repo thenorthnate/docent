@@ -69,8 +69,8 @@ impl Mock {
     async fn logged(&self, key: &str) -> Value {
         for _ in 0..3000 {
             let log = std::fs::read_to_string(self.folder("log")).unwrap_or_default();
-            let lines = log.lines().filter_map(|l| serde_json::from_str(l).ok());
-            if let Some(found) = lines.filter(|l: &Value| l.get(key).is_some()).next_back() {
+            let mut lines = log.lines().filter_map(|l| serde_json::from_str(l).ok());
+            if let Some(found) = lines.rfind(|l: &Value| l.get(key).is_some()) {
                 return found[key].clone();
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
