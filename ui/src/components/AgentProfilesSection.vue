@@ -25,13 +25,22 @@ const error = ref<string | null>(null);
 const offers = computed(() =>
   (detected.value ?? []).filter((a) => a.foundAt && !profiles.value.some((p) => p.agent === a.agent)),
 );
-const missing = computed(() => (detected.value ?? []).filter((a) => !a.foundAt));
+/** Agents not on the `PATH`, unless a profile starts one by its full path. */
+const missing = computed(() =>
+  (detected.value ?? []).filter(
+    (a) => !a.foundAt && !profiles.value.some((p) => p.agent === a.agent && p.command !== a.profile.command),
+  ),
+);
 
 async function refresh() {
-  profiles.value = await invoke<SavedProfile[]>("list_agent_profiles");
+  try {
+    profiles.value = await invoke<SavedProfile[]>("list_agent_profiles");
+  } catch (err) {
+    error.value = messageOf(err);
+  }
 }
 
-/** Runs `change`, then lists the profiles again. False if it failed. */
+/** Runs `change`, then lists the profiles again. False if the change failed. */
 async function apply(change: () => Promise<unknown>): Promise<boolean> {
   saving.value = true;
   error.value = null;
@@ -51,18 +60,26 @@ function add(profile: Profile) {
   return apply(() => invoke("create_agent_profile", { profile }));
 }
 
+/** Saves a found agent's profile, or opens it in the form if it was refused. */
+async function addOffer(profile: Profile) {
+  if ((await add(profile)) || form.value) return;
+  const refused = error.value;
+  openForm(profile);
+  error.value = refused;
+}
+
 async function remove(id: number) {
   if ((await apply(() => invoke("delete_agent_profile", { id }))) && form.value?.id === id) form.value = null;
 }
 
-function openForm(saved?: SavedProfile) {
+function openForm(from?: Profile & { id?: number }) {
   error.value = null;
   form.value = {
-    id: saved?.id ?? null,
-    name: saved?.name ?? "",
-    command: saved?.command ?? "",
-    args: saved?.args.join("\n") ?? "",
-    env: saved?.env.map((v) => `${v.name}=${v.value}`).join("\n") ?? "",
+    id: from?.id ?? null,
+    name: from?.name ?? "",
+    command: from?.command ?? "",
+    args: from?.args.join("\n") ?? "",
+    env: from?.env.map((v) => `${v.name}=${v.value}`).join("\n") ?? "",
   };
 }
 
@@ -93,14 +110,14 @@ async function save() {
 }
 
 onMounted(() => {
-  const failed = (err: unknown) => {
-    error.value = messageOf(err);
-  };
-  refresh().catch(failed);
+  void refresh();
   // Separate, since asking the login shell for its `PATH` can take seconds.
   invoke<DetectedAgent[]>("detect_agents")
     .then((agents) => (detected.value = agents))
-    .catch(failed);
+    .catch((err) => {
+      detected.value = [];
+      error.value = messageOf(err);
+    });
 });
 </script>
 
@@ -136,7 +153,7 @@ onMounted(() => {
               variant="ghost"
               size="xs"
               :aria-label="`Edit ${p.name}`"
-              :disabled="saving"
+              :disabled="saving || form !== null"
               @click="openForm(p)"
             >
               Edit
@@ -183,7 +200,7 @@ onMounted(() => {
           size="xs"
           :aria-label="`Add ${a.profile.name}`"
           :disabled="saving"
-          @click="add(a.profile)"
+          @click="addOffer(a.profile)"
         >
           Add
         </Button>
@@ -202,7 +219,7 @@ onMounted(() => {
       </li>
     </ul>
     <p
-      v-else-if="detected === null && !error"
+      v-else-if="detected === null"
       class="text-sm text-muted-foreground"
     >
       Looking for agents…
@@ -268,6 +285,7 @@ onMounted(() => {
           type="button"
           variant="ghost"
           size="sm"
+          :disabled="saving"
           @click="form = null"
         >
           Cancel

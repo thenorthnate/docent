@@ -316,3 +316,4 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | Command | A bare name, found on the login shell's `PATH` at launch, or an absolute path. Relative paths are refused: agents run in a PR's worktree, so the PR could supply the program. Offered profiles use the bare name, so they outlive an upgrade that moves the program |
 | Arguments and environment | One per line in the form, passed as written: no shell, quoting or expansion |
 | Profile names | Unique in any case, so a picker can tell them apart |
+| Where profiles live in the code | `src-tauri/src/profiles.rs`, until #138 adds `docent-agents` with something to launch |

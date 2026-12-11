@@ -25,14 +25,14 @@ const KNOWN_AGENTS: [KnownAgent; 2] = [
         name: "Claude Code",
         command: "claude-agent-acp",
         args: &[],
-        install: "Run npm install -g @agentclientprotocol/claude-agent-acp",
+        install: "npm install -g @agentclientprotocol/claude-agent-acp",
     },
     KnownAgent {
         id: "kiro",
         name: "Kiro",
         command: "kiro-cli",
         args: &["acp"],
-        install: "Follow https://kiro.dev/docs/getting-started/installation/",
+        install: "https://kiro.dev/docs/getting-started/installation/",
     },
 ];
 
@@ -43,7 +43,7 @@ pub struct DetectedAgent {
     agent: &'static str,
     /// `None` when it isn't on the `PATH`.
     found_at: Option<PathBuf>,
-    /// How to get it. Docent never installs an agent.
+    /// A command to run, or a page to follow. Docent never installs an agent.
     install: &'static str,
     /// Ready to save. It names the command rather than `found_at`, so it
     /// outlives an upgrade that moves the program.
@@ -66,6 +66,7 @@ pub fn detect(path: &OsStr) -> Vec<DetectedAgent> {
         .map(|known| DetectedAgent {
             agent: known.id,
             found_at: std::env::split_paths(path)
+                .filter(|dir| dir.is_absolute())
                 .map(|dir| dir.join(known.command))
                 .find(|file| is_executable(file)),
             install: known.install,
