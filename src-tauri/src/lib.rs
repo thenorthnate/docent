@@ -13,6 +13,7 @@ mod remember;
 mod review;
 mod shell_env;
 mod submit;
+mod trust;
 mod viewed;
 mod waiting;
 mod watch;
