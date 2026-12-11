@@ -3,6 +3,7 @@
 use docent_git::Git;
 use docent_store::{NewRepo, RepoId, Store};
 
+use crate::changed_files::PullRange;
 use crate::worktree;
 
 /// A watched repo bound to a clone that is its own forge, reached through
@@ -91,5 +92,17 @@ impl Fixture {
     pub async fn push(&self, files: &[(&str, &str)]) -> String {
         self.commit(files);
         self.open().await
+    }
+
+    /// The PR at `head`, targeting branch `base` as it is now.
+    pub fn range(&self, base: &str, head: &str) -> PullRange {
+        PullRange {
+            host: "github.com".into(),
+            owner: "octocat".into(),
+            repo: "Hello-World".into(),
+            number: 7,
+            base_sha: self.sh_git(&["rev-parse", base]),
+            head_sha: head.into(),
+        }
     }
 }

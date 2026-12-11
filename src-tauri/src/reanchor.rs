@@ -178,14 +178,12 @@ mod tests {
 
         /// Re-anchors to `head`, against `main` as it is now.
         async fn reanchor(&self, head: &str) -> Result<Vec<Draft>, CommandError> {
-            let range = PullRange {
-                host: "github.com".into(),
-                owner: "octocat".into(),
-                repo: "Hello-World".into(),
-                number: 7,
-                base_sha: self.sh_git(&["rev-parse", "main"]),
-                head_sha: head.into(),
-            };
+            self.reanchor_on("main", head).await
+        }
+
+        /// Re-anchors to `head`, with the PR targeting branch `base`.
+        async fn reanchor_on(&self, base: &str, head: &str) -> Result<Vec<Draft>, CommandError> {
+            let range = self.range(base, head);
             reanchor_drafts(&self.store, &self.git, self.data.path(), &range).await
         }
     }
@@ -265,6 +263,27 @@ mod tests {
                 moved(&renamed, lines(Side::Left, 3, 3), &merged),
             ]
         );
+    }
+
+    /// The base can take in the PR's first commits, which become part of the
+    /// old side. The head needn't move for that.
+    #[tokio::test]
+    async fn old_side_comments_follow_a_base_that_takes_in_the_prs_commits() {
+        let f = Fixture::new(&[("a.txt", "1\n2\n3\n4\n5\n6\n")]).await;
+        let first = f.commit(&[("a.txt", "0\n1\ntwo\n3\n4\n5\n6\n")]);
+        let head = f.push(&[("a.txt", "0\n1\ntwo\n3\n4\n5\nsix\n")]).await;
+        let kept = f.draft("a.txt", lines(Side::Left, 5, 5), &head).await;
+        let changed = f.draft("a.txt", lines(Side::Left, 2, 2), &head).await;
+        f.sh_git(&["update-ref", "refs/heads/main", &first]);
+
+        let drafts = f.reanchor(&head).await.expect("re-anchors");
+
+        let anchors: Vec<_> = drafts.iter().map(|d| (d.anchor, d.stale)).collect();
+        assert_eq!(
+            anchors,
+            [(lines(Side::Left, 6, 6), false), (changed.anchor, true),]
+        );
+        assert_eq!(drafts[0].id, kept.id);
     }
 
     /// A file the PR no longer changes is gone from it: GitHub takes no
