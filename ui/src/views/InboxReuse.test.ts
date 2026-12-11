@@ -5,6 +5,7 @@ import { createPinia } from "pinia";
 import { createMemoryHistory } from "vue-router";
 import App from "@/App.vue";
 import { createAppRouter } from "@/router";
+import type { ReviewThread } from "@/lib/review";
 import type { PullSummary, Section } from "@/stores/inbox";
 
 const REVIEW = "/review/github.com/octocat/Hello-World/7";
@@ -25,6 +26,12 @@ function pull(number: number, title: string): PullSummary {
   };
 }
 
+/** An outdated thread, which the review panel lists with a Reply box. */
+const thread: ReviewThread = {
+  reply_to: 100, path: "src/greet.rs", side: "right", line: null, start_line: null, original_line: 2, subject: "line",
+  resolved: false, diff_hunk: "@@ -2 +2 @@\n-old\n+new", comments: [{ author: "mona", body: "Rename.", at: "2026-11-12T09:00:00Z" }],
+};
+
 type Fake = {
   /** Searches don't answer until this does. */
   hold?: Promise<void>;
@@ -33,13 +40,14 @@ type Fake = {
   connectFails?: boolean;
   /** What submitting a review fails with. */
   submitFails?: { kind: string; message: string };
+  replyFails?: boolean;
 };
 
 /**
  * The app at the inbox, over a fake core listing `listed`, which the test can
  * change, under Review requested.
  */
-async function mountApp({ hold, searchFails, connectFails, submitFails }: Fake = {}) {
+async function mountApp({ hold, searchFails, connectFails, submitFails, replyFails }: Fake = {}) {
   const listed = [pull(1347, "Fix the greeting"), pull(7, "Sharpen the knife")];
   const calls: string[] = [];
   mockIPC((cmd, args) => {
@@ -66,6 +74,9 @@ async function mountApp({ hold, searchFails, connectFails, submitFails }: Fake =
       case "submit_review":
         if (submitFails) throw submitFails;
         return null;
+      case "reply_to_thread":
+        if (replyFails) throw { kind: "network", message: "timed out" };
+        return { author: "octocat", body: "Done.", at: "2026-11-13T12:00:00Z" };
       case "list_accounts":
       case "list_open_reviews":
       case "changed_files":
@@ -74,7 +85,7 @@ async function mountApp({ hold, searchFails, connectFails, submitFails }: Fake =
       case "list_drafts":
         return [];
       case "review_threads":
-        return { threads: [], truncated: false };
+        return { threads: [thread], truncated: false };
       default:
         return null;
     }
@@ -215,6 +226,24 @@ describe("coming back to the inbox", () => {
     const { wrapper, listed, go, rows } = await mountApp({ submitFails });
     await go(REVIEW);
     await submitReview(wrapper);
+    listed.pop();
+
+    await go("/inbox");
+
+    expect(rows()).toEqual(["Fix the greeting"]);
+  });
+
+  // GitHub may count a reply as a review, which moves the PR.
+  it.each([
+    ["replying to a thread", false],
+    ["a reply that failed", true],
+  ])("searches again after %s", async (_case, replyFails) => {
+    const { wrapper, listed, go, count, rows } = await mountApp({ replyFails });
+    await go(REVIEW);
+    await wrapper.get("[data-testid=reply-box] textarea").setValue("Done.");
+    await wrapper.get("[data-testid=reply-box]").trigger("submit");
+    await flushPromises();
+    expect(count("reply_to_thread")).toBe(1);
     listed.pop();
 
     await go("/inbox");

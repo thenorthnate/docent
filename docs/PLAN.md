@@ -204,7 +204,7 @@ For PRs in the second search, Docent fetches your latest review's commit and tim
 
 **In the MVP (M1–M4), refreshed when you open a PR, and when you open the inbox unless its last load is recent:**
 
-- **The inbox reuses its last load for 60 seconds**, counted from when the load started, so going to a PR and back doesn't repeat every search. GitHub allows 30 searches a minute, shared with `gh` and anything else on the account. **Refresh** always loads. So do moving a PR by hand and watching or unwatching a repo. After submitting a review or connecting a host, the next visit to the inbox loads.
+- **The inbox reuses its last load for 60 seconds**, counted from when the load started, so going to a PR and back doesn't repeat every search. GitHub allows 30 searches a minute, shared with `gh` and anything else on the account. **Refresh** always loads. So do moving a PR by hand and watching or unwatching a repo. After submitting a review, replying to a thread or connecting a host, the next visit to the inbox loads.
 
 - **"Reviewed" means** you submitted a review or clicked **Mark reviewed**. Opening a PR never counts.
 - On first sight of a PR, `last_reviewed_sha` comes from the commit of your latest submitted review on GitHub, so existing PRs and other machines start correctly.
