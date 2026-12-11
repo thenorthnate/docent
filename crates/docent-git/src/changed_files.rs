@@ -100,14 +100,26 @@ impl Git {
         // A partial clone fetches the objects it lacks as each of these asks for
         // them, so they get as long as a fetch.
         let commit = format!("{base_sha}^{{commit}}");
+        let look = ["cat-file", "-e", &commit];
         if self
-            .run_hardened(worktree, &["cat-file", "-e", &commit], NETWORK_TIMEOUT)
+            .run_hardened(worktree, &look, NETWORK_TIMEOUT)
             .await
             .is_err()
         {
             let base_ref = format!("{}base", pull_refs(remote, dest.number()));
             let refspec = format!("+{base_sha}:{base_ref}");
-            self.fetch_into(clone, remote, &refspec).await?;
+            let fetched = self.fetch_into(clone, remote, &refspec).await;
+            // Opening a PR asks for its base several times at once, and git
+            // fails a fetch whose ref another one wrote meanwhile. The commit
+            // is there all the same.
+            if fetched.is_err()
+                && self
+                    .run_hardened(worktree, &look, NETWORK_TIMEOUT)
+                    .await
+                    .is_err()
+            {
+                fetched?;
+            }
         }
         let merge_base = self
             .run_hardened(

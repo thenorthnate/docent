@@ -856,3 +856,29 @@ async fn only_a_nul_early_on_makes_a_file_binary_as_in_git() {
         .collect();
     assert_eq!(git_binary, [true, false, false]);
 }
+
+/// Opening a PR lists its files, finds its moves and places its comments all
+/// at once, and each fetches a base the clone lacks.
+#[tokio::test]
+async fn a_base_fetched_by_several_at_once_fails_none_of_them() {
+    let f = Fixture::new(&[("a.txt", b"a\n")]);
+    f.write("pr.txt", b"pr\n");
+    let head = f.open_pr().await;
+    sh_git(&f.work, &["reset", "--quiet", "--hard", "HEAD~1"]);
+    for round in 0..10 {
+        f.write("base.txt", format!("{round}\n").as_bytes());
+        let base = f.commit();
+        sh_git(&f.work, &["push", "--quiet", "origin", "main"]);
+
+        let (one, two, three) = tokio::join!(
+            f.changed(&base, &head),
+            f.changed(&base, &head),
+            f.changed(&base, &head),
+        );
+
+        for listed in [one, two, three] {
+            let expected = [file(FileStatus::Added, "pr.txt", 1, 0)];
+            assert_eq!(listed.as_deref(), Ok(&expected[..]), "round {round}");
+        }
+    }
+}
