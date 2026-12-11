@@ -1004,6 +1004,7 @@ dependencies = [
 name = "docent"
 version = "0.1.0"
 dependencies = [
+ "docent-agents",
  "docent-forge",
  "docent-git",
  "docent-store",
@@ -1016,6 +1017,18 @@ dependencies = [
  "tempfile",
  "tokio",
  "wiremock",
+]
+
+[[package]]
+name = "docent-agents"
+version = "0.1.0"
+dependencies = [
+ "docent-store",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

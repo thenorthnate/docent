@@ -10,7 +10,6 @@ mod inbox;
 mod moves;
 #[cfg(all(test, unix))]
 mod pr_fixture;
-mod profiles;
 mod reanchor;
 mod remember;
 mod review;
@@ -402,8 +401,8 @@ async fn submit_review(
 #[tauri::command]
 async fn list_agent_profiles(
     store: State<'_, Store>,
-) -> Result<Vec<profiles::ListedProfile>, CommandError> {
-    profiles::list(&store).await
+) -> Result<Vec<docent_agents::ListedProfile>, CommandError> {
+    Ok(docent_agents::list(&store).await?)
 }
 
 /// The agents Docent can run, and where each is on the login shell's `PATH`.
@@ -411,8 +410,8 @@ async fn list_agent_profiles(
 #[tauri::command]
 async fn detect_agents(
     state: State<'_, AppState>,
-) -> Result<Vec<profiles::DetectedAgent>, CommandError> {
-    Ok(profiles::detect(&state.child_path().await))
+) -> Result<Vec<docent_agents::DetectedAgent>, CommandError> {
+    Ok(docent_agents::detect(&state.child_path().await))
 }
 
 /// Saves a new agent profile.
@@ -421,7 +420,7 @@ async fn create_agent_profile(
     profile: NewAgentProfile,
     store: State<'_, Store>,
 ) -> Result<(), CommandError> {
-    profiles::create(&store, profile).await
+    Ok(docent_agents::create(&store, profile).await?)
 }
 
 /// Replaces an agent profile.
@@ -431,7 +430,7 @@ async fn update_agent_profile(
     profile: NewAgentProfile,
     store: State<'_, Store>,
 ) -> Result<(), CommandError> {
-    profiles::update(&store, id, profile).await
+    Ok(docent_agents::update(&store, id, profile).await?)
 }
 
 /// Deletes an agent profile.

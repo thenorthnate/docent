@@ -17,6 +17,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+docent-agents = { path = "../crates/docent-agents" }
 docent-forge = { path = "../crates/docent-forge" }
 docent-git = { path = "../crates/docent-git" }
 docent-store = { path = "../crates/docent-store" }

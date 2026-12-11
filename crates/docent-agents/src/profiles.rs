@@ -4,9 +4,27 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use docent_store::{AgentProfile, EnvVar, NewAgentProfile, ProfileId, Store};
+use docent_store::{AgentProfile, EnvVar, NewAgentProfile, ProfileId, Store, StoreError};
 
-use crate::command_error::CommandError;
+/// Why a profile couldn't be read or saved.
+#[derive(Debug, thiserror::Error)]
+pub enum ProfileError {
+    /// It couldn't be launched as written.
+    #[error("{0}")]
+    Invalid(String),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+impl ProfileError {
+    /// A stable name for the UI to branch on.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Invalid(_) => "invalid_profile",
+            Self::Store(err) => err.kind(),
+        }
+    }
+}
 
 /// An agent Docent knows how to run safely. Any other can be saved as a
 /// profile, but doesn't start until it has a lockdown of its own.
@@ -92,7 +110,7 @@ fn is_executable(file: &Path) -> bool {
 }
 
 /// Every saved profile, sorted by name.
-pub async fn list(store: &Store) -> Result<Vec<ListedProfile>, CommandError> {
+pub async fn list(store: &Store) -> Result<Vec<ListedProfile>, ProfileError> {
     let profiles = store.agent_profiles().await?;
     Ok(profiles
         .into_iter()
@@ -113,7 +131,7 @@ fn known_agent(command: &str) -> Option<&'static str> {
 }
 
 /// Saves a new profile, once it is checked.
-pub async fn create(store: &Store, profile: NewAgentProfile) -> Result<(), CommandError> {
+pub async fn create(store: &Store, profile: NewAgentProfile) -> Result<(), ProfileError> {
     store.create_agent_profile(&checked(profile)?).await?;
     Ok(())
 }
@@ -123,19 +141,14 @@ pub async fn update(
     store: &Store,
     id: ProfileId,
     profile: NewAgentProfile,
-) -> Result<(), CommandError> {
+) -> Result<(), ProfileError> {
     Ok(store.update_agent_profile(id, &checked(profile)?).await?)
 }
 
 /// `profile` without the spaces around its name and command, if it could be
 /// launched as written.
-fn checked(profile: NewAgentProfile) -> Result<NewAgentProfile, CommandError> {
-    let refuse = |message: String| {
-        Err(CommandError {
-            kind: "invalid_profile",
-            message,
-        })
-    };
+fn checked(profile: NewAgentProfile) -> Result<NewAgentProfile, ProfileError> {
+    let refuse = |message: String| Err(ProfileError::Invalid(message));
     let name = profile.name.trim();
     let command = profile.command.trim();
     if name.is_empty() || command.is_empty() {
@@ -305,8 +318,16 @@ mod tests {
             let created = create(&store, profile(command)).await;
             let updated = update(&store, id, profile(command)).await;
 
-            assert_eq!(created.unwrap_err().kind, "invalid_profile", "{command:?}");
-            assert_eq!(updated.unwrap_err().kind, "invalid_profile", "{command:?}");
+            assert_eq!(
+                created.unwrap_err().kind(),
+                "invalid_profile",
+                "{command:?}"
+            );
+            assert_eq!(
+                updated.unwrap_err().kind(),
+                "invalid_profile",
+                "{command:?}"
+            );
         }
         let saved = list(&store).await.unwrap();
         assert_eq!(saved.len(), 1);
@@ -330,7 +351,11 @@ mod tests {
         ] {
             let created = create(&store, refused.clone()).await;
 
-            assert_eq!(created.unwrap_err().kind, "invalid_profile", "{refused:?}");
+            assert_eq!(
+                created.unwrap_err().kind(),
+                "invalid_profile",
+                "{refused:?}"
+            );
         }
         create(&store, with_variable("_KIRO_HOME2"))
             .await
