@@ -12,7 +12,7 @@ import { draftMarkers, sideMarkers, unifiedMarkers } from "@/lib/draftGutter";
 import { gitDiffView, gitSplitView } from "@/lib/gitChunks";
 import { type DiffHighlighting, diffHighlighting, PLAIN } from "@/lib/highlight";
 import { messageOf } from "@/lib/ipc";
-import { clearJump, jumpLine, landOnLine, movedBlocks, moveHeaders } from "@/lib/moveHeaders";
+import { clearJump, jumpLine, landOnLine, type MoveActions, movedBlocks, moveHeaders } from "@/lib/moveHeaders";
 import { hasLine, placeOnSide, placeUnified, sideText, threadWidgets } from "@/lib/threadWidgets";
 import type { ChangedFile, CommentSide, Draft, FileDiff, MoveSide } from "@/lib/review";
 import { type DiffLayout, useDiffViewStore } from "@/stores/diffView";
@@ -68,6 +68,15 @@ let splitSides: { view: EditorView; side: MoveSide }[] = [];
 /** The shown file's moved blocks, by the side their ends are on. */
 const fileMoves = computed(() => (currentFile.value ? review.movesIn(currentFile.value) : { old: [], new: [] }));
 
+/** What the moved blocks' headers do. A block that left the shown file is read from the diff already loaded. */
+const moveActions: MoveActions = {
+  jump: review.jumpToEnd,
+  readOld: async (path) => {
+    const shown = diff.value;
+    return path === currentFile.value?.path && shown?.kind === "text" ? shown.old : review.oldText(path);
+  },
+};
+
 /** The shown file's pending comments. */
 const fileDrafts = computed(() => (drafts.value ?? []).filter((draft) => draft.path === currentFile.value?.path));
 
@@ -121,8 +130,8 @@ watch(
         new: shown.new,
         hunks: shown.hunks,
         extensions: [basics, jumpLine],
-        oldExtensions: [threadWidgets(placeOnSide(onSide("left"), oldText), review.replyToThread), draftMarkers.of(oldMarkers(fileDrafts.value)), movedBlocks.of(moveHeaders(fileMoves.value.old, "old", oldText, review.jumpToEnd))],
-        newExtensions: [threadWidgets(placeOnSide(onSide("right"), newText), review.replyToThread), draftMarkers.of(newMarkers(fileDrafts.value)), movedBlocks.of(moveHeaders(fileMoves.value.new, "new", newText, review.jumpToEnd))],
+        oldExtensions: [threadWidgets(placeOnSide(onSide("left"), oldText), review.replyToThread), draftMarkers.of(oldMarkers(fileDrafts.value)), movedBlocks.of(moveHeaders(fileMoves.value.old, "old", oldText, moveActions))],
+        newExtensions: [threadWidgets(placeOnSide(onSide("right"), newText), review.replyToThread), draftMarkers.of(newMarkers(fileDrafts.value)), movedBlocks.of(moveHeaders(fileMoves.value.new, "new", newText, moveActions))],
         parent,
         collapse,
       });
@@ -156,7 +165,7 @@ watch(fileDrafts, (shownDrafts) => {
 // Moves found after the diff is shown add their headers to it, also without remaking the editor.
 watch(fileMoves, (shownMoves) => {
   for (const { view, side } of splitSides) {
-    view.dispatch({ effects: movedBlocks.reconfigure(moveHeaders(shownMoves[side], side, view.state.doc, review.jumpToEnd)) });
+    view.dispatch({ effects: movedBlocks.reconfigure(moveHeaders(shownMoves[side], side, view.state.doc, moveActions)) });
   }
 });
 

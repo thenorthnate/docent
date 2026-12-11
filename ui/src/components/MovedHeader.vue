@@ -1,18 +1,49 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, onMounted, ref, shallowRef } from "vue";
+import { type InnerDiff, innerDiff } from "@/lib/innerDiff";
+import { messageOf } from "@/lib/ipc";
 import type { MovedBlock, MoveSide } from "@/lib/review";
 
-/** The header above one end of a moved block. Paths came from the PR, so they're shown as text only. */
-const { move, side, onJump } = defineProps<{
+/**
+ * The header above one end of a moved block. Where a block that changed on
+ * the way arrived, it also shows what changed. Paths and lines came from the
+ * PR, so they're shown as text only.
+ */
+const { move, side, newText, readOld, onJump } = defineProps<{
   move: MovedBlock;
   /** The end this header is above. */
   side: MoveSide;
+  /** The new side of the file the block arrived in. Read only for the new end. */
+  newText: string;
+  /** Reads the old side of the file at a path. */
+  readOld: (path: string) => Promise<string>;
   onJump: (move: MovedBlock, side: MoveSide) => void;
 }>();
 
 const changed = computed(() => move.kind === "with_changes");
 const other = computed(() => (side === "new" ? move.old : move.new));
 const label = computed(() => `${changed.value ? "Moved with changes" : "Moved"} ${side === "new" ? "from" : "to"}`);
+
+/** What changed; `null` until the other end is read, and where it isn't shown. */
+const changes = shallowRef<InnerDiff | null>(null);
+const error = ref<string | null>(null);
+
+/** Each edit's lines, removed then added. */
+const rows = computed(() =>
+  (changes.value?.edits ?? []).flatMap(({ removed, added }) => [
+    ...removed.map((line) => ({ ...line, sign: "−", tone: "bg-red-500/15" })),
+    ...added.map((line) => ({ ...line, sign: "+", tone: "bg-emerald-500/15" })),
+  ]),
+);
+
+onMounted(async () => {
+  if (side !== "new" || !changed.value) return;
+  try {
+    changes.value = innerDiff({ ...move.old, text: await readOld(move.old.path) }, { ...move.new, text: newText });
+  } catch (err) {
+    error.value = messageOf(err);
+  }
+});
 </script>
 
 <template>
@@ -25,4 +56,34 @@ const label = computed(() => `${changed.value ? "Moved with changes" : "Moved"} 
   >
     {{ label }} <span class="font-medium">{{ other.path }}:{{ other.start }}</span>
   </button>
+  <div
+    v-if="changes || error"
+    data-testid="move-diff"
+    class="mt-1 text-foreground"
+  >
+    <p v-if="error">
+      Couldn't show what changed. {{ error }}
+    </p>
+    <template v-else-if="changes">
+      <div
+        v-if="rows.length"
+        class="overflow-x-auto rounded border bg-background"
+      >
+        <div
+          v-for="(row, i) in rows"
+          :key="i"
+          data-testid="move-diff-line"
+          class="flex w-max min-w-full gap-2 px-2 whitespace-pre"
+          :class="row.tone"
+        >
+          <span class="min-w-8 text-right text-muted-foreground tabular-nums">{{ row.number }}</span>
+          <span>{{ row.sign }}</span>
+          <span>{{ row.text }}</span>
+        </div>
+      </div>
+      <p v-if="changes.whitespace">
+        {{ rows.length ? "Whitespace changed on other lines." : "Only whitespace changed." }}
+      </p>
+    </template>
+  </div>
 </template>

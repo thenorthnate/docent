@@ -197,6 +197,79 @@ describe("moved blocks in split view", () => {
       expect(landed(viewer)).toEqual([]);
     });
   });
+
+  describe("moved with changes", () => {
+    const inner = (root: Awaited<ReturnType<typeof mountApp>>["viewer"]) => root().find("[data-testid=move-diff]");
+    const rows = (root: Awaited<ReturnType<typeof mountApp>>["viewer"]) =>
+      root()
+        .findAll("[data-testid=move-diff-line]")
+        .map((row) => row.findAll("span").map((cell) => cell.element.textContent));
+
+    it("shows what changed under the header where the block arrived, with the other file's lines", async () => {
+      const { select, viewer } = await mountApp();
+
+      await select(1);
+
+      expect(viewer().get("[data-testid=move-jump]").text()).toBe("Moved with changes from src/c.ts:3");
+      expect(rows(viewer)).toEqual([
+        ["4", "−", "  return addEverythingUp(1);"],
+        ["3", "+", "  return addEverythingUp(2);"],
+      ]);
+    });
+
+    it("leaves the inner diff out where the block left, and for an exact move", async () => {
+      const { select, viewer } = await mountApp();
+
+      await select(2);
+      expect(viewer().get("[data-testid=move-jump]").text()).toBe("Moved with changes to src/b.ts:2");
+      expect(inner(viewer).exists()).toBe(false);
+
+      await select(0);
+      expect(inner(viewer).exists()).toBe(false);
+    });
+
+    it("says when only whitespace changed", async () => {
+      const indented = total(1).replace(/^(?=.)/gm, "  ");
+      const diff = { ...DIFFS[FILES[1].new_blob!], new: `// b\n${indented}` };
+      const { select, viewer } = await mountApp({ diff: (blob) => (blob === FILES[1].new_blob ? diff : DIFFS[blob]) });
+
+      await select(1);
+
+      expect(inner(viewer).text()).toBe("Only whitespace changed.");
+    });
+
+    it("reads a block moved within a file from the diff already shown", async () => {
+      const asked: string[] = [];
+      const here = { kind: "text", old: `${total(1)}// b\n// b2\n`, new: `// b\n// b2\n${total(2)}`, hunks: [hunk(1, 3, 0, 0), hunk(5, 0, 3, 3)] };
+      const move: MovedBlock = { old: { path: "src/b.ts", start: 1, lines: 3 }, new: { path: "src/b.ts", start: 3, lines: 3 }, kind: "with_changes" };
+      const { select, viewer } = await mountApp({
+        moves: () => [move],
+        diff: (blob) => {
+          asked.push(blob);
+          return here;
+        },
+      });
+
+      await select(1);
+
+      expect(rows(viewer).map(([number]) => number)).toEqual(["2", "4"]);
+      expect(asked).toEqual([FILES[1].new_blob]);
+    });
+
+    it("says when the other file can't be read, and still jumps", async () => {
+      const { select, viewer } = await mountApp({
+        diff: (blob) => {
+          if (blob === FILES[2].new_blob) throw { kind: "worktree_missing", message: "Reopen the PR." };
+          return DIFFS[blob];
+        },
+      });
+
+      await select(1);
+
+      expect(inner(viewer).text()).toBe("Couldn't show what changed. Reopen the PR.");
+      expect(viewer().find("[data-testid=move-jump]").exists()).toBe(true);
+    });
+  });
 });
 
 describe("moved blocks in unified view", () => {

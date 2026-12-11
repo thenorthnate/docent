@@ -16,8 +16,11 @@ export const movedBlocks = new Compartment();
 
 const MOVED_LINE = Decoration.line({ class: "cm-moved-line" });
 
-/** Goes to the end of `move` that is on `side`. */
-export type JumpToEnd = (move: MovedBlock, side: MoveSide) => void;
+/** What the headers do through the review: go to the end of a move on `side`, and read the old side of the file at `path`. */
+export type MoveActions = {
+  jump: (move: MovedBlock, side: MoveSide) => void;
+  readOld: (path: string) => Promise<string>;
+};
 
 /** A moved line takes the moved tint in place of the diff's added or removed colours. */
 const moveTheme = EditorView.theme({
@@ -27,11 +30,13 @@ const moveTheme = EditorView.theme({
 });
 
 /** The headers and tint for the ends in `moves` that are on `side`, whose text is `doc`. An end `doc` doesn't hold is skipped. */
-export function moveHeaders(moves: readonly MovedBlock[], side: MoveSide, doc: Text, onJump: JumpToEnd): Extension {
+export function moveHeaders(moves: readonly MovedBlock[], side: MoveSide, doc: Text, { jump, readOld }: MoveActions): Extension {
+  // Only an inner diff reads the text, and only where a block arrived.
+  const newText = side === "new" && moves.some((move) => move.kind === "with_changes") ? doc.toString() : "";
   const ranges = moves.flatMap((move): Range<Decoration>[] => {
     const { start, lines } = move[side];
     if (!hasLine(doc.lines, start) || !hasLine(doc.lines, start + lines - 1)) return [];
-    const widget = new VueWidget(MovedHeader, { move, side, onJump }, "cm-move-header", move);
+    const widget = new VueWidget(MovedHeader, { move, side, newText, readOld, onJump: jump }, "cm-move-header", move);
     const tinted = Array.from({ length: lines }, (_, i) => MOVED_LINE.range(doc.line(start + i).from));
     return [Decoration.widget({ widget, block: true, side: -1 }).range(doc.line(start).from), ...tinted];
   });
