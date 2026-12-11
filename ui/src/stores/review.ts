@@ -209,8 +209,8 @@ export const useReviewStore = defineStore("review", () => {
   }
 
   /**
-   * Moves the drafts written on another head to the one opened, marking those
-   * whose lines changed stale, and shows them all. If they can't be moved,
+   * Moves the drafts written on other commits to the ones opened, marking
+   * those whose lines changed stale, and shows them all. If they can't be moved,
    * shows them where they were and says why.
    */
   async function reanchorDrafts(id: number, at: PullRange) {
@@ -250,15 +250,15 @@ export const useReviewStore = defineStore("review", () => {
     target.value = null;
   }
 
-  /** Saves the comment being written as a draft at the current head. Resolves whether it was saved. */
+  /** Saves the comment being written as a draft on the commits the diff compares. Resolves whether it was saved. */
   async function saveComment(body: string): Promise<boolean> {
     const at = range.value;
     const writing = target.value;
     if (!at || !writing || writing.refusal) return false;
     draftsError.value = null;
     try {
-      const draft = { path: writing.path, anchor: writing.anchor, body, head_sha: at.head_sha };
-      const saved = await invoke<Draft>("create_draft", { pr: prOf(at), draft });
+      const draft = { path: writing.path, anchor: writing.anchor, body };
+      const saved = await invoke<Draft>("create_draft", { range: at, draft });
       if (range.value !== at) return false;
       drafts.value = [...(drafts.value ?? []), saved];
       if (target.value === writing) target.value = null;

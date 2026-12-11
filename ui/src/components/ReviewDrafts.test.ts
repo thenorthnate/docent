@@ -60,10 +60,10 @@ async function mountApp(stored: Draft[] = []) {
         return stored;
     }
     sent.push({ cmd, args });
-    const input = args as { draft?: Omit<Draft, "id" | "stale" | "kind">; id?: number; body?: string };
+    const input = args as { draft?: Omit<Draft, "id" | "head_sha" | "stale" | "kind">; id?: number; body?: string };
     switch (cmd) {
       case "create_draft":
-        return { ...input.draft, id: nextId++, stale: false, kind: null };
+        return { ...input.draft, id: nextId++, head_sha: HEAD, stale: false, kind: null };
       case "edit_draft":
         return { ...(stored.find((d) => d.id === input.id) ?? draft({})), body: input.body };
       case "delete_draft":
@@ -119,8 +119,8 @@ describe("Your review", () => {
     await writeAndSave("Rename this.");
 
     expect(sent.find((s) => s.cmd === "create_draft")?.args).toEqual({
-      pr: PR,
-      draft: { path: "src/greet.rs", anchor: { kind: "lines", side: "RIGHT", start: 2, end: 2 }, body: "Rename this.", head_sha: HEAD },
+      range: { ...PR, base_sha: BASE, head_sha: HEAD },
+      draft: { path: "src/greet.rs", anchor: { kind: "lines", side: "RIGHT", start: 2, end: 2 }, body: "Rename this." },
     });
     expect(panel().find("[data-testid=comment-box]").exists()).toBe(false);
     const listed = panel().findAll("[data-testid=draft]");

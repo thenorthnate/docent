@@ -2,6 +2,7 @@
 //! opens it (PLAN §5.8).
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::path::Path;
 
 use docent_git::{BoundClone, ChangedFile, DiffOptions, FileDiff, FileStatus, Git, PrWorktreePath};
@@ -55,11 +56,14 @@ pub async fn reanchor_drafts(
         // the best guess.
         let old_base = draft.merge_base_sha.as_ref().unwrap_or(base);
         let written_on = (old_base.as_str(), draft.head_sha.as_str());
-        if !old_files.contains_key(&written_on) {
-            let (base, head) = written_on;
-            old_files.insert(written_on, pull.files_if_there(base, head).await?);
-        }
-        let anchor = match &old_files[&written_on] {
+        let files = match old_files.entry(written_on) {
+            Entry::Occupied(found) => found.into_mut(),
+            Entry::Vacant(empty) => {
+                let (base, head) = written_on;
+                empty.insert(pull.files_if_there(base, head).await?)
+            }
+        };
+        let anchor = match files {
             Some(old_files) => {
                 let (old, new) = (file(old_files, &draft.path), file(&new_files, &draft.path));
                 pull.place(&draft.anchor, old, new).await?

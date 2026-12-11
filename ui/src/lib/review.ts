@@ -144,7 +144,7 @@ export type Draft = {
   body: string;
   /** The PR head its lines were read at. */
   head_sha: string;
-  /** Its lines changed at a later head, so it must be fixed or dropped. */
+  /** Its lines changed at a later head or base, so it must be fixed or dropped. */
   stale: boolean;
   /** General (`null`) or a review lens, from M4. */
   kind: string | null;

@@ -31,7 +31,7 @@ pub struct Draft {
     /// The UI has no use for it.
     #[serde(skip_serializing)]
     pub merge_base_sha: Option<String>,
-    /// Its lines changed at a later head, so it can't be submitted until it
+    /// Its lines changed at a later head or merge base, so it can't be submitted until it
     /// is placed again or dropped.
     pub stale: bool,
     /// General (`None`) or a review lens, from M4.
