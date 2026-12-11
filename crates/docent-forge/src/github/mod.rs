@@ -1,6 +1,7 @@
 //! GitHub: its naming rules and the REST calls Docent makes.
 
 mod details;
+mod head_repo;
 mod lifecycle;
 mod nodes;
 mod overview;
@@ -9,6 +10,7 @@ mod states;
 mod submit;
 mod threads;
 
+pub(crate) use head_repo::head_repo;
 pub(crate) use overview::pull_overview;
 pub use repo_name::RepoName;
 pub(crate) use states::pull_states;

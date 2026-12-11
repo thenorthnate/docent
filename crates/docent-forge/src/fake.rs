@@ -5,15 +5,16 @@ use std::sync::{Mutex, PoisonError};
 
 use crate::github::RepoName;
 use crate::{
-    Forge, ManualMove, NewReview, PullOverview, PullRef, PullStates, PullThreads, RepoError,
-    Section, SectionPulls, ThreadComment,
+    Forge, HeadRepo, ManualMove, NewReview, PullOverview, PullRef, PullStates, PullThreads,
+    RepoError, Section, SectionPulls, ThreadComment,
 };
 
 /// Answers [`Forge::search_sections`] with the same fixed value for every
 /// section whatever the manual moves, [`Forge::pull_overview`] with a fixed
 /// overview for any PR, and [`Forge::pull_states`] with the fixed states of
 /// the PRs asked about, [`Forge::review_threads`] with fixed threads for any
-/// PR, [`Forge::submit_review`] with success or a fixed error,
+/// PR, [`Forge::head_repo`] with a fixed head repo for any PR,
+/// [`Forge::submit_review`] with success or a fixed error,
 /// [`Forge::reply_to_thread`] with the reply as `octocat` posted it, and
 /// records what was asked.
 #[derive(Debug, Default)]
@@ -23,6 +24,8 @@ pub struct FakeForge {
     asked: Mutex<Vec<Vec<Section>>>,
     moves_asked: Mutex<Vec<Vec<ManualMove>>>,
     overviews_asked: Mutex<Vec<String>>,
+    head_repo: Option<HeadRepo>,
+    head_repos_asked: Mutex<Vec<String>>,
     states: PullStates,
     states_asked: Mutex<Vec<Vec<PullRef>>>,
     threads: Option<PullThreads>,
@@ -45,6 +48,15 @@ impl FakeForge {
     pub fn with_overview(overview: PullOverview) -> Self {
         Self {
             overview: Some(overview),
+            ..Self::default()
+        }
+    }
+
+    /// A forge where every PR's branch is in `head_repo`. Without one, every PR
+    /// is not found.
+    pub fn with_head_repo(head_repo: HeadRepo) -> Self {
+        Self {
+            head_repo: Some(head_repo),
             ..Self::default()
         }
     }
@@ -80,6 +92,14 @@ impl FakeForge {
     /// `host/owner/name#number`, whether accepted or not.
     pub fn submitted(&self) -> Vec<(String, NewReview)> {
         self.submitted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The head repos asked for so far, as `host/owner/name#number`.
+    pub fn head_repos_asked(&self) -> Vec<String> {
+        self.head_repos_asked
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
@@ -163,6 +183,24 @@ impl Forge for FakeForge {
             .unwrap_or_else(PoisonError::into_inner)
             .push(format!("{host}/{name}#{number}"));
         self.overview.clone().ok_or(RepoError::PullNotFound {
+            host: host.to_string(),
+            repo: name,
+            number,
+        })
+    }
+
+    async fn head_repo(
+        &self,
+        host: &str,
+        repo: &RepoName,
+        number: u64,
+    ) -> Result<HeadRepo, RepoError> {
+        let name = repo.to_string();
+        self.head_repos_asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(format!("{host}/{name}#{number}"));
+        self.head_repo.ok_or(RepoError::PullNotFound {
             host: host.to_string(),
             repo: name,
             number,

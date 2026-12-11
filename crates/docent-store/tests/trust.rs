@@ -19,7 +19,10 @@ async fn a_repo_is_untrusted_until_it_is_trusted() {
     assert!(!store.repo_trusted(repo).await.unwrap());
 
     store.trust_repo(repo).await.unwrap();
-    store.trust_repo(repo).await.expect("trusting again is fine");
+    store
+        .trust_repo(repo)
+        .await
+        .expect("trusting again is fine");
 
     assert!(store.repo_trusted(repo).await.unwrap());
 }
