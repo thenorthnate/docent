@@ -1,17 +1,19 @@
 //! Docent's local state in SQLite: connected accounts, watched repos, PR
-//! worktrees, the files ticked Viewed, PRs moved to Waiting on author and what
-//! the user trusts.
+//! worktrees, the files ticked Viewed, PRs moved to Waiting on author, what
+//! the user trusts and agent profiles.
 //!
 //! Queries are plain SQL checked at runtime, so building needs no database.
 //! The schema lives in `migrations/`, which run every time a store opens.
 
 mod drafts;
+mod profiles;
 mod reanchor;
 mod trust;
 
 use std::path::Path;
 
 pub use drafts::{Draft, DraftId, NewDraft};
+pub use profiles::{AgentProfile, EnvVar, NewAgentProfile, ProfileId};
 pub use reanchor::{Anchor, LineChange, Side, reanchor};
 
 use sqlx::SqlitePool;
@@ -125,6 +127,10 @@ pub enum StoreError {
     NotWatched(String),
     #[error("That pending comment is gone.")]
     DraftNotFound(crate::DraftId),
+    #[error("No agent profile has id {0}.")]
+    ProfileNotFound(ProfileId),
+    #[error("Another agent profile is called {0}. Choose a different name.")]
+    ProfileNameTaken(String),
     #[error("A comment can't go on {0}.")]
     InvalidAnchor(String),
     #[error("Docent's database failed: {0}")]
@@ -139,6 +145,8 @@ impl StoreError {
             Self::RepoNotFound(_) => "repo_not_found",
             Self::NotWatched(_) => "not_watched",
             Self::DraftNotFound(_) => "draft_not_found",
+            Self::ProfileNotFound(_) => "profile_not_found",
+            Self::ProfileNameTaken(_) => "profile_name_taken",
             Self::InvalidAnchor(_) => "invalid_anchor",
             Self::Database(_) => "database",
         }
