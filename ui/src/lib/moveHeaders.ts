@@ -24,7 +24,8 @@ export type MoveActions = {
 
 /** A moved line takes the moved tint in place of the diff's added or removed colours. */
 const moveTheme = EditorView.theme({
-  ".cm-move-header": { whiteSpace: "normal", padding: "2px 8px", background: "var(--moved-header)", color: "var(--muted-foreground)" },
+  // Contained, so a long path or inner diff line scrolls or cuts off in the header instead of widening the whole side.
+  ".cm-move-header": { contain: "inline-size", whiteSpace: "normal", padding: "2px 8px", background: "var(--moved-header)", color: "var(--muted-foreground)" },
   "&.cm-editor .cm-line.cm-moved-line": { background: "var(--moved)" },
   "&.cm-editor .cm-moved-line .cm-changedText": { background: "none" },
 });
