@@ -9,7 +9,7 @@
  * from git's hunks directly. Upstreaming an option to skip those passes is
  * the long-term fix.
  */
-import { Chunk, MergeView, presentableDiff, unifiedMergeView, type DiffConfig } from "@codemirror/merge";
+import { Chunk, MergeView, presentableDiff, uncollapseUnchanged, unifiedMergeView, type DiffConfig } from "@codemirror/merge";
 import { EditorState, Text, type Extension } from "@codemirror/state";
 import { EditorView, highlightSpecialChars } from "@codemirror/view";
 import type { Hunk } from "@/lib/review";
@@ -139,4 +139,30 @@ export function gitSplitView(
     diffConfig: gitConfig(diff.hunks),
     collapseUnchanged: diff.collapse ? COLLAPSE : undefined,
   });
+}
+
+/** Where each fold bar in `view` starts and ends, in order. A bar is the only block that replaces lines. */
+function folds(view: EditorView): { from: number; to: number }[] {
+  return view.state.facet(EditorView.decorations).flatMap((set) => {
+    const found: { from: number; to: number }[] = [];
+    if (typeof set === "function") return found;
+    for (const at = set.iter(); at.value; at.next()) {
+      if (at.value.spec.block && at.to > at.from) found.push({ from: at.from, to: at.to });
+    }
+    return found;
+  });
+}
+
+/**
+ * Expands the bar that hides position `at` of `view`, if one does, in all of
+ * the split view's `sides`, as clicking it would. Both sides fold the same
+ * unchanged lines, so the bar has the same index on each.
+ */
+export function unfoldAt(view: EditorView, at: number, sides: readonly EditorView[]) {
+  const index = folds(view).findIndex((fold) => fold.from <= at && at <= fold.to);
+  if (index === -1) return;
+  for (const side of sides) {
+    const fold = folds(side)[index];
+    if (fold) side.dispatch({ effects: uncollapseUnchanged.of(fold.from) });
+  }
 }

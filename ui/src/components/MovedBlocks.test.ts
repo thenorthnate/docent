@@ -6,7 +6,7 @@ import { createMemoryHistory } from "vue-router";
 import App from "@/App.vue";
 import { createAppRouter } from "@/router";
 import type { ChangedFile, FileDiff, Hunk, MovedBlock } from "@/lib/review";
-import { DIFF_LAYOUT_KEY } from "@/stores/diffView";
+import { DIFF_LAYOUT_KEY, IGNORE_WHITESPACE_KEY } from "@/stores/diffView";
 
 const BASE = "b".repeat(40);
 const HEAD = "a".repeat(40);
@@ -35,10 +35,10 @@ const MOVES: MovedBlock[] = [
   { old: { path: "src/c.ts", start: 3, lines: 3 }, new: { path: "src/b.ts", start: 2, lines: 3 }, kind: "with_changes" },
 ];
 
-type Answers = { moves?: () => unknown; diff?: (newBlob: string) => unknown };
+type Answers = { moves?: () => unknown; diff?: (newBlob: string) => unknown; threads?: () => unknown };
 
 /** The app at a PR in split view, over a fake core that finds `MOVES`. */
-async function mountApp({ moves = () => MOVES, diff = (blob) => DIFFS[blob] }: Answers = {}) {
+async function mountApp({ moves = () => MOVES, diff = (blob) => DIFFS[blob], threads = () => ({ threads: [], truncated: false }) }: Answers = {}) {
   mockIPC((cmd, args) => {
     switch (cmd) {
       case "open_pr_worktree":
@@ -52,7 +52,7 @@ async function mountApp({ moves = () => MOVES, diff = (blob) => DIFFS[blob] }: A
       case "moved_blocks":
         return moves();
       case "review_threads":
-        return { threads: [], truncated: false };
+        return threads();
       case "pull_trust":
         return { trusted: true, head_repo: "same" };
       case "list_watched_repos":
@@ -132,6 +132,16 @@ describe("moved blocks in split view", () => {
     expect(side("b")).toHaveLength(7);
   });
 
+  it("leaves out an end on lines the shown diff counts as unchanged, as when ignoring whitespace", async () => {
+    const shown = DIFFS[FILES[0].new_blob!] as Extract<FileDiff, { kind: "text" }>;
+    const { select, viewer } = await mountApp({ diff: () => ({ ...shown, hunks: [shown.hunks[0]] }) });
+
+    await select(0);
+
+    expect(viewer().findAll("[data-testid=move-jump]").map((header) => header.text())).toEqual(["Moved to src/a.ts:4"]);
+    expect(viewer().find(".cm-merge-b .cm-moved-line").exists()).toBe(false);
+  });
+
   it("says when moved code couldn't be found, and still shows the diff", async () => {
     const { select, viewer, side } = await mountApp({
       moves: () => {
@@ -180,6 +190,35 @@ describe("moved blocks in split view", () => {
       await flushPromises();
       expect(shown()).toBe("b.ts");
       expect(landed(viewer)).toEqual([["b", "export function total() {"]]);
+    });
+
+    it("stays where it landed when the threads load later", async () => {
+      let loaded: (threads: unknown) => void = () => {};
+      const { select, viewer } = await mountApp({ threads: () => new Promise((resolve) => (loaded = resolve)) });
+      await select(0);
+      await viewer().get(".cm-merge-a [data-testid=move-jump]").trigger("click");
+      await flushPromises();
+
+      loaded({ threads: [], truncated: false });
+      await flushPromises();
+
+      expect(landed(viewer)).toEqual([["b", "function within() {"]]);
+    });
+
+    it("unfolds the lines it lands on, on both sides", async () => {
+      // b.ts's block was copied from c.ts, where ignoring whitespace leaves it unchanged, so folded.
+      localStorage.setItem(IGNORE_WHITESPACE_KEY, "true");
+      const filler = "// filler\n".repeat(8);
+      const unchanged: FileDiff = { kind: "text", old: `${filler}${total(1)}${filler}`, new: `${filler}${total(1)}${filler}`, hunks: [] };
+      const move: MovedBlock = { ...MOVES[1], old: { path: "src/c.ts", start: 9, lines: 3 } };
+      const { select, viewer } = await mountApp({ moves: () => [move], diff: (blob) => (blob === FILES[2].new_blob ? unchanged : DIFFS[blob]) });
+      await select(1);
+
+      await viewer().get("[data-testid=move-jump]").trigger("click");
+      await flushPromises();
+
+      expect(landed(viewer)).toEqual([["a", "export function total() {"]]);
+      expect(viewer().findAll(".cm-collapsedLines")).toHaveLength(0);
     });
 
     it("is forgotten when another file is picked before the jump lands", async () => {

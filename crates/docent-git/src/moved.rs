@@ -11,7 +11,9 @@ use crate::Hunk;
 const MIN_MOVED_ALNUM: usize = 20;
 
 /// The most lines on either side a move may skip over and stay one block, so
-/// a few lines edited, added or dropped on the way still read as a move.
+/// a few lines edited, added or dropped on the way still read as a move. The
+/// viewer lines a block's ends up the same way (`ui/src/lib/innerDiff.ts`),
+/// so change both together.
 const MAX_GAP: usize = 2;
 
 /// The most places a line is tried as the start of a block, so a file of

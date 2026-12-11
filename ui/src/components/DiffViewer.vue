@@ -12,7 +12,7 @@ import { draftMarkers, sideMarkers, unifiedMarkers } from "@/lib/draftGutter";
 import { gitDiffView, gitSplitView } from "@/lib/gitChunks";
 import { type DiffHighlighting, diffHighlighting, PLAIN } from "@/lib/highlight";
 import { messageOf } from "@/lib/ipc";
-import { clearJump, jumpLine, landOnLine, type MoveActions, movedBlocks, moveHeaders } from "@/lib/moveHeaders";
+import { jumpLine, landOnLine, type MoveActions, movedBlocks, moveHeaders } from "@/lib/moveHeaders";
 import { hasLine, placeOnSide, placeUnified, sideText, threadWidgets } from "@/lib/threadWidgets";
 import type { ChangedFile, CommentSide, Draft, FileDiff, MoveSide } from "@/lib/review";
 import { type DiffLayout, useDiffViewStore } from "@/stores/diffView";
@@ -59,11 +59,8 @@ const host = useTemplateRef<HTMLElement>("host");
 let editor: { destroy(): void } | null = null;
 /** The line last clicked without shift, which a shift-click extends into a range. */
 let rangeStart: { path: string; side: CommentSide; line: number } | null = null;
-/** Each editor showing the diff, and how its draft markers are placed. */
-let markedViews: { view: EditorView; markers: (drafts: readonly Draft[]) => Extension }[] = [];
-
-/** The split view's editors, and the side each shows; empty in the unified view. */
-let splitSides: { view: EditorView; side: MoveSide }[] = [];
+/** Each editor showing the diff, how its draft markers are placed, and in the split view the side it shows. */
+let shownViews: { view: EditorView; markers: (drafts: readonly Draft[]) => Extension; side?: MoveSide }[] = [];
 
 /** The shown file's moved blocks, by the side their ends are on. */
 const fileMoves = computed(() => (currentFile.value ? review.movesIn(currentFile.value) : { old: [], new: [] }));
@@ -113,8 +110,7 @@ watch(
   ([shown, parent, shape, collapse]) => {
     editor?.destroy();
     editor = null;
-    markedViews = [];
-    splitSides = [];
+    shownViews = [];
     rangeStart = null;
     if (shown?.kind !== "text" || !parent) return;
     const basics = [lineNumbers(), EditorView.editable.of(false), highlighting.value.extension];
@@ -130,19 +126,15 @@ watch(
         new: shown.new,
         hunks: shown.hunks,
         extensions: [basics, jumpLine],
-        oldExtensions: [threadWidgets(placeOnSide(onSide("left"), oldText), review.replyToThread), draftMarkers.of(oldMarkers(fileDrafts.value)), movedBlocks.of(moveHeaders(fileMoves.value.old, "old", oldText, moveActions))],
-        newExtensions: [threadWidgets(placeOnSide(onSide("right"), newText), review.replyToThread), draftMarkers.of(newMarkers(fileDrafts.value)), movedBlocks.of(moveHeaders(fileMoves.value.new, "new", newText, moveActions))],
+        oldExtensions: [threadWidgets(placeOnSide(onSide("left"), oldText), review.replyToThread), draftMarkers.of(oldMarkers(fileDrafts.value)), movedBlocks.of(moveHeaders(fileMoves.value.old, "old", oldText, shown.hunks, moveActions))],
+        newExtensions: [threadWidgets(placeOnSide(onSide("right"), newText), review.replyToThread), draftMarkers.of(newMarkers(fileDrafts.value)), movedBlocks.of(moveHeaders(fileMoves.value.new, "new", newText, shown.hunks, moveActions))],
         parent,
         collapse,
       });
       editor = split;
-      markedViews = [
-        { view: split.a, markers: oldMarkers },
-        { view: split.b, markers: newMarkers },
-      ];
-      splitSides = [
-        { view: split.a, side: "old" },
-        { view: split.b, side: "new" },
+      shownViews = [
+        { view: split.a, markers: oldMarkers, side: "old" },
+        { view: split.b, markers: newMarkers, side: "new" },
       ];
       goToJump();
       return;
@@ -152,32 +144,34 @@ watch(
     const extensions = [basics, gitDiffView(shown.old, shown.hunks, { collapse }), threadsShown, draftMarkers.of(markers(fileDrafts.value))];
     const unified = new EditorView({ parent, state: EditorState.create({ doc: shown.new, extensions }) });
     editor = unified;
-    markedViews = [{ view: unified, markers }];
+    shownViews = [{ view: unified, markers }];
   },
   { flush: "post" },
 );
 
 // Saving or dropping a draft moves the markers without remaking the editor, which would lose its scroll.
 watch(fileDrafts, (shownDrafts) => {
-  for (const { view, markers } of markedViews) view.dispatch({ effects: draftMarkers.reconfigure(markers(shownDrafts)) });
+  for (const { view, markers } of shownViews) view.dispatch({ effects: draftMarkers.reconfigure(markers(shownDrafts)) });
 });
 
 // Moves found after the diff is shown add their headers to it, also without remaking the editor.
 watch(fileMoves, (shownMoves) => {
-  for (const { view, side } of splitSides) {
-    view.dispatch({ effects: movedBlocks.reconfigure(moveHeaders(shownMoves[side], side, view.state.doc, moveActions)) });
+  const shown = diff.value;
+  if (shown?.kind !== "text") return;
+  for (const { view, side } of shownViews) {
+    if (side) view.dispatch({ effects: movedBlocks.reconfigure(moveHeaders(shownMoves[side], side, view.state.doc, shown.hunks, moveActions)) });
   }
 });
 
 /** Goes to the end of a move that was asked for, if its file is the one shown. Otherwise the editor made for that file does. */
 function goToJump() {
   const to = jump.value;
-  if (!to || !diff.value || to.file !== currentFile.value || splitSides.length === 0) return;
-  for (const { view, side } of splitSides) {
-    if (side === to.side) landOnLine(view, to.line);
-    else clearJump(view);
-  }
-  review.jumpDone();
+  if (!to || !diff.value || to.file !== currentFile.value) return;
+  const landing = shownViews.find(({ side }) => side === to.side);
+  if (!landing) return;
+  landOnLine(landing.view, to.line, shownViews.map(({ view }) => view));
+  // The threads remake the editor when they arrive, and the new one has to land again.
+  if (threads.value) review.jumpDone();
 }
 // After the editor's own watcher, so a jump to another file doesn't land in the old one's editor.
 watch(jump, goToJump, { flush: "post" });
