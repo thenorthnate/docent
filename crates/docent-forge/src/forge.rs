@@ -129,6 +129,27 @@ pub struct ManualMove {
     pub head_sha: String,
 }
 
+/// Which repo a PR's branch is in. Trust in a repo covers its own branches only
+/// (PLAN §5.6), so a forge answers [`HeadRepo::Same`] only when it is sure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HeadRepo {
+    /// The repo the PR is in.
+    Same,
+    Fork,
+    /// It was deleted, or the forge didn't say.
+    Unknown,
+}
+
+/// The repo a PR is in, and where its branch is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullOrigin {
+    /// The forge's own ID for the repo. Unlike its name, it stays with the repo
+    /// through a rename, and no other repo can take it.
+    pub repo_id: String,
+    pub head_repo: HeadRepo,
+}
+
 /// Whether a PR is still open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PullState {
@@ -195,6 +216,15 @@ pub trait Forge: Sync {
         repo: &RepoName,
         number: u64,
     ) -> impl Future<Output = Result<PullOverview, RepoError>> + Send;
+
+    /// The repo PR `number` in `repo` on `host` is in, and whether its branch
+    /// is there too or in a fork.
+    fn pull_origin(
+        &self,
+        host: &str,
+        repo: &RepoName,
+        number: u64,
+    ) -> impl Future<Output = Result<PullOrigin, RepoError>> + Send;
 
     /// The review threads on PR `number` in `repo` on `host`, for showing
     /// them in the diff.

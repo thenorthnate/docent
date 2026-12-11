@@ -1,11 +1,13 @@
 //! Docent's local state in SQLite: connected accounts, watched repos, PR
-//! worktrees, the files ticked Viewed and PRs moved to Waiting on author.
+//! worktrees, the files ticked Viewed, PRs moved to Waiting on author and what
+//! the user trusts.
 //!
 //! Queries are plain SQL checked at runtime, so building needs no database.
 //! The schema lives in `migrations/`, which run every time a store opens.
 
 mod drafts;
 mod reanchor;
+mod trust;
 
 use std::path::Path;
 

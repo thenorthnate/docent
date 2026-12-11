@@ -14,10 +14,12 @@ import { CI_ICONS, CI_LABELS, pullKey } from "@/lib/pull";
 import type { PullOverview as Overview } from "@/lib/review";
 import { useReviewStore } from "@/stores/review";
 import { useShellStore } from "@/stores/shell";
+import { useTrustStore } from "@/stores/trust";
 
 const route = useRoute();
 const review = useReviewStore();
 const shell = useShellStore();
+const trust = useTrustStore();
 
 // Starting a comment shows the panel its box is in.
 watch(
@@ -84,6 +86,8 @@ watch(
     headSha.value = null;
     tab.value = "overview";
     error.value = null;
+    // On its own, so the card doesn't wait for the overview or the worktree.
+    void trust.show(opened);
     if (!opened) return;
     loading.value = true;
     try {

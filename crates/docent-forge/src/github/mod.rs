@@ -3,12 +3,14 @@
 mod details;
 mod lifecycle;
 mod nodes;
+mod origin;
 mod overview;
 mod repo_name;
 mod states;
 mod submit;
 mod threads;
 
+pub(crate) use origin::pull_origin;
 pub(crate) use overview::pull_overview;
 pub use repo_name::RepoName;
 pub(crate) use states::pull_states;

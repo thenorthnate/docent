@@ -13,6 +13,7 @@ mod remember;
 mod review;
 mod shell_env;
 mod submit;
+mod trust;
 mod viewed;
 mod waiting;
 mod watch;
@@ -531,6 +532,28 @@ async fn reply_to_thread(
     .await
 }
 
+/// Whether a PR is trusted, and whether its branch is in the repo itself.
+/// The core asks the forge; the webview can't say. Watched repos only.
+#[tauri::command]
+async fn pull_trust(
+    pr: viewed::PullRef,
+    state: State<'_, AppState>,
+    store: State<'_, Store>,
+) -> Result<trust::PullTrust, CommandError> {
+    trust::pull_trust(state.accounts(&store).await, &store, &pr).await
+}
+
+/// Trusts the watched repo a PR is in, and all its future branches. The UI
+/// confirms with the user first.
+#[tauri::command]
+async fn trust_repo(
+    pr: viewed::PullRef,
+    state: State<'_, AppState>,
+    store: State<'_, Store>,
+) -> Result<(), CommandError> {
+    trust::trust_repo(state.accounts(&store).await, &store, &pr).await
+}
+
 /// The app version, shown in the UI so a bug report can name it.
 ///
 /// `env!` reads `CARGO_PKG_VERSION` at compile time. Cargo sets it from the
@@ -592,12 +615,14 @@ pub fn run() {
             open_pr_worktree,
             pull_overview,
             reanchor_drafts,
+            pull_trust,
             review_threads,
             reply_to_thread,
             remove_closed_worktrees,
             reveal_data_folder,
             set_file_viewed,
             submit_review,
+            trust_repo,
             unwatch_repo,
             viewed_files,
             wait_on_author,

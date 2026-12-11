@@ -20,8 +20,8 @@ pub use error::ConnectError;
 #[cfg(feature = "fake")]
 pub use fake::FakeForge;
 pub use forge::{
-    CiStatus, Forge, HostFailure, ManualMove, PullDetails, PullRef, PullState, PullStates,
-    PullSummary, ReviewState, Section, SectionPulls,
+    CiStatus, Forge, HeadRepo, HostFailure, ManualMove, PullDetails, PullOrigin, PullRef,
+    PullState, PullStates, PullSummary, ReviewState, Section, SectionPulls,
 };
 pub use gh::GhCli;
 pub use host::Host;
