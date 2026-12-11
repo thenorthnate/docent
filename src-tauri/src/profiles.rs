@@ -232,6 +232,17 @@ mod tests {
         );
     }
 
+    /// It would resolve against the app's working directory.
+    #[test]
+    fn a_relative_path_folder_is_not_searched() {
+        let here = std::env::current_dir().unwrap();
+        let dir = tempfile::tempdir_in(&here).unwrap();
+        file(dir.path(), "kiro-cli", 0o755);
+        let relative = dir.path().strip_prefix(&here).unwrap();
+
+        assert_eq!(found(relative.as_os_str())[1].1, None);
+    }
+
     #[test]
     fn detected_agents_reach_the_ui_with_a_ready_made_profile_and_how_to_install_them() {
         let agents = serde_json::to_value(detect(OsStr::new(""))).unwrap();
@@ -241,7 +252,7 @@ mod tests {
             serde_json::json!({
                 "agent": "kiro",
                 "foundAt": null,
-                "install": "Follow https://kiro.dev/docs/getting-started/installation/",
+                "install": "https://kiro.dev/docs/getting-started/installation/",
                 "profile": { "name": "Kiro", "command": "kiro-cli", "args": ["acp"], "env": [] },
             })
         );

@@ -12,7 +12,7 @@ afterEach(() => {
 
 const claudeReady: Profile = { name: "Claude Code", command: "claude-agent-acp", args: [], env: [] };
 const kiroReady: Profile = { name: "Kiro", command: "kiro-cli", args: ["acp"], env: [] };
-const INSTALL_KIRO = "Follow https://kiro.dev/docs/getting-started/installation/";
+const INSTALL_KIRO = "https://kiro.dev/docs/getting-started/installation/";
 
 /** A fake Rust core with Claude Code on the `PATH` and Kiro not. */
 function mockCore(saved: Saved[] = [], failures: Record<string, { kind: string; message: string }> = {}) {
@@ -214,5 +214,48 @@ describe("AgentProfilesSection", () => {
 
     expect(texts(wrapper, "profile")).toHaveLength(1);
     expect(wrapper.get("[role=alert]").text()).toBe("no shell");
+  });
+
+  it("opens the form to change a found agent's profile when its name is taken", async () => {
+    const message = "Another agent profile is called Claude Code. Choose a different name.";
+    mockCore([], { create_agent_profile: { kind: "profile_name_taken", message } });
+    const wrapper = await mountSection();
+
+    await click(wrapper, "Add Claude Code");
+
+    expect(wrapper.get("[role=alert]").text()).toBe(message);
+    expect((wrapper.get("[name=command]").element as HTMLInputElement).value).toBe("claude-agent-acp");
+  });
+
+  it("can't switch to another profile while one is being edited, which would lose what was typed", async () => {
+    mockCore([{ ...gemini }, { ...gemini, id: 2, name: "Codex" }]);
+    const wrapper = await mountSection();
+    const edit = () => wrapper.get("button[aria-label='Edit Codex']").attributes("disabled");
+    expect(edit()).toBeUndefined();
+
+    await click(wrapper, "Edit Gemini");
+
+    expect(edit()).toBeDefined();
+  });
+
+  it("closes the form on a save that worked, even if the list can't be read again", async () => {
+    const failures: Record<string, { kind: string; message: string }> = {};
+    mockCore([], failures);
+    const wrapper = await mountSection();
+    await click(wrapper, "Add profile");
+    failures.list_agent_profiles = { kind: "database", message: "locked" };
+
+    await fill(wrapper, { name: "Gemini", command: "gemini" });
+
+    expect(wrapper.find("form").exists()).toBe(false);
+    expect(wrapper.get("[role=alert]").text()).toBe("locked");
+  });
+
+  it("gives no install hint for an agent that a profile starts by its full path", async () => {
+    mockCore([{ ...kiroReady, id: 1, command: "/opt/kiro/kiro-cli", agent: "kiro" }]);
+
+    const wrapper = await mountSection();
+
+    expect(texts(wrapper, "missing-agent")).toEqual([]);
   });
 });
