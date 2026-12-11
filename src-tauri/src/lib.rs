@@ -8,6 +8,7 @@ mod drafts;
 mod evict;
 mod inbox;
 mod moves;
+mod profiles;
 mod reanchor;
 mod remember;
 mod review;
