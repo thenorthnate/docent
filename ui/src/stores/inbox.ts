@@ -68,8 +68,8 @@ function sectionState(answer: Partial<SectionState> = {}): SectionState {
   return { pulls: [], failures: [], incomplete: [], error: null, loaded: false, ...answer };
 }
 
-/** How long a load's answers are reused when the inbox is opened again, in ms. */
-const REUSE_FOR = 60_000;
+/** How long a load's answers are reused when the inbox is opened again. */
+const REUSE_FOR_MS = 60_000;
 
 /** The inbox's sections, which one the list shows, and the row selected in it. */
 export const useInboxStore = defineStore("inbox", () => {
@@ -148,7 +148,7 @@ export const useInboxStore = defineStore("inbox", () => {
    */
   async function loadIfStale() {
     // `Math.abs`, so a clock set back doesn't keep a load for longer.
-    const isRecent = (at: number) => Math.abs(Date.now() - at) < REUSE_FOR;
+    const isRecent = (at: number) => Math.abs(Date.now() - at) < REUSE_FOR_MS;
     if (startedAt !== null && (loading.value || isRecent(startedAt))) return;
     await load();
   }
