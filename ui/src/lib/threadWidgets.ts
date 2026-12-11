@@ -6,12 +6,12 @@
  * deleted line sits under its whole deleted chunk, and one on an unchanged
  * old line sits under the same line on the new side.
  */
-import { type App, createApp } from "vue";
 import { type Extension, Text } from "@codemirror/state";
-import { Decoration, EditorView, WidgetType } from "@codemirror/view";
+import { Decoration, EditorView } from "@codemirror/view";
 import ReviewThreadCard from "@/components/ReviewThreadCard.vue";
 import { span } from "@/lib/gitChunks";
 import type { Hunk, ReplyToThread, ReviewThread } from "@/lib/review";
+import { VueWidget } from "@/lib/vueWidget";
 
 /** Where a thread's widget goes: a document position, and which side of it. */
 type Placed = { thread: ReviewThread; at: number; side: number };
@@ -71,41 +71,6 @@ export function unchangedNewLine(line: number, hunks: readonly Hunk[]): number {
   return line + shift;
 }
 
-/** The Vue app inside each widget's element, so it's unmounted with it. */
-const mounted = new WeakMap<HTMLElement, App>();
-
-class ThreadWidget extends WidgetType {
-  constructor(
-    readonly thread: ReviewThread,
-    readonly reply: ReplyToThread | undefined,
-  ) {
-    super();
-  }
-
-  eq(other: ThreadWidget): boolean {
-    return other.thread === this.thread;
-  }
-
-  toDOM(): HTMLElement {
-    const dom = document.createElement("div");
-    dom.className = "cm-review-thread";
-    const app = createApp(ReviewThreadCard, { thread: this.thread, reply: this.reply });
-    app.mount(dom);
-    mounted.set(dom, app);
-    return dom;
-  }
-
-  destroy(dom: HTMLElement): void {
-    mounted.get(dom)?.unmount();
-    mounted.delete(dom);
-  }
-
-  /** The card handles its own clicks and typing, so opening a thread or replying doesn't move the cursor. */
-  ignoreEvent(): boolean {
-    return true;
-  }
-}
-
 /** The card reads as prose, not code, between the lines. */
 const threadTheme = EditorView.theme({
   ".cm-review-thread": { whiteSpace: "normal", padding: "4px 8px", maxWidth: "48rem" },
@@ -113,6 +78,9 @@ const threadTheme = EditorView.theme({
 
 /** Shows `placed` threads as block widgets, replied to with `reply`. The document never changes, so the set is fixed. */
 export function threadWidgets(placed: readonly Placed[], reply?: ReplyToThread): Extension {
-  const ranges = placed.map(({ thread, at, side }) => Decoration.widget({ widget: new ThreadWidget(thread, reply), block: true, side }).range(at));
+  const ranges = placed.map(({ thread, at, side }) => {
+    const widget = new VueWidget(ReviewThreadCard, { thread, reply }, "cm-review-thread", thread);
+    return Decoration.widget({ widget, block: true, side }).range(at);
+  });
   return [threadTheme, EditorView.decorations.of(Decoration.set(ranges, true))];
 }

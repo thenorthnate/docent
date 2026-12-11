@@ -434,7 +434,7 @@ Built from the start so this doesn't need a rework: `AgentBackend` takes multipl
 ### 5.14 Moved code (M1.5, M3)
 
 - `docent-git` detects moved blocks itself (git-style block matching, as in `--color-moved`), **within and across files**, independent of the viewer (M1.5). A block needs at least 20 alphanumeric characters, as in git, and a re-indented block counts as **moved with changes**. So does a block that runs on across up to 2 edited, added or dropped lines on either side; those lines don't count towards the 20. Lines removed and added in the same hunk changed in place, so they aren't a move: re-indenting code where it stands shows as an ordinary edit. Detection runs in the background when a PR opens, cached by base and head. It reads each file's default diff (whitespace counted), and a block removed once moves to the first file and line it is found at.
-- The diff shows a moved block as **moved from `file:line`** (click to jump) or **moved with changes**, with the small inner diff.
+- The diff shows a moved block as **moved from `file:line`** (click to jump) or **moved with changes**, with the small inner diff: the edited, added and dropped lines, and a note when whitespace changed.
 - Moved, unchanged lines are left out of lens prompts to save tokens (M3, with the lenses).
 - Moves that need no review stay out of the way: an exact move is **collapsed** behind its header by default, with an arrow to expand it. A move with changes starts expanded.
 - The M0 spike confirmed CodeMirror renders all of this in split view, with both sides aligned. In unified view the viewer draws deleted lines itself, so a collapsed moved-away block is hidden by leaving it out of the original document Docent hands the viewer.

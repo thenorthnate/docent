@@ -81,6 +81,8 @@
     --sidebar-accent-foreground: oklch(0.205 0 0);
     --sidebar-border: oklch(0.922 0 0);
     --sidebar-ring: oklch(0.708 0 0);
+    --moved: oklch(0.6 0.15 250 / 10%);
+    --moved-header: oklch(0.6 0.15 250 / 18%);
     --syntax-keyword: oklch(0.55 0.2 15);
     --syntax-string: oklch(0.4 0.12 250);
     --syntax-literal: oklch(0.5 0.15 250);
@@ -123,6 +125,8 @@
     --sidebar-accent-foreground: oklch(0.985 0 0);
     --sidebar-border: oklch(1 0 0 / 10%);
     --sidebar-ring: oklch(0.556 0 0);
+    --moved: oklch(0.7 0.13 250 / 14%);
+    --moved-header: oklch(0.7 0.13 250 / 24%);
     --syntax-keyword: oklch(0.72 0.16 20);
     --syntax-string: oklch(0.82 0.08 240);
     --syntax-literal: oklch(0.78 0.11 240);
