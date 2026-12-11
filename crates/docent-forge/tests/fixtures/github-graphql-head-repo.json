@@ -1,0 +1,10 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "isCrossRepository": false,
+        "headRepository": { "id": "MDEwOlJlcG9zaXRvcnkxMjk2MjY5" }
+      }
+    }
+  }
+}
