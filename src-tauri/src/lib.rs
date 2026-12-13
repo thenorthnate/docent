@@ -10,7 +10,6 @@ mod inbox;
 mod moves;
 #[cfg(all(test, unix))]
 mod pr_fixture;
-mod profiles;
 mod reanchor;
 mod remember;
 mod review;
@@ -30,6 +29,7 @@ use std::time::Duration;
 use clone::CloneUpdate;
 use command_error::CommandError;
 use data_folder::{DataAndStorage, DataFolder, SystemDirs};
+use docent_agents::{AcpBackend, AgentBackend, AgentInfo, RunningAgents, profiles};
 use docent_forge::{
     AccountSummary, Accounts, GhCli, PullOverview, PullThreads, Section, SectionPulls,
     ThreadComment,
@@ -58,6 +58,8 @@ struct AppState {
     worktrees_in_use: InUse,
     /// Each open PR's moved blocks, by base and head.
     moves: moves::MovesCache,
+    /// Stopped when the app quits.
+    running_agents: RunningAgents,
 }
 
 impl AppState {
@@ -85,6 +87,11 @@ impl AppState {
     /// `git` on the login shell's `PATH`, with a scrubbed environment.
     async fn git(&self) -> Git {
         Git::new(self.child_path().await)
+    }
+
+    /// Agents on the login shell's `PATH`, with a scrubbed environment.
+    async fn agents(&self) -> AcpBackend {
+        AcpBackend::new(self.child_path().await, self.running_agents.clone())
     }
 
     /// The login shell's `PATH`, for child processes. Only a `PATH` the
@@ -403,7 +410,7 @@ async fn submit_review(
 async fn list_agent_profiles(
     store: State<'_, Store>,
 ) -> Result<Vec<profiles::ListedProfile>, CommandError> {
-    profiles::list(&store).await
+    Ok(profiles::list(&store).await?)
 }
 
 /// The agents Docent can run, and where each is on the login shell's `PATH`.
@@ -421,7 +428,7 @@ async fn create_agent_profile(
     profile: NewAgentProfile,
     store: State<'_, Store>,
 ) -> Result<(), CommandError> {
-    profiles::create(&store, profile).await
+    Ok(profiles::create(&store, profile).await?)
 }
 
 /// Replaces an agent profile.
@@ -431,7 +438,20 @@ async fn update_agent_profile(
     profile: NewAgentProfile,
     store: State<'_, Store>,
 ) -> Result<(), CommandError> {
-    profiles::update(&store, id, profile).await
+    Ok(profiles::update(&store, id, profile).await?)
+}
+
+/// Starts saved profile `id`'s agent in an empty folder, asks who it is and
+/// stops it. `None` is an agent that doesn't name itself. The webview sends
+/// only an id, so it can't choose what runs.
+#[tauri::command]
+async fn test_agent_profile(
+    id: ProfileId,
+    state: State<'_, AppState>,
+    store: State<'_, Store>,
+) -> Result<Option<AgentInfo>, CommandError> {
+    let profile = profiles::find(&store, id).await?;
+    Ok(state.agents().await.test_launch(&profile).await?)
 }
 
 /// Deletes an agent profile.
@@ -679,6 +699,7 @@ pub fn run() {
             reveal_data_folder,
             set_file_viewed,
             submit_review,
+            test_agent_profile,
             trust_repo,
             unwatch_repo,
             update_agent_profile,
@@ -686,8 +707,14 @@ pub fn run() {
             wait_on_author,
             watch_repo
         ])
-        .run(tauri::generate_context!())
-        .expect("Tauri failed to start the app; nothing can run without it");
+        .build(tauri::generate_context!())
+        .expect("Tauri failed to start the app; nothing can run without it")
+        .run(|app, event| {
+            // The process ends without dropping what is still running.
+            if let tauri::RunEvent::Exit = event {
+                app.state::<AppState>().running_agents.stop_all();
+            }
+        });
 }
 
 #[cfg(test)]

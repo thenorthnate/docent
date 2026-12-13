@@ -4,9 +4,27 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use docent_store::{AgentProfile, EnvVar, NewAgentProfile, ProfileId, Store};
+use docent_store::{AgentProfile, EnvVar, NewAgentProfile, ProfileId, Store, StoreError};
 
-use crate::command_error::CommandError;
+/// Why a profile couldn't be read or saved.
+#[derive(Debug, thiserror::Error)]
+pub enum ProfileError {
+    /// It couldn't be launched as written.
+    #[error("{0}")]
+    Invalid(String),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+impl ProfileError {
+    /// A stable name for the UI to branch on.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Invalid(_) => "invalid_profile",
+            Self::Store(err) => err.kind(),
+        }
+    }
+}
 
 /// An agent Docent knows how to run safely. Any other can be saved as a
 /// profile, but doesn't start until it has a lockdown of its own.
@@ -65,10 +83,7 @@ pub fn detect(path: &OsStr) -> Vec<DetectedAgent> {
         .iter()
         .map(|known| DetectedAgent {
             agent: known.id,
-            found_at: std::env::split_paths(path)
-                .filter(|dir| dir.is_absolute())
-                .map(|dir| dir.join(known.command))
-                .find(|file| is_executable(file)),
+            found_at: find_program(known.command, path),
             install: known.install,
             profile: NewAgentProfile {
                 name: known.name.to_string(),
@@ -78,6 +93,23 @@ pub fn detect(path: &OsStr) -> Vec<DetectedAgent> {
             },
         })
         .collect()
+}
+
+/// The program `command` names: a full path, or a name to look for in the
+/// folders of `path`. A relative path or folder names nothing, since it would
+/// resolve against the working directory.
+pub(crate) fn find_program(command: &str, path: &OsStr) -> Option<PathBuf> {
+    let whole = PathBuf::from(command);
+    let files = if command.contains(['/', '\\']) {
+        vec![whole]
+    } else {
+        std::env::split_paths(path)
+            .map(|dir| dir.join(&whole))
+            .collect()
+    };
+    files
+        .into_iter()
+        .find(|file| file.is_absolute() && is_executable(file))
 }
 
 fn is_executable(file: &Path) -> bool {
@@ -92,7 +124,7 @@ fn is_executable(file: &Path) -> bool {
 }
 
 /// Every saved profile, sorted by name.
-pub async fn list(store: &Store) -> Result<Vec<ListedProfile>, CommandError> {
+pub async fn list(store: &Store) -> Result<Vec<ListedProfile>, ProfileError> {
     let profiles = store.agent_profiles().await?;
     Ok(profiles
         .into_iter()
@@ -103,8 +135,16 @@ pub async fn list(store: &Store) -> Result<Vec<ListedProfile>, CommandError> {
         .collect())
 }
 
+/// Saved profile `id`.
+pub async fn find(store: &Store, id: ProfileId) -> Result<NewAgentProfile, ProfileError> {
+    let profiles = store.agent_profiles().await?;
+    let found = profiles.into_iter().find(|profile| profile.id == id);
+    let found = found.ok_or(StoreError::ProfileNotFound(id))?;
+    Ok(found.profile)
+}
+
 /// The known agent `command` starts, going by its file name.
-fn known_agent(command: &str) -> Option<&'static str> {
+pub(crate) fn known_agent(command: &str) -> Option<&'static str> {
     let file = Path::new(command).file_name()?;
     KNOWN_AGENTS
         .iter()
@@ -113,7 +153,7 @@ fn known_agent(command: &str) -> Option<&'static str> {
 }
 
 /// Saves a new profile, once it is checked.
-pub async fn create(store: &Store, profile: NewAgentProfile) -> Result<(), CommandError> {
+pub async fn create(store: &Store, profile: NewAgentProfile) -> Result<(), ProfileError> {
     store.create_agent_profile(&checked(profile)?).await?;
     Ok(())
 }
@@ -123,19 +163,14 @@ pub async fn update(
     store: &Store,
     id: ProfileId,
     profile: NewAgentProfile,
-) -> Result<(), CommandError> {
+) -> Result<(), ProfileError> {
     Ok(store.update_agent_profile(id, &checked(profile)?).await?)
 }
 
 /// `profile` without the spaces around its name and command, if it could be
 /// launched as written.
-fn checked(profile: NewAgentProfile) -> Result<NewAgentProfile, CommandError> {
-    let refuse = |message: String| {
-        Err(CommandError {
-            kind: "invalid_profile",
-            message,
-        })
-    };
+fn checked(profile: NewAgentProfile) -> Result<NewAgentProfile, ProfileError> {
+    let refuse = |message: String| Err(ProfileError::Invalid(message));
     let name = profile.name.trim();
     let command = profile.command.trim();
     if name.is_empty() || command.is_empty() {
@@ -285,6 +320,17 @@ mod tests {
         assert_eq!(agents, [Some("claude_code"), Some("kiro"), None, None]);
     }
 
+    #[tokio::test]
+    async fn a_saved_profile_is_found_by_its_id() {
+        let store = Store::open_in_memory().await.unwrap();
+        create(&store, profile("kiro-cli")).await.unwrap();
+        let id = list(&store).await.unwrap()[0].profile.id;
+
+        assert_eq!(find(&store, id).await.unwrap(), profile("kiro-cli"));
+        let missing = find(&store, id + 1).await;
+        assert_eq!(missing.unwrap_err().kind(), "profile_not_found");
+    }
+
     /// Agents will run in a PR's worktree, so a relative command would let
     /// the PR supply the program.
     #[tokio::test]
@@ -305,8 +351,16 @@ mod tests {
             let created = create(&store, profile(command)).await;
             let updated = update(&store, id, profile(command)).await;
 
-            assert_eq!(created.unwrap_err().kind, "invalid_profile", "{command:?}");
-            assert_eq!(updated.unwrap_err().kind, "invalid_profile", "{command:?}");
+            assert_eq!(
+                created.unwrap_err().kind(),
+                "invalid_profile",
+                "{command:?}"
+            );
+            assert_eq!(
+                updated.unwrap_err().kind(),
+                "invalid_profile",
+                "{command:?}"
+            );
         }
         let saved = list(&store).await.unwrap();
         assert_eq!(saved.len(), 1);
@@ -330,7 +384,11 @@ mod tests {
         ] {
             let created = create(&store, refused.clone()).await;
 
-            assert_eq!(created.unwrap_err().kind, "invalid_profile", "{refused:?}");
+            assert_eq!(
+                created.unwrap_err().kind(),
+                "invalid_profile",
+                "{refused:?}"
+            );
         }
         create(&store, with_variable("_KIRO_HOME2"))
             .await

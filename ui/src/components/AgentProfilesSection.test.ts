@@ -14,8 +14,10 @@ const claudeReady: Profile = { name: "Claude Code", command: "claude-agent-acp",
 const kiroReady: Profile = { name: "Kiro", command: "kiro-cli", args: ["acp"], env: [] };
 const INSTALL_KIRO = "https://kiro.dev/docs/getting-started/installation/";
 
-/** A fake Rust core with Claude Code on the `PATH` and Kiro not. */
-function mockCore(saved: Saved[] = [], failures: Record<string, { kind: string; message: string }> = {}) {
+type Failures = Record<string, { kind: string; message: string }>;
+
+/** A fake Rust core with Claude Code on the `PATH` and Kiro not. `launched` answers a test launch. */
+function mockCore(saved: Saved[] = [], failures: Failures = {}, launched: () => unknown = () => null) {
   const calls: Array<{ cmd: string; args: unknown }> = [];
   mockIPC((cmd, args) => {
     calls.push({ cmd, args });
@@ -40,6 +42,8 @@ function mockCore(saved: Saved[] = [], failures: Record<string, { kind: string; 
         saved[at] = { ...saved[at], ...profile };
         return null;
       }
+      case "test_agent_profile":
+        return launched();
       case "delete_agent_profile":
         saved.splice(saved.findIndex((p) => p.id === (args as { id: number }).id), 1);
         return null;
@@ -257,5 +261,69 @@ describe("AgentProfilesSection", () => {
     const wrapper = await mountSection();
 
     expect(texts(wrapper, "missing-agent")).toEqual([]);
+  });
+
+  const kiro: Saved = { ...kiroReady, id: 7, agent: "kiro" };
+
+  it("test launches a profile by its id and shows who answered", async () => {
+    const { calls } = mockCore([kiro], {}, () => ({ name: "Kiro CLI", version: "1.2.3" }));
+    const wrapper = await mountSection();
+
+    await click(wrapper, "Test launch Kiro");
+
+    expect(calls[calls.length - 1]).toEqual({ cmd: "test_agent_profile", args: { id: 7 } });
+    expect(wrapper.get("[data-testid=launch-result]").text()).toBe("It works: Kiro CLI 1.2.3");
+  });
+
+  it("says an agent that doesn't name itself works", async () => {
+    mockCore([kiro]);
+    const wrapper = await mountSection();
+
+    await click(wrapper, "Test launch Kiro");
+
+    expect(wrapper.get("[data-testid=launch-result]").text()).toBe("It works. The agent didn't give its name.");
+  });
+
+  it("shows why a test launch failed, on its own profile", async () => {
+    mockCore([kiro, gemini], { test_agent_profile: { kind: "agent_exited", message: "The agent stopped." } });
+    const wrapper = await mountSection();
+
+    await click(wrapper, "Test launch Kiro");
+
+    expect(texts(wrapper, "profile")[0]).toContain("The agent stopped.");
+    expect(wrapper.findAll("[data-testid=launch-result]")).toHaveLength(1);
+  });
+
+  it("offers no test launch for an agent Docent can't run", async () => {
+    mockCore([gemini]);
+    const wrapper = await mountSection();
+
+    expect(wrapper.find("[aria-label='Test launch Gemini']").exists()).toBe(false);
+  });
+
+  it("keeps a profile as it is while it's being tested", async () => {
+    let finish = () => {};
+    mockCore([kiro], {}, () => new Promise((resolve) => (finish = () => resolve(null))));
+    const wrapper = await mountSection();
+    await click(wrapper, "Test launch Kiro");
+
+    const disabled = () =>
+      ["Test launch", "Edit", "Delete"].map((b) => wrapper.get(`[aria-label='${b} Kiro']`).attributes("disabled"));
+    expect(disabled()).toEqual(["", "", ""]);
+
+    finish();
+    await flushPromises();
+    expect(disabled()).toEqual([undefined, undefined, undefined]);
+  });
+
+  it("drops a result once the profile it was for has changed", async () => {
+    mockCore([kiro]);
+    const wrapper = await mountSection();
+    await click(wrapper, "Test launch Kiro");
+
+    await click(wrapper, "Edit Kiro");
+    await fill(wrapper, { command: "/opt/kiro/kiro-cli" });
+
+    expect(wrapper.find("[data-testid=launch-result]").exists()).toBe(false);
   });
 });
