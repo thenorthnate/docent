@@ -20,8 +20,11 @@ use tokio::process::{ChildStdin, ChildStdout, Command};
 use tokio_util::codec::{FramedRead, FramedWrite, LinesCodec};
 
 use crate::backend::{AgentBackend, AgentInfo, LaunchError};
-use crate::process::RunningAgents;
-use crate::profiles::{find_program, known_agent};
+use crate::process::{AgentProcess, RunningAgents};
+use crate::profiles::{find_program, known_agent, runs_on_prs};
+use crate::run::{RunEnd, RunEvent};
+use tokio::sync::mpsc::UnboundedSender;
+use tokio_util::sync::CancellationToken;
 
 /// Parent variables passed on to agents, so they find the user's login and
 /// settings. Anything else, forge tokens included, is dropped: a list of
@@ -41,10 +44,10 @@ const TIME_LIMIT: Duration = Duration::from_secs(30);
 
 /// How long an agent has to stop by itself once its input closes, and its
 /// children with it, before it is killed.
-const EXIT_LIMIT: Duration = Duration::from_secs(2);
+pub(crate) const EXIT_LIMIT: Duration = Duration::from_secs(2);
 
 /// How long to wait for what an agent printed just before it exited.
-const DRAIN_LIMIT: Duration = Duration::from_millis(200);
+pub(crate) const DRAIN_LIMIT: Duration = Duration::from_millis(200);
 
 /// How much an agent may send before it answers. An answer is a few hundred
 /// bytes.
@@ -113,7 +116,7 @@ impl AcpBackend {
     /// The profile's command, ready to start in `cwd`. The agent gets only
     /// the allowed variables, the `PATH`, and the profile's own variables.
     fn command(&self, profile: &NewAgentProfile, cwd: &Path) -> Result<Command, LaunchError> {
-        if known_agent(&profile.command).is_none() {
+        if known_agent(&profile.command).is_none() && !runs_on_prs(&profile.command) {
             return Err(LaunchError::Unsupported);
         }
         let own_path = profile.env.iter().rfind(|var| var.name == "PATH");
@@ -142,11 +145,18 @@ impl AcpBackend {
         Ok(command)
     }
 
+    /// Starts the profile's agent in `cwd`.
+    pub(crate) fn spawn(
+        &self,
+        profile: &NewAgentProfile,
+        cwd: &Path,
+    ) -> Result<AgentProcess, LaunchError> {
+        self.running.spawn(&mut self.command(profile, cwd)?)
+    }
+
     async fn launch(&self, profile: &NewAgentProfile) -> Result<Option<AgentInfo>, LaunchError> {
         let folder = empty_folder(&self.scratch_root)?;
-        let mut agent = self
-            .running
-            .spawn(&mut self.command(profile, folder.path())?)?;
+        let mut agent = self.spawn(profile, folder.path())?;
         let (stdin, stdout, stderr) = agent.pipes()?;
         let printed = Tail::of(stderr);
 
@@ -187,6 +197,24 @@ impl AgentBackend for AcpBackend {
         if let Err(err) = &result {
             // Not its arguments, environment or output, which may hold secrets.
             eprintln!("Test launch of {} failed: {}", profile.command, err.kind());
+        }
+        result
+    }
+
+    async fn run(
+        &self,
+        profile: &NewAgentProfile,
+        worktree: &Path,
+        prompt: &str,
+        events: UnboundedSender<RunEvent>,
+        cancel: CancellationToken,
+    ) -> Result<RunEnd, LaunchError> {
+        let result = self
+            .run_session(profile, worktree, prompt, events, cancel)
+            .await;
+        if let Err(err) = &result {
+            // Not the prompt or the reply, which may hold secrets.
+            eprintln!("A run of {} failed: {}", profile.command, err.kind());
         }
         result
     }
@@ -302,7 +330,7 @@ fn empty_folder(root: &Path) -> Result<tempfile::TempDir, LaunchError> {
 }
 
 /// Text from an agent, on one line and cut to a length that can be shown.
-fn shown(text: &str) -> String {
+pub(crate) fn shown(text: &str) -> String {
     let text = text.trim();
     let mut shown: String = text
         .chars()
@@ -317,13 +345,13 @@ fn shown(text: &str) -> String {
 
 /// The last of what an agent printed to stderr, read as it arrives so the
 /// agent is never blocked on it.
-struct Tail {
+pub(crate) struct Tail {
     kept: Arc<Mutex<Vec<u8>>>,
     reading: tokio::task::JoinHandle<()>,
 }
 
 impl Tail {
-    fn of(mut output: impl AsyncRead + Unpin + Send + 'static) -> Self {
+    pub(crate) fn of(mut output: impl AsyncRead + Unpin + Send + 'static) -> Self {
         let kept = Arc::new(Mutex::new(Vec::new()));
         let keep = kept.clone();
         let reading = tokio::spawn(async move {
@@ -338,7 +366,7 @@ impl Tail {
         Self { kept, reading }
     }
 
-    async fn finish(mut self) -> String {
+    pub(crate) async fn finish(mut self) -> String {
         // A child that left the agent's process group may hold it open.
         let _ = tokio::time::timeout(DRAIN_LIMIT, &mut self.reading).await;
         self.reading.abort();

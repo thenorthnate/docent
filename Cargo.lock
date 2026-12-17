@@ -1078,6 +1078,7 @@ name = "docent-agents"
 version = "0.1.0"
 dependencies = [
  "agent-client-protocol",
+ "docent-agents",
  "docent-store",
  "futures-util",
  "rustix",

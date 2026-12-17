@@ -1,9 +1,14 @@
 //! What Docent asks of an agent, whatever protocol it speaks (PLAN §3.2).
 
 use std::future::Future;
+use std::path::Path;
 use std::time::Duration;
 
 use docent_store::NewAgentProfile;
+use tokio::sync::mpsc::UnboundedSender;
+use tokio_util::sync::CancellationToken;
+
+use crate::run::{RunEnd, RunEvent};
 
 /// A way to run agents. ACP is the only one for now.
 pub trait AgentBackend {
@@ -14,6 +19,21 @@ pub trait AgentBackend {
         &self,
         profile: &NewAgentProfile,
     ) -> impl Future<Output = Result<Option<AgentInfo>, LaunchError>> + Send;
+
+    /// Runs the profile's agent in `worktree`, a trusted PR's, sends it
+    /// `prompt`, and streams the reply to `events` until it ends its turn.
+    /// Every permission request gets the fixed read-only policy's answer.
+    /// Cancelling asks the agent to stop, and kills it if it doesn't.
+    ///
+    /// Nothing here checks trust: the caller must have.
+    fn run(
+        &self,
+        profile: &NewAgentProfile,
+        worktree: &Path,
+        prompt: &str,
+        events: UnboundedSender<RunEvent>,
+        cancel: CancellationToken,
+    ) -> impl Future<Output = Result<RunEnd, LaunchError>> + Send;
 }
 
 /// What an agent says it is. The agent wrote this, so it is shown as text.
@@ -46,6 +66,8 @@ pub enum LaunchError {
     Refused(String),
     #[error("The agent speaks version {0} of ACP. Docent needs version 1.")]
     Protocol(String),
+    #[error("The agent failed: {0}")]
+    Failed(String),
     #[error("The agent didn't answer within {} seconds, so it was stopped.", .0.as_secs())]
     TimedOut(Duration),
 }
@@ -63,6 +85,7 @@ impl LaunchError {
             Self::Malformed(_) => "agent_malformed",
             Self::Refused(_) => "agent_refused",
             Self::Protocol(_) => "agent_protocol",
+            Self::Failed(_) => "agent_failed",
             Self::TimedOut(_) => "agent_timed_out",
         }
     }

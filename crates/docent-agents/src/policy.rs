@@ -151,7 +151,10 @@ mod tests {
         let f = Fixture::new();
         let file = f.worktree().join("main.rs");
 
-        assert_eq!(f.picks(Some(ToolKind::Read), &[file.clone()]), Some("once"));
+        assert_eq!(
+            f.picks(Some(ToolKind::Read), std::slice::from_ref(&file)),
+            Some("once")
+        );
         assert_eq!(
             f.picks(Some(ToolKind::Search), &[f.worktree()]),
             Some("once")
@@ -174,7 +177,7 @@ mod tests {
             ToolKind::Other,
         ] {
             assert_eq!(
-                f.picks(Some(kind), &[file.clone()]),
+                f.picks(Some(kind), std::slice::from_ref(&file)),
                 Some("reject"),
                 "{kind:?}"
             );
