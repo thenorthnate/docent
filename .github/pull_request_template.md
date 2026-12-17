@@ -14,9 +14,13 @@ Closes #
 
 <!-- New or changed tests, and the final lines of `just check`. For a bug fix, name the regression test that failed before the fix. -->
 
+## Demo
+
+<!-- Required. UI change: attach a screen recording of the feature running in the app (`just dev`), used as intended. Backend only: "No UI changes", plus what running the app showed (log lines, store query output, command output). Docs only: "Docs only, nothing to run". See CONTRIBUTING.md "Demos". -->
+
 ## Size
 
-<!-- Approximate changed lines, not counting lockfiles, generated code, fixtures and generator scaffolding. Budget is about 400. If over, explain why this can't be split. -->
+<!-- Approximate changed lines, not counting lockfiles, generated code, fixtures and generator scaffolding. The target is about 400: if over, say why it grew. Over about 1500, it should be split; link the other PR, or explain why splitting would be worse. -->
 
 ## Review notes
 
@@ -24,8 +28,9 @@ Closes #
 
 ## Checklist
 
-- [ ] One concern, within the size budget (or explained above)
+- [ ] One concern; size explained above if over the 400-line target
 - [ ] Tests cover the behaviour change; `just check` passes
+- [ ] Demo above: a recording for UI changes, or output from running the app
 - [ ] Agent code review done; findings fixed or answered above
 - [ ] **Security-sensitive:** touches a path listed in `AGENTS.md`; includes denial tests and nothing unrelated
 - [ ] **Plan changes:** `docs/PLAN.md` and `docs/OPEN-QUESTIONS.md` updated to match
