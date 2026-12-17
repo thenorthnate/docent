@@ -17,6 +17,12 @@ pub struct PullTrust {
     head_repo: HeadRepo,
 }
 
+impl PullTrust {
+    pub fn is_trusted(self) -> bool {
+        self.trusted
+    }
+}
+
 /// The policy: trust in a repo covers the PRs from its own branches, and no
 /// others.
 fn decide(head_repo: HeadRepo, repo_trusted: bool) -> bool {

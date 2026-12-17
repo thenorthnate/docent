@@ -1,3 +1,4 @@
+mod agent_run;
 mod bind;
 mod changed_files;
 mod clone;
