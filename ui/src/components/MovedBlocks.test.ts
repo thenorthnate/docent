@@ -5,8 +5,8 @@ import { createPinia } from "pinia";
 import { createMemoryHistory } from "vue-router";
 import App from "@/App.vue";
 import { createAppRouter } from "@/router";
-import type { ChangedFile, FileDiff, Hunk, MovedBlock } from "@/lib/review";
-import { DIFF_LAYOUT_KEY, IGNORE_WHITESPACE_KEY } from "@/stores/diffView";
+import type { ChangedFile, FileDiff, Hunk, MovedBlock, ReviewThread } from "@/lib/review";
+import { COLLAPSE_UNCHANGED_KEY, DIFF_LAYOUT_KEY, IGNORE_WHITESPACE_KEY } from "@/stores/diffView";
 
 const BASE = "b".repeat(40);
 const HEAD = "a".repeat(40);
@@ -78,7 +78,9 @@ async function mountApp({ moves = () => MOVES, diff = (blob) => DIFFS[blob], thr
     viewer()
       .findAll(`.cm-merge-${name} .cm-line, .cm-merge-${name} [data-testid=move-jump]`)
       .map((row) => row.text());
-  return { wrapper, select, viewer, side };
+  /** The arrow of the first moved block on one side of the split view. */
+  const arrow = (name: "a" | "b") => viewer().get(`.cm-merge-${name} [data-testid=move-toggle]`);
+  return { wrapper, select, viewer, side, arrow };
 }
 
 enableAutoUnmount(afterEach);
@@ -89,9 +91,11 @@ afterEach(() => {
 
 describe("moved blocks in split view", () => {
   it("puts a header above each end of a block, naming the other end", async () => {
-    const { select, side } = await mountApp();
+    const { select, side, arrow } = await mountApp();
 
     await select(0);
+    await arrow("a").trigger("click");
+    await arrow("b").trigger("click");
 
     expect(side("a")).toEqual(["// top", "Moved to src/a.ts:4", "function within() {", 'return "still in a.ts";', "}", "// mid", "// end", ""]);
     expect(side("b")).toEqual(["// top", "// mid", "// end", "Moved from src/a.ts:2", "function within() {", 'return "still in a.ts";', "}", ""]);
@@ -113,9 +117,11 @@ describe("moved blocks in split view", () => {
   });
 
   it("tints the block's own lines", async () => {
-    const { select, viewer } = await mountApp();
+    const { select, viewer, arrow } = await mountApp();
 
     await select(0);
+    await arrow("a").trigger("click");
+    await arrow("b").trigger("click");
 
     const tinted = (name: string) => viewer().findAll(`.cm-merge-${name} .cm-moved-line`).map((line) => line.text());
     expect(tinted("a")).toEqual(["function within() {", 'return "still in a.ts";', "}"]);
@@ -153,6 +159,103 @@ describe("moved blocks in split view", () => {
 
     expect(viewer().get("[data-testid=moves-error]").text()).toBe("Couldn't look for moved code. Reopen the PR.");
     expect(side("a")).toHaveLength(7);
+  });
+
+  describe("collapsing", () => {
+    const thread = (side: "left" | "right", line: number): ReviewThread => ({
+      reply_to: null,
+      path: "src/a.ts",
+      side,
+      line,
+      start_line: null,
+      original_line: line,
+      subject: "line",
+      resolved: false,
+      diff_hunk: "",
+      comments: [],
+    });
+    const FILLER = "// filler\n".repeat(8);
+
+    it("starts an exact move collapsed, and expands and collapses each end from its arrow", async () => {
+      const { select, side, arrow, viewer } = await mountApp();
+      await select(0);
+      const editor = viewer().get(".cm-mergeView").element;
+
+      expect(side("a")).toEqual(["// top", "Moved to src/a.ts:4", "// mid", "// end", ""]);
+      expect(side("b")).toEqual(["// top", "// mid", "// end", "Moved from src/a.ts:2", ""]);
+      const button = arrow("a");
+      expect(button.attributes()).toMatchObject({ "aria-expanded": "false", "aria-label": "Show 3 moved lines" });
+
+      await button.trigger("click");
+      expect(side("a")).toEqual(["// top", "Moved to src/a.ts:4", "function within() {", 'return "still in a.ts";', "}", "// mid", "// end", ""]);
+      expect(side("b")).toHaveLength(5);
+      // The same button, so it keeps the keyboard focus.
+      expect(arrow("a").element).toBe(button.element);
+      expect(button.attributes()).toMatchObject({ "aria-expanded": "true", "aria-label": "Hide 3 moved lines" });
+
+      await button.trigger("click");
+      expect(side("a")).toHaveLength(5);
+      expect(viewer().get(".cm-mergeView").element).toBe(editor);
+    });
+
+    it("starts a move with changes expanded, and keeps what changed in view when collapsed", async () => {
+      const { select, side, arrow, viewer } = await mountApp();
+
+      await select(1);
+      expect(side("b")).toContain("export function total() {");
+      await arrow("b").trigger("click");
+
+      expect(side("b")).toEqual(["// b", "Moved with changes from src/c.ts:3", ""]);
+      expect(viewer().findAll("[data-testid=move-diff-line]")).toHaveLength(2);
+    });
+
+    it("remembers an expanded end when another file is shown", async () => {
+      const { select, side, arrow } = await mountApp();
+      await select(0);
+      await arrow("a").trigger("click");
+
+      await select(1);
+      await select(0);
+
+      expect(side("a")).toContain("function within() {");
+      expect(side("b")).not.toContain("function within() {");
+    });
+
+    it.each(["true", "false"])("is separate from collapsing unchanged lines (%s)", async (collapse) => {
+      localStorage.setItem(COLLAPSE_UNCHANGED_KEY, collapse);
+      const diff: FileDiff = { kind: "text", old: `${WITHIN}${FILLER}`, new: `${FILLER}${WITHIN}`, hunks: [hunk(1, 3, 0, 0), hunk(11, 0, 9, 3)] };
+      const move: MovedBlock = { old: { path: "src/a.ts", start: 1, lines: 3 }, new: { path: "src/a.ts", start: 9, lines: 3 }, kind: "exact" };
+      const folds = collapse === "true" ? 2 : 0;
+      const { select, side, arrow, viewer } = await mountApp({ moves: () => [move], diff: () => diff });
+
+      await select(0);
+      expect(side("a")).not.toContain("function within() {");
+      expect(viewer().findAll(".cm-collapsedLines")).toHaveLength(folds);
+      const before = side("a").length;
+
+      await arrow("a").trigger("click");
+      expect(side("a")).toHaveLength(before + 3);
+      expect(viewer().findAll(".cm-collapsedLines")).toHaveLength(folds);
+    });
+
+    it("hides only the lines the shown diff changes, so the sides stay in line when ignoring whitespace", async () => {
+      const shown = DIFFS[FILES[0].new_blob!] as Extract<FileDiff, { kind: "text" }>;
+      const { select, side } = await mountApp({ diff: () => ({ ...shown, hunks: [hunk(2, 2, 1, 0), shown.hunks[1]] }) });
+
+      await select(0);
+
+      expect(side("a")).toEqual(["// top", "Moved to src/a.ts:4", "}", "// mid", "// end", ""]);
+    });
+
+    it("starts an end with a review thread on its lines expanded, so the thread isn't hidden", async () => {
+      const { select, side, viewer } = await mountApp({ threads: () => ({ threads: [thread("right", 5)], truncated: false }) });
+
+      await select(0);
+
+      expect(side("b")).toContain("function within() {");
+      expect(viewer().find(".cm-merge-b .cm-review-thread").exists()).toBe(true);
+      expect(side("a")).not.toContain("function within() {");
+    });
   });
 
   describe("jumping to the other end", () => {
@@ -212,6 +315,34 @@ describe("moved blocks in split view", () => {
       const unchanged: FileDiff = { kind: "text", old: `${filler}${total(1)}${filler}`, new: `${filler}${total(1)}${filler}`, hunks: [] };
       const move: MovedBlock = { ...MOVES[1], old: { path: "src/c.ts", start: 9, lines: 3 } };
       const { select, viewer } = await mountApp({ moves: () => [move], diff: (blob) => (blob === FILES[2].new_blob ? unchanged : DIFFS[blob]) });
+      await select(1);
+
+      await viewer().get("[data-testid=move-jump]").trigger("click");
+      await flushPromises();
+
+      expect(landed(viewer)).toEqual([["a", "export function total() {"]]);
+      expect(viewer().findAll(".cm-collapsedLines")).toHaveLength(0);
+    });
+
+    it("expands a collapsed end it lands on, and only that one", async () => {
+      const { select, side, arrow, viewer } = await mountApp();
+      await select(0);
+
+      await viewer().get(".cm-merge-a [data-testid=move-jump]").trigger("click");
+      await flushPromises();
+
+      expect(side("b")).toContain("function within() {");
+      expect(arrow("b").attributes("aria-expanded")).toBe("true");
+      expect(side("a")).not.toContain("function within() {");
+    });
+
+    it("unfolds the same lines on both sides below a collapsed move", async () => {
+      localStorage.setItem(IGNORE_WHITESPACE_KEY, "true");
+      const rest = `${"// filler\n".repeat(8)}${total(1)}${"// filler\n".repeat(8)}`;
+      const shown: FileDiff = { kind: "text", old: `${WITHIN}${rest}`, new: rest, hunks: [hunk(1, 3, 0, 0)] };
+      const left: MovedBlock = { old: { path: "src/c.ts", start: 1, lines: 3 }, new: MOVES[0].new, kind: "exact" };
+      const unchanged: MovedBlock = { ...MOVES[1], old: { path: "src/c.ts", start: 12, lines: 3 } };
+      const { select, viewer } = await mountApp({ moves: () => [left, unchanged], diff: (blob) => (blob === FILES[2].new_blob ? shown : DIFFS[blob]) });
       await select(1);
 
       await viewer().get("[data-testid=move-jump]").trigger("click");
