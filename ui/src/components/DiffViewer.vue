@@ -71,8 +71,12 @@ let shownViews: { view: EditorView; markers: (drafts: readonly Draft[]) => Exten
 
 const fileMoves = computed((): FileMoves => (currentFile.value ? review.movesIn(currentFile.value) : { old: [], new: [] }));
 
-/** Which lines CodeMirror draws in the unified view depends on where blocks left, so moves found later remake it. */
-const unifiedMoves = computed(() => (layout.value === "unified" ? fileMoves.value.old : null));
+/**
+ * Which lines CodeMirror draws in the unified view depends on where blocks
+ * left, so moves found later remake it. Compared as text, so finding the
+ * same ends again, or none, keeps the editor and its scroll.
+ */
+const unifiedMoves = computed(() => (layout.value === "unified" ? JSON.stringify(fileMoves.value.old) : null));
 
 /** What the moved blocks' headers do. A block that left the shown file is read from the diff already loaded. */
 const moveActions: MoveActions = {

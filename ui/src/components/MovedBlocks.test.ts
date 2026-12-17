@@ -532,6 +532,18 @@ describe("moved blocks in unified view", () => {
     expect(rows()).toEqual(["// top", "// x", "Moved to src/a.ts:4", "// y", "// z", "// end", "Moved from src/a.ts:3", ""]);
   });
 
+  it("keeps the editor when the moves found leave nothing from the shown file", async () => {
+    let found: (moves: unknown) => void = () => {};
+    const { select, viewer } = await mountUnified({ moves: () => new Promise((resolve) => (found = resolve)) });
+    await select(1);
+    const editor = viewer().get(".cm-editor").element;
+
+    found([]);
+    await flushPromises();
+
+    expect(viewer().get(".cm-editor").element).toBe(editor);
+  });
+
   it.each(["true", "false"])("is separate from collapsing unchanged lines (%s)", async (collapse) => {
     localStorage.setItem(COLLAPSE_UNCHANGED_KEY, collapse);
     const filler = "// filler\n".repeat(12);
