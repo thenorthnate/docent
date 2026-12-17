@@ -486,7 +486,7 @@ describe("moved blocks in unified view", () => {
     expect(viewer().findAll(".cm-deletedLine.cm-moved-line").map((line) => line.text())).toEqual(["function within() {", 'return "still in a.ts";', "}"]);
 
     await arrows()[1].trigger("click");
-    expect(rows().slice(-4)).toEqual(["Moved from src/a.ts:3", "function within() {", 'return "still in a.ts";', "}"]);
+    expect(rows().slice(-5)).toEqual(["Moved from src/a.ts:3", "function within() {", 'return "still in a.ts";', "}", ""]);
     expect(viewer().get(".cm-editor").element).toBe(editor);
   });
 
@@ -494,7 +494,8 @@ describe("moved blocks in unified view", () => {
     const { select, viewer } = await mountUnified(middle);
     await select(0);
 
-    expect(viewer().findAll(".cm-deletedText").map((text) => text.text())).toEqual(["x", "y"]);
+    // `// x` became `// z`, and `// y` went.
+    expect(viewer().findAll(".cm-deletedText").map((text) => text.text())).toEqual(["x", "// y"]);
     expect(viewer().findAll(".cm-changedText").map((text) => text.text())).toEqual(["z"]);
   });
 
@@ -502,8 +503,8 @@ describe("moved blocks in unified view", () => {
     const { select, viewer } = await mountUnified(middle);
     await select(0);
 
-    // CodeMirror's own, left empty, then `// x` and `// y`.
-    expect(viewer().findAll(".cm-changeGutter .cm-deletedLineGutter")).toHaveLength(3);
+    // `// x` and `// y`; the moved lines are tinted instead.
+    expect(viewer().findAll(".cm-changeGutter .cm-drawnDeletedGutter")).toHaveLength(2);
   });
 
   it("starts a move with changes expanded at both ends, with what changed where it arrived", async () => {

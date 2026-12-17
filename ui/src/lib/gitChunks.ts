@@ -14,13 +14,22 @@ import { EditorState, Text, type Extension } from "@codemirror/state";
 import { EditorView, highlightSpecialChars } from "@codemirror/view";
 import type { Hunk } from "@/lib/review";
 
-/** Each Docent document's hunks, keyed by the diff config its view was given. */
-const gitHunks = new WeakMap<DiffConfig, readonly Hunk[]>();
+/** The first and last of a run of lines. */
+export type Stretch = readonly [number, number];
+
+/**
+ * Old lines the unified view leaves to Docent to draw, by the hunk they're
+ * in: the stretches blocks moved away from (PLAN §5.14).
+ */
+export type DrawnOld = ReadonlyMap<Hunk, readonly Stretch[]>;
+
+/** Each Docent document's hunks, and the old lines Docent draws, keyed by the diff config its view was given. */
+const gitHunks = new WeakMap<DiffConfig, { hunks: readonly Hunk[]; drawn: DrawnOld }>();
 
 const libraryBuild = Chunk.build.bind(Chunk);
 Chunk.build = (a, b, conf) => {
-  const hunks = conf && gitHunks.get(conf);
-  return hunks ? chunksOf(a, b, hunks) : libraryBuild(a, b, conf);
+  const git = conf && gitHunks.get(conf);
+  return git ? chunksOf(a, b, git.hunks, git.drawn) : libraryBuild(a, b, conf);
 };
 
 /**
@@ -37,10 +46,29 @@ export function span(doc: Text, start: number, lines: number): [number, number] 
   return [doc.line(start).from, doc.line(start + lines - 1).to + 1];
 }
 
-function chunksOf(a: Text, b: Text, hunks: readonly Hunk[]): Chunk[] {
+/**
+ * The old lines of `hunk` outside the `left` stretches, each ending in a line
+ * break, and how they differ from its new lines.
+ */
+export function keptDiff(a: Text, b: Text, hunk: Hunk, left: readonly Stretch[]) {
+  const kept: string[] = [];
+  for (let line = hunk.old_start; line < hunk.old_start + hunk.old_lines; line++) {
+    if (left.some(([first, last]) => first <= line && line <= last)) continue;
+    const { from, to } = a.line(line);
+    kept.push(a.sliceString(from, Math.min(to + 1, a.length)));
+  }
+  const [fromB, toB] = span(b, hunk.new_start, hunk.new_lines);
+  const text = kept.join("");
+  return { kept: text, changes: presentableDiff(text, b.sliceString(fromB, toB), { scanLimit: 500 }) };
+}
+
+function chunksOf(a: Text, b: Text, hunks: readonly Hunk[], drawn: DrawnOld): Chunk[] {
   return hunks.map((hunk) => {
     const [fromA, toA] = span(a, hunk.old_start, hunk.old_lines);
     const [fromB, toB] = span(b, hunk.new_start, hunk.new_lines);
+    const left = drawn.get(hunk);
+    // Docent draws this hunk's old lines, so CodeMirror's chunk has none; the new lines are compared with those that stayed.
+    if (left) return new Chunk(keptDiff(a, b, hunk, left).changes, fromA, fromA, fromB, toB);
     // Only the highlights inside the hunk are CodeMirror's own.
     const inner = presentableDiff(a.sliceString(fromA, toA), b.sliceString(fromB, toB), { scanLimit: 500 });
     return new Chunk(inner, fromA, toA, fromB, toB);
@@ -68,9 +96,9 @@ const appColors = EditorView.theme({
 });
 
 /** A diff config that makes either merge view show `hunks`. */
-function gitConfig(hunks: readonly Hunk[]): DiffConfig {
+function gitConfig(hunks: readonly Hunk[], drawn: DrawnOld = new Map()): DiffConfig {
   const diffConfig: DiffConfig = {};
-  gitHunks.set(diffConfig, hunks);
+  gitHunks.set(diffConfig, { hunks, drawn });
   return diffConfig;
 }
 
@@ -102,13 +130,17 @@ export interface CollapseOption {
   collapse?: boolean;
 }
 
-/** A read-only unified view of the editor's document against `old`, showing git's `hunks` between them. */
-export function gitDiffView(old: string, hunks: readonly Hunk[], { collapse = false }: CollapseOption = {}): Extension {
+/**
+ * A read-only unified view of the editor's document against `old`, showing
+ * git's `hunks` between them. The old lines in `drawn` are left for the
+ * caller to draw.
+ */
+export function gitDiffView(old: string, hunks: readonly Hunk[], { collapse = false, drawn }: CollapseOption & { drawn?: DrawnOld } = {}): Extension {
   return [
     sideBasics,
     unifiedMergeView({
       original: Text.of(old.split("\n")),
-      diffConfig: gitConfig(hunks),
+      diffConfig: gitConfig(hunks, drawn),
       mergeControls: false,
       collapseUnchanged: collapse ? COLLAPSE : undefined,
     }),

@@ -4,6 +4,13 @@ import { WidgetType } from "@codemirror/view";
 
 /** The Vue app inside each widget's element, so it's unmounted with it. */
 const mounted = new WeakMap<HTMLElement, App>();
+/** The element last drawn for each thing a widget shows. */
+const elements = new WeakMap<object, HTMLElement>();
+
+/** The element showing `shows`, while one is in the page. */
+export function widgetElement(shows: object): HTMLElement | undefined {
+  return elements.get(shows);
+}
 
 /**
  * Shows `component`, given `props`, in an element of class `className`. It's
@@ -31,12 +38,14 @@ export class VueWidget extends WidgetType {
     const app = createApp(this.component, this.props);
     app.mount(dom);
     mounted.set(dom, app);
+    elements.set(this.shows, dom);
     return dom;
   }
 
   destroy(dom: HTMLElement): void {
     mounted.get(dom)?.unmount();
     mounted.delete(dom);
+    if (elements.get(this.shows) === dom) elements.delete(this.shows);
   }
 
   /** The component handles its own clicks and typing, so using it doesn't move the cursor. */
