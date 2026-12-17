@@ -39,7 +39,12 @@ pub async fn run_agent(
         profile,
         prompt,
     } = request;
-    // Before anything starts: opening a session can run the repo's code.
+    let profile = profiles::find(&worktrees.store, *profile).await?;
+    let held = worktrees
+        .hold(&pr.host, &pr.owner, &pr.repo, pr.number)
+        .await?;
+    // Decided once the worktree is held, which may have waited, and before
+    // anything starts: opening a session can run the repo's code.
     let trust = trust::pull_trust(forge, &worktrees.store, pr).await?;
     if !trust.is_trusted() {
         return Err(CommandError {
@@ -47,10 +52,6 @@ pub async fn run_agent(
             message: "Agents don't run on this PR until you trust it.".to_string(),
         });
     }
-    let profile = profiles::find(&worktrees.store, *profile).await?;
-    let held = worktrees
-        .hold(&pr.host, &pr.owner, &pr.repo, pr.number)
-        .await?;
     let ended = backend
         .run(&profile, held.path(), prompt, events, cancel)
         .await;
@@ -342,5 +343,32 @@ mod tests {
             .open("github.com", "octocat", "Hello-World", 7)
             .await;
         reopened.expect("opens once the run is over");
+    }
+
+    /// Holding the worktree can wait behind an open, so trust is decided
+    /// after that wait, as it stands when the agent starts.
+    #[tokio::test]
+    async fn trust_is_decided_once_the_worktree_is_held() {
+        let h = Hostile::new().await;
+        let forge = FakeForge::with_origin(PullOrigin {
+            repo_id: "R_hello".into(),
+            head_repo: HeadRepo::Same,
+        });
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let cancel = CancellationToken::new();
+        let request = h.request();
+        let opening = h.worktrees.in_use.read().await;
+        let running = run_agent(&forge, &h.worktrees, &h.agent, &request, tx, cancel.clone());
+        let changing = async {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            h.f.store.trust_repo(h.f.repo, "R_hello").await.unwrap();
+            drop(opening);
+            rx.recv().await.expect("the agent started");
+            cancel.cancel();
+        };
+
+        let (ended, ()) = tokio::join!(running, changing);
+
+        assert_eq!(ended.expect("runs"), RunEnd::Cancelled);
     }
 }
