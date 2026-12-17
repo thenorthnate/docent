@@ -1,14 +1,15 @@
 /**
  * Moved blocks in the split view (PLAN §5.14): a header above each end, and
- * a tint on the block's lines. They sit in a compartment, as moves are found
- * in the background and may arrive after the diff; adding them then doesn't
- * remake the editor and lose its scroll.
+ * a tint on the block's lines, which are hidden while it's collapsed. They
+ * sit in a compartment, as moves are found in the background and may arrive
+ * after the diff; adding them then doesn't remake the editor and lose its
+ * scroll.
  */
 import { Compartment, type Extension, type Range, StateEffect, StateField, type Text } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView } from "@codemirror/view";
 import MovedHeader from "@/components/MovedHeader.vue";
 import { unfoldAt } from "@/lib/gitChunks";
-import type { Hunk, MovedBlock, MoveSide } from "@/lib/review";
+import type { Hunk, MovedBlock, MoveEnd, MoveSide } from "@/lib/review";
 import { hasLine } from "@/lib/threadWidgets";
 import { VueWidget } from "@/lib/vueWidget";
 
@@ -16,10 +17,18 @@ import { VueWidget } from "@/lib/vueWidget";
 export const movedBlocks = new Compartment();
 
 const MOVED_LINE = Decoration.line({ class: "cm-moved-line" });
+/** Hides whole lines. It has no widget, which tells it from a fold bar. */
+const HIDDEN_LINES = Decoration.replace({ block: true });
 
-/** What the headers do through the review: go to the end of a move on `side`, and read the old side of the file at `path`. */
+/**
+ * What the headers do through the review: go to the end of a move on `side`,
+ * say whether it's collapsed and change that, and read the old side of the
+ * file at `path`.
+ */
 export type MoveActions = {
   jump: (move: MovedBlock, side: MoveSide) => void;
+  isCollapsed: (move: MovedBlock, side: MoveSide) => boolean;
+  toggle: (move: MovedBlock, side: MoveSide) => void;
   readOld: (path: string) => Promise<string>;
 };
 
@@ -31,11 +40,13 @@ const moveTheme = EditorView.theme({
   "&.cm-editor .cm-moved-line .cm-changedText": { background: "none" },
 });
 
-/** Whether `hunks` change line `line` of `side`. */
-function changes(hunks: readonly Hunk[], side: MoveSide, line: number): boolean {
-  return hunks.some((hunk) => {
+/** The first and last line of each stretch of the lines of `end` that `hunks` change on `side`. */
+function changedStretches(hunks: readonly Hunk[], side: MoveSide, end: MoveEnd): [number, number][] {
+  return hunks.flatMap((hunk): [number, number][] => {
     const [start, lines] = side === "old" ? [hunk.old_start, hunk.old_lines] : [hunk.new_start, hunk.new_lines];
-    return start <= line && line < start + lines;
+    const first = Math.max(start, end.start);
+    const last = Math.min(start + lines, end.start + end.lines) - 1;
+    return first <= last ? [[first, last]] : [];
   });
 }
 
@@ -44,19 +55,26 @@ function changes(hunks: readonly Hunk[], side: MoveSide, line: number): boolean 
  * is `doc`. Skipped are an end `doc` doesn't hold, and one the shown `hunks`
  * leave unchanged: moves are found with whitespace counted, so ignoring it can
  * do that, and a header between unchanged lines would put the sides out of line.
+ * For the same reason only changed lines are tinted, or hidden when collapsed.
  */
-export function moveHeaders(moves: readonly MovedBlock[], side: MoveSide, doc: Text, hunks: readonly Hunk[], { jump, readOld }: MoveActions): Extension {
+export function moveHeaders(moves: readonly MovedBlock[], side: MoveSide, doc: Text, hunks: readonly Hunk[], { jump, isCollapsed, toggle, readOld }: MoveActions): Extension {
   // Only an inner diff reads the text, and only where a block arrived.
   const newText = side === "new" && moves.some((move) => move.kind === "with_changes") ? doc.toString() : "";
   const ranges = moves.flatMap((move): Range<Decoration>[] => {
     const { start, lines } = move[side];
     if (!hasLine(doc.lines, start) || !hasLine(doc.lines, start + lines - 1)) return [];
-    if (!changes(hunks, side, start)) return [];
-    const widget = new VueWidget(MovedHeader, { move, side, newText, readOld, onJump: jump }, "cm-move-header", move);
-    const tinted = Array.from({ length: lines }, (_, i) => start + i)
-      .filter((line) => changes(hunks, side, line))
-      .map((line) => MOVED_LINE.range(doc.line(line).from));
-    return [Decoration.widget({ widget, block: true, side: -1 }).range(doc.line(start).from), ...tinted];
+    const stretches = changedStretches(hunks, side, move[side]);
+    if (stretches[0]?.[0] !== start) return [];
+    // The header stays in the page while its block collapses and expands, so it reads which for itself.
+    const changed = stretches.reduce((sum, [first, last]) => sum + last - first + 1, 0);
+    const props = { move, side, lines: changed, newText, readOld, isCollapsed, onToggle: toggle, onJump: jump };
+    const widget = new VueWidget(MovedHeader, props, "cm-move-header", move);
+    const collapsed = isCollapsed(move, side);
+    const shown = stretches.flatMap(([first, last]) => {
+      if (collapsed) return HIDDEN_LINES.range(doc.line(first).from, doc.line(last).to);
+      return Array.from({ length: last - first + 1 }, (_, i) => MOVED_LINE.range(doc.line(first + i).from));
+    });
+    return [Decoration.widget({ widget, block: true, side: -1 }).range(doc.line(start).from), ...shown];
   });
   return [moveTheme, EditorView.decorations.of(Decoration.set(ranges, true))];
 }

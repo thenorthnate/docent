@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { kindOf, messageOf } from "@/lib/ipc";
 import { fileTreeRows } from "@/lib/fileTree";
 import type { LineCommentRefusal } from "@/lib/commentable";
-import type { ChangedFile, Draft, DraftAnchor, FileDiff, MovedBlock, MoveSide, PullThreads, ReplyResult, ReviewEvent, ReviewThread, ThreadComment } from "@/lib/review";
+import type { ChangedFile, Draft, DraftAnchor, FileDiff, MovedBlock, MoveEnd, MoveSide, PullThreads, ReplyResult, ReviewEvent, ReviewThread, ThreadComment } from "@/lib/review";
 import { useInboxStore } from "@/stores/inbox";
 import { type ViewedFile, type ViewedState, viewedState } from "@/lib/viewed";
 
@@ -75,6 +75,36 @@ export const useReviewStore = defineStore("review", () => {
     return found && others.length === 0 ? found : null;
   }
 
+  /** The ends of moves collapsed (`true`) or expanded (`false`) by hand or by a jump. */
+  const collapsedEnds = shallowRef<ReadonlyMap<MoveEnd, boolean>>(new Map());
+
+  /**
+   * Whether the end of `move` on `side` hides its lines behind its header. An
+   * exact move needs no review, so it starts collapsed, unless that would hide
+   * a review thread.
+   */
+  function isCollapsed(move: MovedBlock, side: MoveSide): boolean {
+    const end = move[side];
+    return collapsedEnds.value.get(end) ?? (move.kind === "exact" && !hasThread(end, side));
+  }
+
+  function setCollapsed(end: MoveEnd, collapsed: boolean) {
+    collapsedEnds.value = new Map(collapsedEnds.value).set(end, collapsed);
+  }
+
+  /** Collapses the end of `move` on `side`, or expands it. */
+  function toggleCollapsed(move: MovedBlock, side: MoveSide) {
+    setCollapsed(move[side], !isCollapsed(move, side));
+  }
+
+  /** Whether a review thread is shown under one of the lines of `end`, which is on `side`. */
+  function hasThread({ path, start, lines }: MoveEnd, side: MoveSide): boolean {
+    const file = fileAt(path);
+    if (!file) return false;
+    const threadSide = side === "old" ? "left" : "right";
+    return threadsIn(file).inline.some(({ side: on, line }) => on === threadSide && line !== null && start <= line && line < start + lines);
+  }
+
   /** The old side of each file read for a move, by path, so several blocks from one file read it once. */
   const oldTexts = new Map<string, Promise<string>>();
 
@@ -101,11 +131,12 @@ export const useReviewStore = defineStore("review", () => {
   /** The end of a move the diff should go to once it shows `file`; `null` when there is none. */
   const jump = shallowRef<{ file: ChangedFile; side: MoveSide; line: number } | null>(null);
 
-  /** Opens the file holding the end of `move` on `side`, for the diff to go to that end. */
+  /** Opens the file holding the end of `move` on `side` and expands that end, for the diff to go to it. */
   function jumpToEnd(move: MovedBlock, side: MoveSide) {
     const file = fileAt(move[side].path);
     if (!file) return;
     current.value = file;
+    setCollapsed(move[side], false);
     jump.value = { file, side, line: move[side].start };
   }
 
@@ -216,6 +247,7 @@ export const useReviewStore = defineStore("review", () => {
     viewed.value = new Map();
     moves.value = null;
     movesError.value = null;
+    collapsedEnds.value = new Map();
     jump.value = null;
     oldTexts.clear();
     threads.value = null;
@@ -450,6 +482,9 @@ export const useReviewStore = defineStore("review", () => {
     moves,
     movesError,
     movesIn,
+    collapsedEnds,
+    isCollapsed,
+    toggleCollapsed,
     oldText,
     jump,
     jumpToEnd,
