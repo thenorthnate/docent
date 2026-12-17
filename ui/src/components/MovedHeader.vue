@@ -1,15 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef } from "vue";
+import { ChevronDown, ChevronRight } from "@lucide/vue";
 import { type InnerDiff, innerDiff } from "@/lib/innerDiff";
 import { messageOf } from "@/lib/ipc";
 import type { MovedBlock, MoveSide } from "@/lib/review";
 
 /**
- * The header above one end of a moved block. Where a block that changed on
+ * The header above one end of a moved block, with an arrow that collapses and
+ * expands the block. Where a block that changed on
  * the way arrived, it also shows what changed. Paths and lines came from the
  * PR, so they're shown as text only.
  */
-const { move, side, newText, readOld, onJump } = defineProps<{
+const { move, side, newText, readOld, isCollapsed, onToggle, onJump } = defineProps<{
   move: MovedBlock;
   /** The end this header is above. */
   side: MoveSide;
@@ -17,8 +19,17 @@ const { move, side, newText, readOld, onJump } = defineProps<{
   newText: string;
   /** Reads the old side of the file at a path. */
   readOld: (path: string) => Promise<string>;
+  /** Read here rather than passed as a value, so the header follows it without being remade. */
+  isCollapsed: (move: MovedBlock, side: MoveSide) => boolean;
+  onToggle: (move: MovedBlock, side: MoveSide) => void;
   onJump: (move: MovedBlock, side: MoveSide) => void;
 }>();
+
+const collapsed = computed(() => isCollapsed(move, side));
+const toggleLabel = computed(() => {
+  const { lines } = move[side];
+  return `${collapsed.value ? "Show" : "Hide"} ${lines} moved ${lines === 1 ? "line" : "lines"}`;
+});
 
 const changed = computed(() => move.kind === "with_changes");
 const other = computed(() => (side === "new" ? move.old : move.new));
@@ -47,15 +58,32 @@ onMounted(async () => {
 </script>
 
 <template>
-  <button
-    type="button"
-    data-testid="move-jump"
-    class="block max-w-full cursor-pointer truncate hover:underline"
-    title="Jump to the other end"
-    @click="onJump(move, side === 'new' ? 'old' : 'new')"
-  >
-    {{ label }} <span class="font-medium">{{ other.path }}:{{ other.start }}</span>
-  </button>
+  <div class="flex items-center gap-1">
+    <button
+      type="button"
+      data-testid="move-toggle"
+      class="shrink-0 cursor-pointer rounded hover:bg-accent"
+      :aria-expanded="!collapsed"
+      :aria-label="toggleLabel"
+      :title="toggleLabel"
+      @click="onToggle(move, side)"
+    >
+      <component
+        :is="collapsed ? ChevronRight : ChevronDown"
+        class="size-3.5"
+        aria-hidden="true"
+      />
+    </button>
+    <button
+      type="button"
+      data-testid="move-jump"
+      class="min-w-0 cursor-pointer truncate hover:underline"
+      title="Jump to the other end"
+      @click="onJump(move, side === 'new' ? 'old' : 'new')"
+    >
+      {{ label }} <span class="font-medium">{{ other.path }}:{{ other.start }}</span>
+    </button>
+  </div>
   <div
     v-if="changes || error"
     data-testid="move-diff"

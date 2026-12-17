@@ -141,13 +141,13 @@ export function gitSplitView(
   });
 }
 
-/** Where each fold bar in `view` starts and ends, in order. A bar is the only block that replaces lines. */
+/** Where each fold bar in `view` starts and ends, in order. A collapsed move also replaces lines, but has no widget. */
 function folds(view: EditorView): { from: number; to: number }[] {
   return view.state.facet(EditorView.decorations).flatMap((set) => {
     const found: { from: number; to: number }[] = [];
     if (typeof set === "function") return found;
     for (const at = set.iter(); at.value; at.next()) {
-      if (at.value.spec.block && at.to > at.from) found.push({ from: at.from, to: at.to });
+      if (at.value.spec.block && at.value.spec.widget && at.to > at.from) found.push({ from: at.from, to: at.to });
     }
     return found;
   });

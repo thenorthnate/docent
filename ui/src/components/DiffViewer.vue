@@ -19,7 +19,7 @@ import { type DiffLayout, useDiffViewStore } from "@/stores/diffView";
 import { useReviewStore } from "@/stores/review";
 
 const review = useReviewStore();
-const { range, currentFile, movesError, jump, threads, drafts } = storeToRefs(review);
+const { range, currentFile, movesError, collapsedEnds, jump, threads, drafts } = storeToRefs(review);
 const view = useDiffViewStore();
 const { layout, ignoreWhitespace, collapseUnchanged } = storeToRefs(view);
 
@@ -68,6 +68,8 @@ const fileMoves = computed(() => (currentFile.value ? review.movesIn(currentFile
 /** What the moved blocks' headers do. A block that left the shown file is read from the diff already loaded. */
 const moveActions: MoveActions = {
   jump: review.jumpToEnd,
+  isCollapsed: review.isCollapsed,
+  toggle: review.toggleCollapsed,
   readOld: async (path) => {
     const shown = diff.value;
     return path === currentFile.value?.path && shown?.kind === "text" ? shown.old : review.oldText(path);
@@ -154,8 +156,8 @@ watch(fileDrafts, (shownDrafts) => {
   for (const { view, markers } of shownViews) view.dispatch({ effects: draftMarkers.reconfigure(markers(shownDrafts)) });
 });
 
-// Moves found after the diff is shown add their headers to it, also without remaking the editor.
-watch(fileMoves, (shownMoves) => {
+// Moves found after the diff is shown add their headers to it, and collapsing one hides its lines, also without remaking the editor.
+watch([fileMoves, collapsedEnds], ([shownMoves]) => {
   const shown = diff.value;
   if (shown?.kind !== "text") return;
   for (const { view, side } of shownViews) {

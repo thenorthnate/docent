@@ -172,9 +172,9 @@ describe("moved blocks in split view", () => {
       subject: "line",
       resolved: false,
       diff_hunk: "",
-      comments: [],
+      comments: [{ author: "mona", body: "Why here?", at: "2026-12-01T00:00:00Z" }],
     });
-    const FILLER = "// filler\n".repeat(8);
+    const FILLER = "// filler\n".repeat(12);
 
     it("starts an exact move collapsed, and expands and collapses each end from its arrow", async () => {
       const { select, side, arrow, viewer } = await mountApp();
@@ -223,8 +223,8 @@ describe("moved blocks in split view", () => {
 
     it.each(["true", "false"])("is separate from collapsing unchanged lines (%s)", async (collapse) => {
       localStorage.setItem(COLLAPSE_UNCHANGED_KEY, collapse);
-      const diff: FileDiff = { kind: "text", old: `${WITHIN}${FILLER}`, new: `${FILLER}${WITHIN}`, hunks: [hunk(1, 3, 0, 0), hunk(11, 0, 9, 3)] };
-      const move: MovedBlock = { old: { path: "src/a.ts", start: 1, lines: 3 }, new: { path: "src/a.ts", start: 9, lines: 3 }, kind: "exact" };
+      const diff: FileDiff = { kind: "text", old: `${WITHIN}${FILLER}`, new: `${FILLER}${WITHIN}`, hunks: [hunk(1, 3, 0, 0), hunk(15, 0, 13, 3)] };
+      const move: MovedBlock = { old: { path: "src/a.ts", start: 1, lines: 3 }, new: { path: "src/a.ts", start: 13, lines: 3 }, kind: "exact" };
       const folds = collapse === "true" ? 2 : 0;
       const { select, side, arrow, viewer } = await mountApp({ moves: () => [move], diff: () => diff });
 
