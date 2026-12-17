@@ -3,14 +3,20 @@
 use std::path::Path;
 
 use docent_git::{Git, WorktreesRoot};
-use docent_store::{RecordedWorktree, Store};
+use docent_store::{RecordedWorktree, RepoId, Store};
 
 use crate::command_error::CommandError;
 
 /// Removes the least recently opened worktrees until the rest fit the cap.
-/// The most recently opened one always stays. One that can't be measured or
-/// removed is logged and left for next time.
-pub async fn evict(store: &Store, git: &Git, worktrees: &Path) -> Result<(), CommandError> {
+/// The most recently opened one always stays, as does one with an agent in
+/// it (`is_busy`). One that can't be measured or removed is logged and left
+/// for next time.
+pub async fn evict(
+    store: &Store,
+    git: &Git,
+    worktrees: &Path,
+    is_busy: impl Fn(RepoId, u64) -> bool,
+) -> Result<(), CommandError> {
     let cap = store.worktree_cap().await?;
     let root = WorktreesRoot::new(worktrees);
     let mut measured = Vec::new();
@@ -25,6 +31,9 @@ pub async fn evict(store: &Store, git: &Git, worktrees: &Path) -> Result<(), Com
     for (worktree, used) in older {
         if total <= cap {
             break;
+        }
+        if is_busy(worktree.repo_id, worktree.number) {
+            continue;
         }
         if let Err(err) = remove(store, git, &root, worktree).await {
             log(worktree, &err);
@@ -170,7 +179,7 @@ mod tests {
 
         async fn evict_to(&self, cap: u64) {
             self.store.set_worktree_cap(cap).await.unwrap();
-            evict(&self.store, &self.git, &self.worktrees())
+            evict(&self.store, &self.git, &self.worktrees(), |_, _| false)
                 .await
                 .expect("evicts");
         }

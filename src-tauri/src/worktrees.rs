@@ -1,12 +1,13 @@
 //! Opening and reading PR worktrees, and evicting them or removing those of
 //! closed PRs, without one undoing the other.
 
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use docent_forge::Forge;
-use docent_git::{ChangedFile, DiffOptions, FileDiff, Git, PrMovedBlock};
-use docent_store::{Draft, Store};
+use docent_git::{ChangedFile, DiffOptions, FileDiff, Git, GitError, PrMovedBlock, WorktreesRoot};
+use docent_store::{Draft, RepoId, Store};
 use tauri::async_runtime::JoinHandle;
 use tokio::sync::RwLock;
 
@@ -26,10 +27,16 @@ use crate::worktree::{self, OpenedPr};
 /// Whatever reads it must end with `evict_soon`.
 pub type InUse = Arc<RwLock<()>>;
 
+/// The PR worktrees with an agent running in them, and how many agents each.
+/// Changed only under the `InUse` write lock, so that whatever holds it, or
+/// a read of it, sees the set stay as it was.
+pub type Busy = Arc<Mutex<HashMap<(RepoId, u64), usize>>>;
+
 /// Docent's worktrees folder, and what working in it needs.
 #[derive(Clone)]
 pub struct Worktrees {
     pub in_use: InUse,
+    pub busy: Busy,
     pub store: Store,
     pub git: Git,
     pub root: PathBuf,
@@ -48,6 +55,9 @@ impl Worktrees {
     ) -> (Result<OpenedPr, CommandError>, JoinHandle<()>) {
         let opened = {
             let _opening = self.in_use.read().await;
+            if let Err(err) = self.refuse_if_busy(host, owner, name, number).await {
+                return (Err(err), self.evict_soon());
+            }
             worktree::open(
                 &self.store,
                 &self.git,
@@ -166,8 +176,88 @@ impl Worktrees {
                     && d.worktree.number == pull.worktree.number
             })
         };
-        let done: Vec<_> = recorded.into_iter().filter(is_done).collect();
+        // One with an agent in it goes at the next check after.
+        let busy = self.busy_now();
+        let is_idle = |pull: &docent_store::RecordedPull| {
+            !busy.contains_key(&(pull.worktree.repo_id, pull.worktree.number))
+        };
+        let done: Vec<_> = recorded
+            .into_iter()
+            .filter(|pull| is_done(pull) && is_idle(pull))
+            .collect();
         closed::remove(&self.store, &self.git, &self.root, &done).await;
+    }
+
+    /// Marks `number` of `host:owner/name`'s worktree as having an agent in
+    /// it, until the returned `Held` is dropped. Until then it isn't evicted,
+    /// removed or opened again, which could move it to another commit. Waits
+    /// for any open, listing or eviction in progress to finish first. Refused
+    /// unless the PR's worktree is open, in Docent's worktrees folder itself.
+    pub async fn hold(
+        &self,
+        host: &str,
+        owner: &str,
+        name: &str,
+        number: u64,
+    ) -> Result<Held, CommandError> {
+        let repo = self.store.watched_repo_named(host, owner, name).await?;
+        let _marking = self.in_use.write().await;
+        let recorded = self.store.worktrees().await?;
+        let dest = WorktreesRoot::new(&self.root).pr(repo.id, number);
+        let missing = || GitError::WorktreeMissing(dest.path().display().to_string());
+        if !recorded
+            .iter()
+            .any(|w| w.repo_id == repo.id && w.number == number)
+        {
+            return Err(missing().into());
+        }
+        // A link anywhere below the root could lead the agent elsewhere.
+        let expected = self
+            .root
+            .canonicalize()
+            .map(|root| root.join(repo.id.to_string()).join(format!("pr-{number}")));
+        let path = match (dest.path().canonicalize(), expected) {
+            (Ok(path), Ok(expected)) if path == expected && path.is_dir() => path,
+            _ => return Err(missing().into()),
+        };
+        let key = (repo.id, number);
+        *self.lock_busy().entry(key).or_default() += 1;
+        Ok(Held {
+            busy: self.busy.clone(),
+            key,
+            path,
+        })
+    }
+
+    /// Refuses to open a PR with an agent in its worktree.
+    async fn refuse_if_busy(
+        &self,
+        host: &str,
+        owner: &str,
+        name: &str,
+        number: u64,
+    ) -> Result<(), CommandError> {
+        let Ok(repo) = self.store.watched_repo_named(host, owner, name).await else {
+            // Opening says why.
+            return Ok(());
+        };
+        if self.busy_now().contains_key(&(repo.id, number)) {
+            return Err(CommandError {
+                kind: "agent_running",
+                message: "An agent is working on this PR. Cancel it, or wait for it to \
+                          finish, before opening the PR again."
+                    .to_string(),
+            });
+        }
+        Ok(())
+    }
+
+    fn busy_now(&self) -> HashMap<(RepoId, u64), usize> {
+        self.lock_busy().clone()
+    }
+
+    fn lock_busy(&self) -> std::sync::MutexGuard<'_, HashMap<(RepoId, u64), usize>> {
+        self.busy.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Runs `evict_if_idle` in the background.
@@ -183,8 +273,37 @@ impl Worktrees {
         let Ok(_evicting) = self.in_use.try_write() else {
             return;
         };
-        if let Err(err) = evict(&self.store, &self.git, &self.root).await {
+        let busy = self.busy_now();
+        let is_busy = |repo, number| busy.contains_key(&(repo, number));
+        if let Err(err) = evict(&self.store, &self.git, &self.root, is_busy).await {
             eprintln!("Could not enforce the worktree disk cap: {}", err.message);
+        }
+    }
+}
+
+/// An agent's claim on a PR's worktree, given up when dropped.
+#[derive(Debug)]
+pub struct Held {
+    busy: Busy,
+    key: (RepoId, u64),
+    /// The worktree, with no link in it.
+    path: PathBuf,
+}
+
+impl Held {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let mut busy = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(count) = busy.get_mut(&self.key) {
+            *count -= 1;
+            if *count == 0 {
+                busy.remove(&self.key);
+            }
         }
     }
 }
@@ -226,6 +345,7 @@ mod tests {
                 .unwrap();
             let worktrees = Worktrees {
                 in_use: InUse::default(),
+                busy: Busy::default(),
                 store,
                 git: Git::new(std::env::var_os("PATH").expect("tests run with a PATH")),
                 root: base.join("worktrees"),
@@ -417,9 +537,14 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(500)).await;
 
         assert!(!listing.is_finished(), "listed during an eviction");
-        evict(&f.worktrees.store, &f.worktrees.git, &f.worktrees.root)
-            .await
-            .expect("evicts");
+        evict(
+            &f.worktrees.store,
+            &f.worktrees.git,
+            &f.worktrees.root,
+            |_, _| false,
+        )
+        .await
+        .expect("evicts");
         assert!(!f.folder(1).exists());
         drop(evicting);
         let err = listing.await.unwrap().expect_err("nothing to list");
@@ -473,5 +598,136 @@ mod tests {
         assert!(matches!(opened, OpenedPr::Ready { .. }), "{opened:?}");
         assert!(f.folder(2).exists());
         assert!(f.folder(1).is_symlink() && mine.exists());
+    }
+
+    async fn hold(f: &Fixture, number: u64) -> Result<Held, CommandError> {
+        f.worktrees
+            .hold("github.com", "octocat", "Hello-World", number)
+            .await
+    }
+
+    /// A forge that says PR 1 is closed.
+    fn pr_1_closed() -> docent_forge::FakeForge {
+        use docent_forge::{FakeForge, PullRef, PullState, PullStates};
+        let closed = PullRef {
+            host: "github.com".into(),
+            owner: "octocat".into(),
+            repo: "Hello-World".into(),
+            number: 1,
+        };
+        FakeForge::with_states(PullStates {
+            states: vec![(closed, PullState::Closed)],
+            failures: vec![],
+        })
+    }
+
+    /// The denial: an agent's worktree stays however far over the cap, and
+    /// goes once the agent is done.
+    #[tokio::test]
+    async fn a_worktree_with_an_agent_in_it_is_not_evicted() {
+        let f = Fixture::new().await;
+        f.open(1).await.expect("opens");
+        f.open(2).await.expect("opens");
+        f.cap(0).await;
+        let held = hold(&f, 1).await.expect("holds");
+        assert_eq!(held.path(), f.folder(1).canonicalize().unwrap());
+
+        f.worktrees.evict_if_idle().await;
+
+        assert!(f.folder(1).exists(), "evicted with an agent in it");
+        drop(held);
+        f.worktrees.evict_if_idle().await;
+        assert!(!f.folder(1).exists());
+    }
+
+    /// The denial: a closed PR's worktree stays while an agent is in it, and
+    /// goes at the next check after.
+    #[tokio::test]
+    async fn a_closed_prs_worktree_with_an_agent_in_it_is_not_removed() {
+        let f = Fixture::new().await;
+        f.open(1).await.expect("opens");
+        let held = hold(&f, 1).await.expect("holds");
+
+        f.worktrees.remove_done(&pr_1_closed()).await;
+
+        assert!(f.folder(1).exists(), "removed with an agent in it");
+        drop(held);
+        f.worktrees.remove_done(&pr_1_closed()).await;
+        assert!(!f.folder(1).exists());
+    }
+
+    /// The denial: opening the PR again would move its worktree to another
+    /// commit under the agent.
+    #[tokio::test]
+    async fn a_pr_with_an_agent_in_it_is_not_opened_again() {
+        let f = Fixture::new().await;
+        f.open(1).await.expect("opens");
+        let held = hold(&f, 1).await.expect("holds");
+
+        let err = f.open(1).await.expect_err("refused");
+
+        assert_eq!(err.kind, "agent_running");
+        f.open(2).await.expect("other PRs open");
+        drop(held);
+        f.open(1).await.expect("opens once the agent is done");
+    }
+
+    #[tokio::test]
+    async fn two_agents_in_one_worktree_both_keep_it() {
+        let f = Fixture::new().await;
+        f.open(1).await.expect("opens");
+        let (first, second) = (hold(&f, 1).await.unwrap(), hold(&f, 1).await.unwrap());
+
+        drop(first);
+
+        assert_eq!(f.open(1).await.unwrap_err().kind, "agent_running");
+        drop(second);
+        f.open(1).await.expect("opens");
+    }
+
+    /// An agent never runs in a folder Docent didn't open, or no longer has.
+    #[tokio::test]
+    async fn an_agent_needs_the_prs_worktree_to_be_open() {
+        let f = Fixture::new().await;
+
+        assert_eq!(hold(&f, 1).await.unwrap_err().kind, "worktree_missing");
+        f.open(1).await.expect("opens");
+        f.open(2).await.expect("opens");
+        f.cap(0).await;
+        f.worktrees.evict_if_idle().await;
+        assert_eq!(hold(&f, 1).await.unwrap_err().kind, "worktree_missing");
+    }
+
+    /// A PR's folder could be swapped for a link to somewhere else.
+    #[tokio::test]
+    async fn an_agent_does_not_run_in_a_worktree_that_is_a_link() {
+        let f = Fixture::new().await;
+        f.open(1).await.expect("opens");
+        let mine = f.marker("mine");
+        std::fs::rename(f.folder(1), &mine).expect("move away");
+        std::os::unix::fs::symlink(&mine, f.folder(1)).expect("symlink");
+
+        assert_eq!(hold(&f, 1).await.unwrap_err().kind, "worktree_missing");
+    }
+
+    /// An open in progress may be about to move the worktree, so an agent
+    /// waits for it.
+    #[tokio::test]
+    async fn an_agent_waits_for_an_open_to_finish() {
+        let f = Fixture::new().await;
+        f.open(1).await.expect("opens");
+        let opening = f.worktrees.in_use.read().await;
+        let worktrees = f.worktrees.clone();
+        let holding = tokio::spawn(async move {
+            worktrees
+                .hold("github.com", "octocat", "Hello-World", 1)
+                .await
+        });
+
+        tokio::time::sleep(Duration::from_millis(500)).await;
+
+        assert!(!holding.is_finished(), "held during an open");
+        drop(opening);
+        holding.await.unwrap().expect("holds");
     }
 }
