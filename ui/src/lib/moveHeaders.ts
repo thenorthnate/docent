@@ -1,8 +1,9 @@
 /**
  * Moved blocks in the split view (PLAN §5.14): a header above each end, and
- * a tint on the block's lines, or nothing while it's collapsed. They sit in a compartment, as moves are found
- * in the background and may arrive after the diff; adding them then doesn't
- * remake the editor and lose its scroll.
+ * a tint on the block's lines, which are hidden while it's collapsed. They
+ * sit in a compartment, as moves are found in the background and may arrive
+ * after the diff; adding them then doesn't remake the editor and lose its
+ * scroll.
  */
 import { Compartment, type Extension, type Range, StateEffect, StateField, type Text } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView } from "@codemirror/view";
@@ -65,7 +66,8 @@ export function moveHeaders(moves: readonly MovedBlock[], side: MoveSide, doc: T
     const stretches = changedStretches(hunks, side, move[side]);
     if (stretches[0]?.[0] !== start) return [];
     // The header stays in the page while its block collapses and expands, so it reads which for itself.
-    const props = { move, side, newText, readOld, isCollapsed, onToggle: toggle, onJump: jump };
+    const changed = stretches.reduce((sum, [first, last]) => sum + last - first + 1, 0);
+    const props = { move, side, lines: changed, newText, readOld, isCollapsed, onToggle: toggle, onJump: jump };
     const widget = new VueWidget(MovedHeader, props, "cm-move-header", move);
     const collapsed = isCollapsed(move, side);
     const shown = stretches.flatMap(([first, last]) => {

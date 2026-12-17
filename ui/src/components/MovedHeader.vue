@@ -7,14 +7,16 @@ import type { MovedBlock, MoveSide } from "@/lib/review";
 
 /**
  * The header above one end of a moved block, with an arrow that collapses and
- * expands the block. Where a block that changed on
- * the way arrived, it also shows what changed. Paths and lines came from the
- * PR, so they're shown as text only.
+ * expands the block. Where a block that changed on the way arrived, it also
+ * shows what changed. Paths and lines came from the PR, so they're shown as
+ * text only.
  */
-const { move, side, newText, readOld, isCollapsed, onToggle, onJump } = defineProps<{
+const { move, side, lines, newText, readOld, isCollapsed, onToggle, onJump } = defineProps<{
   move: MovedBlock;
   /** The end this header is above. */
   side: MoveSide;
+  /** How many lines collapsing hides. */
+  lines: number;
   /** The new side of the file the block arrived in. Read only for the new end. */
   newText: string;
   /** Reads the old side of the file at a path. */
@@ -26,10 +28,7 @@ const { move, side, newText, readOld, isCollapsed, onToggle, onJump } = definePr
 }>();
 
 const collapsed = computed(() => isCollapsed(move, side));
-const toggleLabel = computed(() => {
-  const { lines } = move[side];
-  return `${collapsed.value ? "Show" : "Hide"} ${lines} moved ${lines === 1 ? "line" : "lines"}`;
-});
+const toggleLabel = computed(() => `${collapsed.value ? "Show" : "Hide"} ${lines} moved ${lines === 1 ? "line" : "lines"}`);
 
 const changed = computed(() => move.kind === "with_changes");
 const other = computed(() => (side === "new" ? move.old : move.new));

@@ -240,11 +240,12 @@ describe("moved blocks in split view", () => {
 
     it("hides only the lines the shown diff changes, so the sides stay in line when ignoring whitespace", async () => {
       const shown = DIFFS[FILES[0].new_blob!] as Extract<FileDiff, { kind: "text" }>;
-      const { select, side } = await mountApp({ diff: () => ({ ...shown, hunks: [hunk(2, 2, 1, 0), shown.hunks[1]] }) });
+      const { select, side, arrow } = await mountApp({ diff: () => ({ ...shown, hunks: [hunk(2, 2, 1, 0), shown.hunks[1]] }) });
 
       await select(0);
 
       expect(side("a")).toEqual(["// top", "Moved to src/a.ts:4", "}", "// mid", "// end", ""]);
+      expect(arrow("a").attributes("aria-label")).toBe("Show 2 moved lines");
     });
 
     it("starts an end with a review thread on its lines expanded, so the thread isn't hidden", async () => {
