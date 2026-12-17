@@ -20,7 +20,7 @@ use tokio_util::codec::{FramedRead, FramedWrite, LinesCodec};
 use tokio_util::sync::CancellationToken;
 
 use crate::LaunchError;
-use crate::acp::{AcpBackend, DRAIN_LIMIT, EXIT_LIMIT, Tail, shown};
+use crate::acp::{AcpBackend, Failure, shown, supervise};
 use crate::policy;
 use crate::profiles::runs_on_prs;
 
@@ -68,44 +68,17 @@ impl AcpBackend {
             .map_err(|err| LaunchError::Folder(err.to_string()))?;
         let mut agent = self.spawn(profile, &worktree)?;
         let (stdin, stdout, stderr) = agent.pipes()?;
-        let printed = Tail::of(stderr);
-
-        let ended = tokio::select! {
-            ended = session(stdin, stdout, &worktree, prompt, events, cancel.clone()) => ended,
-            // A child can hold its output open.
-            () = async {
-                agent.exited().await;
-                tokio::time::sleep(DRAIN_LIMIT).await;
-            } => Err(Failure::Closed),
-            // It ignored the cancel.
-            () = async {
-                cancel.cancelled().await;
-                tokio::time::sleep(CANCEL_LIMIT).await;
-            } => Ok(RunEnd::Cancelled),
+        let work = session(stdin, stdout, &worktree, prompt, events, cancel.clone());
+        // It ignored the cancel.
+        let ignored = async {
+            cancel.cancelled().await;
+            tokio::time::sleep(CANCEL_LIMIT).await;
+            Ok(RunEnd::Cancelled)
         };
-        // Its input is closed now, which asks it to exit.
-        let by_itself = tokio::time::timeout(EXIT_LIMIT, agent.exited()).await;
-        let status = agent.stop().await;
-        match ended {
-            Ok(end) => Ok(end),
-            Err(Failure::Launch(err)) => Err(err),
-            Err(Failure::Closed) if cancel.is_cancelled() => Ok(RunEnd::Cancelled),
-            Err(Failure::Closed) => Err(LaunchError::Exited {
-                how: match (by_itself, status) {
-                    (Ok(()), Ok(status)) => status.to_string(),
-                    _ => "it closed its output".to_string(),
-                },
-                stderr: shown(&printed.finish().await),
-            }),
-        }
+        // Closing its output is how some agents end a cancelled turn.
+        let closed = || cancel.is_cancelled().then_some(RunEnd::Cancelled);
+        supervise(agent, stderr, work, ignored, closed).await
     }
-}
-
-/// Why a session ended without an answer.
-enum Failure {
-    /// The agent closed its output. Its process says why.
-    Closed,
-    Launch(LaunchError),
 }
 
 /// Starts a session in `worktree`, sends `prompt`, and streams the reply to
@@ -172,21 +145,30 @@ async fn session(
             agent_client_protocol::on_receive_notification!(),
         )
         .connect_with(Lines::new(input, lines), async move |agent| {
-            let hello = agent
-                .send_request(InitializeRequest::new(ProtocolVersion::V1))
-                .block_task()
-                .await?;
-            if hello.protocol_version != ProtocolVersion::V1 {
-                return Ok(Err(LaunchError::Protocol(
-                    hello.protocol_version.to_string(),
-                )));
-            }
-            // No MCP servers: Docent offers the agent none.
-            let session = agent
-                .send_request(NewSessionRequest::new(worktree))
-                .block_task()
-                .await?;
-            let id = session.session_id;
+            let setup = async {
+                let hello = agent
+                    .send_request(InitializeRequest::new(ProtocolVersion::V1))
+                    .block_task()
+                    .await?;
+                if hello.protocol_version != ProtocolVersion::V1 {
+                    let version = hello.protocol_version.to_string();
+                    return Ok(Err(LaunchError::Protocol(version)));
+                }
+                // No MCP servers: Docent offers the agent none.
+                let session = agent
+                    .send_request(NewSessionRequest::new(worktree))
+                    .block_task()
+                    .await?;
+                Ok::<_, agent_client_protocol::Error>(Ok(session.session_id))
+            };
+            // Before there is a session, there is nothing to cancel in it.
+            let id = tokio::select! {
+                id = setup => match id? {
+                    Ok(id) => id,
+                    Err(err) => return Ok(Err(err)),
+                },
+                () = cancel.cancelled() => return Ok(Ok(RunEnd::Cancelled)),
+            };
             let text = ContentBlock::Text(TextContent::new(prompt));
             let mut reply = pin!(
                 agent

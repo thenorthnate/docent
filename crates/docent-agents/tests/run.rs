@@ -365,3 +365,45 @@ async fn an_agent_that_refuses_the_session_is_quoted() {
     let err = ended.expect_err("fails");
     assert!(err.to_string().contains("not logged in"), "{err}");
 }
+
+#[tokio::test]
+async fn cancelling_before_the_prompt_ends_the_run_at_once() {
+    let mock = Mock::new();
+    let cancel = CancellationToken::new();
+    let cancelling = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        cancelling.cancel();
+    });
+    let started = std::time::Instant::now();
+
+    // Never answers `initialize`.
+    let (ended, _) = mock
+        .run_as("mock-acp-agent", json!(["read", "child", "hang"]), cancel)
+        .await;
+
+    assert_eq!(ended.expect("stops"), RunEnd::Cancelled);
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "waited for the cancel limit"
+    );
+    mock.assert_gone("pid").await;
+    mock.assert_gone("child").await;
+}
+
+#[tokio::test]
+async fn malformed_output_mid_run_is_shown() {
+    let mock = Mock::new();
+
+    let (ended, _) = mock
+        .run(script([
+            says("Half"),
+            json!({ "raw": "not json" }),
+            json!("hang"),
+        ]))
+        .await;
+
+    let err = ended.expect_err("fails");
+    assert_eq!(err.kind(), "agent_malformed");
+    assert!(err.to_string().contains("not json"), "{err}");
+}
