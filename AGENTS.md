@@ -10,16 +10,18 @@ Status: scaffold only. `just setup` installs dependencies, `just check` runs eve
 
 ## Working a slice
 
-A **slice** is one GitHub issue, delivered as one draft PR within the [size budget](CONTRIBUTING.md#pr-size). Work it in this order:
+A **slice** is one GitHub issue, delivered as one PR scoped to the [size target](CONTRIBUTING.md#pr-size). Work it in this order, without stopping for maintainer input after the plan unless step 2 says to:
 
 1. **Read** the slice issue, its milestone tracking issue, and the `PLAN.md` sections they cite.
-2. **Plan.** Post the plan as a comment on the slice issue: files to touch, tests to write, open questions. If the plan departs from the issue, raises open questions, or will not fit the budget, stop and ask the maintainer. Propose a split for anything over budget. Otherwise continue.
-3. **Build test-first** on a `<type>/<short-desc>` branch. Write the test, watch it go **red**, make it green, then refactor. Commit at each logical step (`test: …`, `feat: …`, `refactor: …`) so the PR reads commit by commit. Open the draft PR, using the [PR template](.github/pull_request_template.md), once the first commit is pushed.
-4. **Check.** Run `just check` until it passes. Paste its final summary lines into the PR's "How it was tested" section.
-5. **Review.** Run `/code-review` (or your harness's equivalent) on the branch. Fix each finding, or answer it under "Review notes" in the PR.
-6. **Hand over.** Complete every template section and leave the PR as a draft. Marking it ready and merging are the maintainer's calls.
+2. **Plan.** Post the plan as a comment on the slice issue: files to touch, tests to write, open questions. If the plan departs from the issue or raises open questions, stop and ask the maintainer. Size alone is not a reason to stop: plan to the 400-line target, and if the slice won't fit, build it anyway and handle it at step 6.
+3. **Build test-first** on a `<type>/<short-desc>` branch. Write the test, watch it go **red**, make it green, then refactor. Commit at each logical step (`test: …`, `feat: …`, `refactor: …`) so the PR reads commit by commit.
+4. **Check.** Run `just check` until it passes. Keep its final summary lines for the PR's "How it was tested" section.
+5. **Review.** Run `/code-review` (or your harness's equivalent) on the branch. Fix each finding, or note how you answered it for the PR's "Review notes".
+6. **Size.** Count the changed lines as [CONTRIBUTING.md](CONTRIBUTING.md#pr-size) does. Over the 400-line target, ship it whole and say why it grew. Over about 1500 lines, split it into two PRs that each pass `just check` and work alone, stacking the second on the first if needed, without asking. If splitting would be a bad idea, ship one PR and explain why.
+7. **Demo.** Run the app with `just dev` and gather the evidence for the template's Demo section, as [CONTRIBUTING.md](CONTRIBUTING.md#demos) describes: a screen recording of every UI change, attached to the PR; for a backend-only change, "No UI changes" plus logs, store queries or other output showing it working; for a docs-only change, "Docs only, nothing to run".
+8. **Open the PR** ready for review, not as a draft, using the [PR template](.github/pull_request_template.md) with every section complete. Merging is the maintainer's call.
 
-Stay inside the slice. When you notice work outside it, don't fix it here, and don't leave it in the PR description. Track it as [CONTRIBUTING.md](CONTRIBUTING.md#follow-up-work) describes: add it to the open issue it belongs to; if it belongs in the current milestone but no slice covers it, draft a new issue for the milestone's tracking issue and ask the maintainer before filing it; otherwise add it to `PLAN.md` in this PR. Push only to the slice branch. Once the maintainer has started reviewing, add new commits on top so they can see what changed since their review.
+Stay inside the slice. When you notice work outside it, don't fix it here, and don't leave it in the PR description. Track it as [CONTRIBUTING.md](CONTRIBUTING.md#follow-up-work) describes: add it to the open issue it belongs to; if it belongs in the current milestone but no slice covers it, draft a new issue for the milestone's tracking issue and ask the maintainer before filing it; otherwise add it to `PLAN.md` in this PR. Push only to the slice branch (or branches, if it was split). Once the maintainer has started reviewing, add new commits on top so they can see what changed since their review.
 
 ## Tests
 

@@ -9,7 +9,7 @@ The design is in [`docs/PLAN.md`](docs/PLAN.md), and decisions and open unknowns
 1. **Milestones** come from [`PLAN.md` §7](docs/PLAN.md#7-milestones). When one starts, it gets a tracking issue.
 2. **Slices.** The milestone is broken into slices, each a PR-sized piece of work, and each slice gets its own issue. The tracking issue lists them as a checklist. An agent may draft the breakdown, but the maintainer approves it before any issues are filed. Slices are planned when their milestone starts, not ahead of time.
 3. **Vertical slices.** Each slice delivers something you can see or test end to end, even if it's thin, such as one inbox row or one diff rendered. Avoid horizontal layers like "the whole schema" followed by "the whole API".
-4. **One slice, one PR.**
+4. **One slice, one PR**, unless it grows past the hard size limit and is split (see [PR size](#pr-size)).
 
 ### Spikes
 
@@ -21,14 +21,16 @@ M0.5 (work-laptop proof) and M0 (viewer spike) are experiments that answer quest
 - **Types** follow [Conventional Commits](https://www.conventionalcommits.org/): `feat`, `fix`, `refactor`, `test`, `docs`, `build`, `ci`, `chore`.
 - PRs are **squash-merged**, and the PR title becomes the commit on `main`. Write the title as a conventional commit (`feat(inbox): show review-requested PRs`), because `release-please` builds the changelog from it.
 - Commits inside a PR exist to help review. Make them small and logical, such as a failing test, then the implementation, then a refactor. Once review has started, push further changes as new commits instead of force-pushing, so the reviewer can see what changed.
-- Stacked PRs are allowed only when a slice can't be split any other way. Each PR in a stack must still meet the size budget.
+- Stacked PRs are allowed when a slice is split for size (see [PR size](#pr-size)) and can't be split any other way.
 - `main` is protected: CI must pass and the maintainer must approve.
 
 ## PR size
 
 - **One concern per PR.** A feature, a refactor and a bug fix are three PRs. Track drive-by improvements as [follow-up work](#follow-up-work) instead of including them.
-- **Budget:** about **400 changed lines**. Lockfiles, generated code, test fixtures and scaffolding from official generators don't count.
-- Over budget: split the PR, or explain in its description why it can't be split. The template asks for this.
+- **Target:** about **400 changed lines**. Lockfiles, generated code, test fixtures and scaffolding from official generators don't count. The target is for planning: slices are scoped to fit it.
+- **Ship the whole slice.** A slice that runs over the target while it's being built still ships complete in one PR. Don't stop to ask; say in the PR's Size section why it grew.
+- **Hard limit: about 1500 changed lines.** Past that, split the work into two PRs (more if needed) without waiting for the maintainer. Each PR must build, pass `just check` and work on its own: for example the core logic and its tests first, then the UI that uses it. Stack the second on the first's branch if it depends on it. The first PR says `Part of #<issue>`, the last says `Closes #<issue>`, and each links the other.
+- **When a split would do more harm than good**, such as a change that only makes sense in one piece, ship one PR anyway and explain why in its Size section. The maintainer will rework it with you.
 
 ## Follow-up work
 
@@ -43,6 +45,16 @@ If the item changes a design decision, also record it in `OPEN-QUESTIONS.md`.
 ## PR descriptions
 
 Every PR uses [the template](.github/pull_request_template.md). The **How to review** section is required. It tells the reviewer which files to read first, where the real decisions are, and which parts are mechanical. A good description is also the context Docent's own lenses will read when Docent reviews its own PRs.
+
+PRs are opened **ready for review**, not as drafts, once the work is complete: built, `just check` passing, agent-reviewed and demoed.
+
+## Demos
+
+The reviewer should be able to see what a PR does without running the app. The template's **Demo** section holds the evidence:
+
+- **UI changes:** run the app (`just dev`), screen-record the feature being used as intended, and attach the video to the PR. Show the main path and any states the PR adds (empty, error, loading). On macOS, `screencapture -v <file>.mov` records the screen; keep the clip short and under GitHub's upload limit (10 MB on free plans), converting to `.mp4` with `ffmpeg` if needed. Upload it by attaching it to the PR description on github.com (drag it into the editor), so it plays inline. A harness with a browser signed in to GitHub can do this itself. Without one, upload the file as an asset of the `pr-demos` pre-release (`gh release upload pr-demos <file>`, creating the pre-release once if it doesn't exist) and link it.
+- **Backend-only changes:** write "No UI changes". Still run the app and show what you can of the change working: log lines, store query output (`sqlite3`), command output. Paste it as text in the section.
+- **Documentation-only changes:** write "Docs only, nothing to run".
 
 ## Tests
 
@@ -64,13 +76,13 @@ One local command runs the same checks as CI:
 just check
 ```
 
-It runs `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, and the UI's lint (ESLint, no warnings allowed), typecheck (`vue-tsc`) and tests (Vitest). It must pass before a PR is marked ready for review. CI runs it on macOS arm64, along with a release build and a Linux `cargo check`.
+It runs `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, and the UI's lint (ESLint, no warnings allowed), typecheck (`vue-tsc`) and tests (Vitest). It must pass before a PR is opened. CI runs it on macOS arm64, along with a release build and a Linux `cargo check`.
 
 You need Rust (stable), Node 24 or later, pnpm (the version is pinned in `package.json`) and `just` (`brew install just`). Run `just setup` once to install dependencies, and `just dev` to run the app.
 
 ## Review
 
-- **Agent review first.** Before a PR is marked ready, it goes through an AI code review (`/code-review` in Claude Code, or the equivalent in another harness). Each finding is fixed or answered under "Review notes" in the PR.
+- **Agent review first.** Before a PR is opened, it goes through an AI code review (`/code-review` in Claude Code, or the equivalent in another harness). Each finding is fixed or answered under "Review notes" in the PR.
 - **Then the maintainer** reviews and merges.
 - **Dogfooding.** From M3 onward, Docent reviews its own PRs. The repo's lenses will live in `.docent/lenses/`, and this section will be updated in the PR that turns that on.
 
