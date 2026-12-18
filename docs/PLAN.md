@@ -437,7 +437,7 @@ Built from the start so this doesn't need a rework: `AgentBackend` takes multipl
 - The diff shows a moved block as **moved from `file:line`** (click to jump) or **moved with changes**, with the small inner diff: the edited, added and dropped lines, and a note when whitespace changed.
 - Moved, unchanged lines are left out of lens prompts to save tokens (M3, with the lenses).
 - Moves that need no review stay out of the way: an exact move is **collapsed** behind its header by default, with an arrow to expand it. A move with changes starts expanded, as does an exact move with a review thread on its lines. Each end collapses on its own, and jumping to an end expands it.
-- The M0 spike confirmed CodeMirror renders all of this in split view, with both sides aligned. In unified view the viewer draws deleted lines itself, so a collapsed moved-away block is hidden by leaving it out of the original document Docent hands the viewer.
+- The M0 spike confirmed CodeMirror renders all of this in split view, with both sides aligned. In unified view CodeMirror draws all of a hunk's deleted lines as one widget, so a header can't go between them. For a hunk a block left from, Docent draws the deleted lines itself, in order around the header, and leaves out the block's lines while it's collapsed; CodeMirror keeps the hunk with no old text, so its colours, gutter and folds still work. A jump to that end lands on the header.
 
 ### 5.15 Verification (M4b)
 

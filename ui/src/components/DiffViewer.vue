@@ -13,8 +13,9 @@ import { gitDiffView, gitSplitView } from "@/lib/gitChunks";
 import { type DiffHighlighting, diffHighlighting, PLAIN } from "@/lib/highlight";
 import { messageOf } from "@/lib/ipc";
 import { jumpLine, landOnLine, type MoveActions, movedBlocks, moveHeaders } from "@/lib/moveHeaders";
+import { drawnOld, landUnified, movedAway } from "@/lib/movedAway";
 import { hasLine, placeOnSide, placeUnified, sideText, threadWidgets } from "@/lib/threadWidgets";
-import type { ChangedFile, CommentSide, Draft, FileDiff, MoveSide } from "@/lib/review";
+import type { ChangedFile, CommentSide, Draft, FileDiff, MovedBlock, MoveSide } from "@/lib/review";
 import { type DiffLayout, useDiffViewStore } from "@/stores/diffView";
 import { useReviewStore } from "@/stores/review";
 
@@ -59,11 +60,23 @@ const host = useTemplateRef<HTMLElement>("host");
 let editor: { destroy(): void } | null = null;
 /** The line last clicked without shift, which a shift-click extends into a range. */
 let rangeStart: { path: string; side: CommentSide; line: number } | null = null;
-/** Each editor showing the diff, how its draft markers are placed, and in the split view the side it shows. */
-let shownViews: { view: EditorView; markers: (drafts: readonly Draft[]) => Extension; side?: MoveSide }[] = [];
-
 /** The shown file's moved blocks, by the side their ends are on. */
-const fileMoves = computed(() => (currentFile.value ? review.movesIn(currentFile.value) : { old: [], new: [] }));
+type FileMoves = { old: readonly MovedBlock[]; new: readonly MovedBlock[] };
+
+/**
+ * Each editor showing the diff, how its draft markers and moved blocks are
+ * drawn, and in the split view the side it shows.
+ */
+let shownViews: { view: EditorView; markers: (drafts: readonly Draft[]) => Extension; moves: (moves: FileMoves) => Extension; side?: MoveSide }[] = [];
+
+const fileMoves = computed((): FileMoves => (currentFile.value ? review.movesIn(currentFile.value) : { old: [], new: [] }));
+
+/**
+ * Which lines CodeMirror draws in the unified view depends on where blocks
+ * left, so moves found later remake it. Compared as text, so finding the
+ * same ends again, or none, keeps the editor and its scroll.
+ */
+const unifiedMoves = computed(() => (layout.value === "unified" ? JSON.stringify(fileMoves.value.old) : null));
 
 /** What the moved blocks' headers do. A block that left the shown file is read from the diff already loaded. */
 const moveActions: MoveActions = {
@@ -108,7 +121,7 @@ watch([currentFile, ignoreWhitespace], load, { immediate: true });
 // The editor is made once its element is in the page, and remade for each
 // diff, layout and collapse choice, and when the threads arrive.
 watch(
-  [diff, host, layout, collapseUnchanged, threads],
+  [diff, host, layout, collapseUnchanged, threads, unifiedMoves],
   ([shown, parent, shape, collapse]) => {
     editor?.destroy();
     editor = null;
@@ -123,30 +136,36 @@ watch(
       const onSide = (side: string) => inline.filter((thread) => thread.side === side);
       const oldMarkers = (all: readonly Draft[]) => sideMarkers(all, "LEFT", oldText);
       const newMarkers = (all: readonly Draft[]) => sideMarkers(all, "RIGHT", newText);
+      const oldMoves = (moves: FileMoves) => moveHeaders(moves.old, "old", oldText, shown.hunks, moveActions);
+      const newMoves = (moves: FileMoves) => moveHeaders(moves.new, "new", newText, shown.hunks, moveActions);
       const split = gitSplitView({
         old: shown.old,
         new: shown.new,
         hunks: shown.hunks,
         extensions: [basics, jumpLine],
-        oldExtensions: [threadWidgets(placeOnSide(onSide("left"), oldText), review.replyToThread), draftMarkers.of(oldMarkers(fileDrafts.value)), movedBlocks.of(moveHeaders(fileMoves.value.old, "old", oldText, shown.hunks, moveActions))],
-        newExtensions: [threadWidgets(placeOnSide(onSide("right"), newText), review.replyToThread), draftMarkers.of(newMarkers(fileDrafts.value)), movedBlocks.of(moveHeaders(fileMoves.value.new, "new", newText, shown.hunks, moveActions))],
+        oldExtensions: [threadWidgets(placeOnSide(onSide("left"), oldText), review.replyToThread), draftMarkers.of(oldMarkers(fileDrafts.value)), movedBlocks.of(oldMoves(fileMoves.value))],
+        newExtensions: [threadWidgets(placeOnSide(onSide("right"), newText), review.replyToThread), draftMarkers.of(newMarkers(fileDrafts.value)), movedBlocks.of(newMoves(fileMoves.value))],
         parent,
         collapse,
       });
       editor = split;
       shownViews = [
-        { view: split.a, markers: oldMarkers, side: "old" },
-        { view: split.b, markers: newMarkers, side: "new" },
+        { view: split.a, markers: oldMarkers, moves: oldMoves, side: "old" },
+        { view: split.b, markers: newMarkers, moves: newMoves, side: "new" },
       ];
       goToJump();
       return;
     }
     const threadsShown = threadWidgets(placeUnified(inline, oldText, newText, shown.hunks), review.replyToThread);
     const markers = (all: readonly Draft[]) => unifiedMarkers(all, newText, shown.hunks);
-    const extensions = [basics, gitDiffView(shown.old, shown.hunks, { collapse }), threadsShown, draftMarkers.of(markers(fileDrafts.value))];
+    // A header where a block arrived goes after any deleted lines and threads at the same place.
+    const moves = (all: FileMoves) => [moveHeaders(all.new, "new", newText, shown.hunks, moveActions, -0.25), movedAway(all.old, oldText, newText, shown.hunks, moveActions)];
+    const drawn = drawnOld(fileMoves.value.old, oldText, shown.hunks);
+    const extensions = [basics, jumpLine, gitDiffView(shown.old, shown.hunks, { collapse, drawn }), threadsShown, draftMarkers.of(markers(fileDrafts.value)), movedBlocks.of(moves(fileMoves.value))];
     const unified = new EditorView({ parent, state: EditorState.create({ doc: shown.new, extensions }) });
     editor = unified;
-    shownViews = [{ view: unified, markers }];
+    shownViews = [{ view: unified, markers, moves }];
+    goToJump();
   },
   { flush: "post" },
 );
@@ -158,20 +177,22 @@ watch(fileDrafts, (shownDrafts) => {
 
 // Moves found after the diff is shown add their headers to it, and collapsing one hides its lines, also without remaking the editor.
 watch([fileMoves, collapsedEnds], ([shownMoves]) => {
-  const shown = diff.value;
-  if (shown?.kind !== "text") return;
-  for (const { view, side } of shownViews) {
-    if (side) view.dispatch({ effects: movedBlocks.reconfigure(moveHeaders(shownMoves[side], side, view.state.doc, shown.hunks, moveActions)) });
-  }
+  for (const { view, moves } of shownViews) view.dispatch({ effects: movedBlocks.reconfigure(moves(shownMoves)) });
 });
 
 /** Goes to the end of a move that was asked for, if its file is the one shown. Otherwise the editor made for that file does. */
 function goToJump() {
   const to = jump.value;
-  if (!to || !diff.value || to.file !== currentFile.value) return;
-  const landing = shownViews.find(({ side }) => side === to.side);
-  if (!landing) return;
-  landOnLine(landing.view, to.line, shownViews.map(({ view }) => view));
+  const shown = diff.value;
+  if (!to || shown?.kind !== "text" || to.file !== currentFile.value) return;
+  const [only] = shownViews;
+  if (shownViews.length === 1) {
+    landUnified(only.view, to.side, to.line, fileMoves.value.old, sideText(shown.old), shown.hunks);
+  } else {
+    const landing = shownViews.find(({ side }) => side === to.side);
+    if (!landing) return;
+    landOnLine(landing.view, to.line, shownViews.map(({ view }) => view));
+  }
   // The threads remake the editor when they arrive, and the new one has to land again.
   if (threads.value) review.jumpDone();
 }
@@ -386,7 +407,7 @@ function isSubmodule(file: ChangedFile): boolean {
         {{ unchangedNote(currentFile) }}
       </p>
       <p
-        v-if="movesError && layout === 'split'"
+        v-if="movesError"
         data-testid="moves-error"
         class="mb-2 break-words text-muted-foreground"
       >

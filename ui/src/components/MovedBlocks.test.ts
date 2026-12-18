@@ -444,13 +444,146 @@ describe("moved blocks in split view", () => {
 });
 
 describe("moved blocks in unified view", () => {
-  it("adds nothing yet", async () => {
+  // `within` leaves from between two deleted lines, `// x` and `// y`, and arrives further down.
+  const MIDDLE: FileDiff = {
+    kind: "text",
+    old: `// top\n// x\n${WITHIN}// y\n// end\n`,
+    new: `// top\n// z\n// end\n${WITHIN}`,
+    hunks: [hunk(2, 5, 2, 1), hunk(7, 0, 4, 3)],
+  };
+  const AWAY: MovedBlock = { old: { path: "src/a.ts", start: 3, lines: 3 }, new: { path: "src/a.ts", start: 4, lines: 3 }, kind: "exact" };
+
+  /** The app in unified view. */
+  async function mountUnified(answers: Answers = {}) {
     localStorage.setItem(DIFF_LAYOUT_KEY, "unified");
-    const { select, viewer } = await mountApp();
+    const app = await mountApp(answers);
+    /** Every row in order: lines, deleted lines and headers. */
+    const rows = () =>
+      app
+        .viewer()
+        .findAll(".cm-line, .cm-deletedLine, [data-testid=move-jump]")
+        .map((row) => row.text());
+    const arrows = () => app.viewer().findAll("[data-testid=move-toggle]");
+    const landed = () =>
+      app
+        .viewer()
+        .findAll(".cm-jump-line, .cm-jump-header")
+        .map((row) => row.find("[data-testid=move-jump]").exists() ? row.get("[data-testid=move-jump]").text() : row.text());
+    return { ...app, rows, arrows, landed };
+  }
+  const middle = { moves: () => [AWAY], diff: () => MIDDLE };
+
+  it("puts the header where a block left among the deleted lines, collapsed, and its lines in place when expanded", async () => {
+    const { select, rows, arrows, viewer } = await mountUnified(middle);
+    await select(0);
+    const editor = viewer().get(".cm-editor").element;
+
+    expect(rows()).toEqual(["// top", "// x", "Moved to src/a.ts:4", "// y", "// z", "// end", "Moved from src/a.ts:3", ""]);
+    expect(arrows()[0].attributes()).toMatchObject({ "aria-expanded": "false", "aria-label": "Show 3 moved lines" });
+
+    await arrows()[0].trigger("click");
+    expect(rows()).toEqual(["// top", "// x", "Moved to src/a.ts:4", "function within() {", 'return "still in a.ts";', "}", "// y", "// z", "// end", "Moved from src/a.ts:3", ""]);
+    expect(viewer().findAll(".cm-deletedLine.cm-moved-line").map((line) => line.text())).toEqual(["function within() {", 'return "still in a.ts";', "}"]);
+
+    await arrows()[1].trigger("click");
+    expect(rows().slice(-5)).toEqual(["Moved from src/a.ts:3", "function within() {", 'return "still in a.ts";', "}", ""]);
+    expect(viewer().get(".cm-editor").element).toBe(editor);
+  });
+
+  it("highlights the changed words of the other deleted lines against the added ones", async () => {
+    const { select, viewer } = await mountUnified(middle);
+    await select(0);
+
+    // `// x` became `// z`, and `// y` went.
+    expect(viewer().findAll(".cm-deletedText").map((text) => text.text())).toEqual(["x", "// y"]);
+    expect(viewer().findAll(".cm-changedText").map((text) => text.text())).toEqual(["z"]);
+  });
+
+  it("marks the drawn deleted lines in the change gutter", async () => {
+    const { select, viewer } = await mountUnified(middle);
+    await select(0);
+
+    // `// x` and `// y`; the moved lines are tinted instead.
+    expect(viewer().findAll(".cm-changeGutter .cm-drawnDeletedGutter")).toHaveLength(2);
+  });
+
+  it("starts a move with changes expanded at both ends, with what changed where it arrived", async () => {
+    const { select, rows, arrows, viewer } = await mountUnified();
+
+    await select(2);
+    expect(rows()).toEqual(["// c", "// c2", "Moved with changes to src/b.ts:2", "export function total() {", "return addEverythingUp(1);", "}", ""]);
+    await arrows()[0].trigger("click");
+    expect(rows()).toEqual(["// c", "// c2", "Moved with changes to src/b.ts:2", ""]);
+
+    await select(1);
+    expect(rows()).toEqual(["// b", "Moved with changes from src/c.ts:3", "export function total() {", "return addEverythingUp(2);", "}", ""]);
+    expect(viewer().findAll("[data-testid=move-diff-line]")).toHaveLength(2);
+  });
+
+  it("adds the headers to the diff already shown when the moves are found later", async () => {
+    let found: (moves: unknown) => void = () => {};
+    const { select, rows } = await mountUnified({ moves: () => new Promise((resolve) => (found = resolve)), diff: () => MIDDLE });
+    await select(0);
+    expect(rows()).toContain("function within() {");
+
+    found([AWAY]);
+    await flushPromises();
+
+    expect(rows()).toEqual(["// top", "// x", "Moved to src/a.ts:4", "// y", "// z", "// end", "Moved from src/a.ts:3", ""]);
+  });
+
+  it("keeps the editor when the moves found leave nothing from the shown file", async () => {
+    let found: (moves: unknown) => void = () => {};
+    const { select, viewer } = await mountUnified({ moves: () => new Promise((resolve) => (found = resolve)) });
+    await select(1);
+    const editor = viewer().get(".cm-editor").element;
+
+    found([]);
+    await flushPromises();
+
+    expect(viewer().get(".cm-editor").element).toBe(editor);
+  });
+
+  it.each(["true", "false"])("is separate from collapsing unchanged lines (%s)", async (collapse) => {
+    localStorage.setItem(COLLAPSE_UNCHANGED_KEY, collapse);
+    const filler = "// filler\n".repeat(12);
+    const diff: FileDiff = { kind: "text", old: `${WITHIN}${filler}`, new: `${filler}${WITHIN}`, hunks: [hunk(1, 3, 0, 0), hunk(15, 0, 13, 3)] };
+    const move: MovedBlock = { old: { path: "src/a.ts", start: 1, lines: 3 }, new: { path: "src/a.ts", start: 13, lines: 3 }, kind: "exact" };
+    const { select, rows, arrows, viewer } = await mountUnified({ moves: () => [move], diff: () => diff });
+
+    await select(0);
+    expect(rows()).not.toContain("function within() {");
+    expect(viewer().findAll(".cm-collapsedLines")).toHaveLength(collapse === "true" ? 1 : 0);
+    const before = rows().length;
+
+    await arrows()[0].trigger("click");
+    expect(rows()).toHaveLength(before + 3);
+    expect(viewer().findAll(".cm-collapsedLines")).toHaveLength(collapse === "true" ? 1 : 0);
+  });
+
+  it("jumps from one end to the other and back", async () => {
+    const { select, landed, viewer } = await mountUnified(middle);
+    await select(0);
+
+    await viewer().findAll("[data-testid=move-jump]")[0].trigger("click");
+    await flushPromises();
+    expect(landed()).toEqual(["function within() {"]);
+
+    await viewer().findAll("[data-testid=move-jump]")[1].trigger("click");
+    await flushPromises();
+    expect(landed()).toEqual(["Moved to src/a.ts:4"]);
+    expect(viewer().findAll(".cm-deletedLine.cm-moved-line")).toHaveLength(3);
+  });
+
+  it("says when moved code couldn't be found", async () => {
+    const { select, viewer } = await mountUnified({
+      moves: () => {
+        throw { kind: "worktree_missing", message: "Reopen the PR." };
+      },
+    });
 
     await select(0);
 
-    expect(viewer().find(".cm-editor").exists()).toBe(true);
-    expect(viewer().find("[data-testid=move-jump], .cm-moved-line").exists()).toBe(false);
+    expect(viewer().get("[data-testid=moves-error]").text()).toBe("Couldn't look for moved code. Reopen the PR.");
   });
 });
