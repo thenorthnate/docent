@@ -237,7 +237,7 @@ Kiro reports what a turn used in credits, not tokens or money. Token counts appe
 
 - How Docent should handle the Jira sign-in under ACP, and whether the tool allowlist then holds there as it does in chat.
 - Whether Jira ticket text makes Explain better, which needs that sign-in.
-- What `_meta.kiro.source` says for a global agent. Only `"workspace"` is recorded.
+- What `_meta.kiro.source` says for a global agent. Only `"workspace"` is recorded. Docent needs the global value, because it refuses any source it doesn't know (#142).
 
 ### Changes to the plan
 
