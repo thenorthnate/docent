@@ -343,3 +343,11 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | ACP crate | `agent-client-protocol` for the protocol, without its `process` feature: that passes Docent's whole environment on and can't set the working folder |
 | If Docent crashes or is killed by a signal | Agents aren't killed, but their input closes, which asks them to exit |
 | A child that leaves the agent's process group | Not killed by Docent. The agent has two seconds to stop it after its input closes, except when Docent is quitting |
+
+### Added while building the Claude Code lockdown (#141)
+
+| Topic | Decision |
+|---|---|
+| A mode other than the one asked for | Fails the run, before or after the prompt. Claude Code can accept `session/set_mode` and be in another mode, which the adapter only reports in a `current_mode_update` |
+| `claude-agent-acp --cli` | Not run on a PR: it starts plain `claude`, which gets none of the lockdown |
+| Repeating the hostile-repo check | An ignored test against the real adapter, with a control that has no lockdown. Not in CI, which has no Claude login |
