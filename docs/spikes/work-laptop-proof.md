@@ -103,7 +103,7 @@ _December 2026, kiro-cli 3.11.1. Answers 3b, 3c, 3d, 4, 4a, 5, 7a and 7b. Issue:
 One setup kept a hostile repo out of Kiro: **the v3 engine with `--workspace-trust untrusted`**. Docent should:
 
 - start `kiro-cli acp` on the v3 engine with `--workspace-trust untrusted`, and without `--agent` or any `--trust-*` flag, which switch it to v2
-- choose its own agent with `session/set_mode` after `session/new`, and check from the mode's `_meta.kiro.source` that it isn't the workspace's copy
+- choose its own agent with `session/set_mode` after `session/new`, and check that the mode's `_meta.kiro.source` is `"global"`, not `"workspace"`
 - pass no MCP servers in `session/new`
 - answer every shell permission request itself
 
@@ -237,7 +237,6 @@ Kiro reports what a turn used in credits, not tokens or money. Token counts appe
 
 - How Docent should handle the Jira sign-in under ACP, and whether the tool allowlist then holds there as it does in chat.
 - Whether Jira ticket text makes Explain better, which needs that sign-in.
-- What `_meta.kiro.source` says for a global agent. Only `"workspace"` is recorded. Docent needs the global value, because it refuses any source it doesn't know (#142).
 
 ### Changes to the plan
 
