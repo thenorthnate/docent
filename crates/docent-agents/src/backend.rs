@@ -66,6 +66,14 @@ pub enum LaunchError {
     Refused(String),
     #[error("The agent speaks version {0} of ACP. Docent needs version 1.")]
     Protocol(String),
+    /// It would start the agent outside its lockdown.
+    #[error(
+        "Docent can't run this agent on a PR with the argument {0}. Remove it from the profile."
+    )]
+    Arguments(String),
+    /// It isn't in the mode where it asks before it acts.
+    #[error("The agent isn't asking before it acts, so it was stopped: {0}")]
+    Mode(String),
     #[error("The agent failed: {0}")]
     Failed(String),
     #[error("The agent didn't answer within {} seconds, so it was stopped.", .0.as_secs())]
@@ -85,6 +93,8 @@ impl LaunchError {
             Self::Malformed(_) => "agent_malformed",
             Self::Refused(_) => "agent_refused",
             Self::Protocol(_) => "agent_protocol",
+            Self::Arguments(_) => "agent_arguments",
+            Self::Mode(_) => "agent_mode",
             Self::Failed(_) => "agent_failed",
             Self::TimedOut(_) => "agent_timed_out",
         }

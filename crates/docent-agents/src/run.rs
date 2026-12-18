@@ -4,25 +4,29 @@
 use std::future::ready;
 use std::path::{Path, PathBuf};
 use std::pin::pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{
     CancelNotification, ContentBlock, InitializeRequest, NewSessionRequest, PromptRequest,
-    RequestPermissionRequest, SessionNotification, SessionUpdate, StopReason, TextContent,
+    RequestPermissionRequest, SessionModeId, SessionNotification, SessionUpdate,
+    SetSessionModeRequest, StopReason, TextContent,
 };
 use agent_client_protocol::{Builder, Client, Lines, TransportFrame};
 use docent_store::NewAgentProfile;
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{FutureExt, SinkExt, StreamExt};
 use tokio::process::{ChildStdin, ChildStdout};
 use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::watch;
 use tokio_util::codec::{FramedRead, FramedWrite, LinesCodec};
 use tokio_util::sync::CancellationToken;
 
 use crate::LaunchError;
 use crate::acp::{AcpBackend, Failure, shown, supervise};
+use crate::lockdown::Lockdown;
 use crate::policy;
-use crate::profiles::runs_on_prs;
+use crate::profiles::lockdown;
 
 /// How long an agent has to stop by itself once asked to cancel, before it
 /// is killed.
@@ -60,15 +64,22 @@ impl AcpBackend {
         events: UnboundedSender<RunEvent>,
         cancel: CancellationToken,
     ) -> Result<RunEnd, LaunchError> {
-        if !runs_on_prs(&profile.command) {
-            return Err(LaunchError::Unsupported);
-        }
+        let lockdown = lockdown(&profile.command).ok_or(LaunchError::Unsupported)?;
+        lockdown.check_args(&profile.args)?;
         let worktree = worktree
             .canonicalize()
             .map_err(|err| LaunchError::Folder(err.to_string()))?;
         let mut agent = self.spawn(profile, &worktree)?;
         let (stdin, stdout, stderr) = agent.pipes()?;
-        let work = session(stdin, stdout, &worktree, prompt, events, cancel.clone());
+        let work = session(
+            stdin,
+            stdout,
+            lockdown,
+            &worktree,
+            prompt,
+            events,
+            cancel.clone(),
+        );
         // It ignored the cancel.
         let ignored = async {
             cancel.cancelled().await;
@@ -81,12 +92,13 @@ impl AcpBackend {
     }
 }
 
-/// Starts a session in `worktree`, sends `prompt`, and streams the reply to
+/// Starts a session in `worktree` under `lockdown`, sends `prompt`, and streams the reply to
 /// `events` until the agent ends its turn. Returning closes the agent's
 /// input.
 async fn session(
     stdin: ChildStdin,
     stdout: ChildStdout,
+    lockdown: Lockdown,
     worktree: &Path,
     prompt: &str,
     events: UnboundedSender<RunEvent>,
@@ -117,6 +129,11 @@ async fn session(
         Ok(input)
     });
 
+    // The mode the agent last said it is in.
+    let (reported, mut mode) = watch::channel(None::<SessionModeId>);
+    let reported = Arc::new(reported);
+    let forget = reported.clone();
+
     let worktree: PathBuf = worktree.to_path_buf();
     let asked = worktree.clone();
     let told = events.clone();
@@ -135,10 +152,16 @@ async fn session(
         )
         .on_receive_notification(
             async move |notification: SessionNotification, _| {
-                if let SessionUpdate::AgentMessageChunk(chunk) = notification.update
-                    && let ContentBlock::Text(TextContent { text, .. }) = chunk.content
-                {
-                    let _ = events.send(RunEvent::Text { text });
+                match notification.update {
+                    SessionUpdate::AgentMessageChunk(chunk) => {
+                        if let ContentBlock::Text(TextContent { text, .. }) = chunk.content {
+                            let _ = events.send(RunEvent::Text { text });
+                        }
+                    }
+                    SessionUpdate::CurrentModeUpdate(update) => {
+                        reported.send_replace(Some(update.current_mode_id));
+                    }
+                    _ => {}
                 }
                 Ok(())
             },
@@ -155,11 +178,21 @@ async fn session(
                     return Ok(Err(LaunchError::Protocol(version)));
                 }
                 // No MCP servers: Docent offers the agent none.
-                let session = agent
-                    .send_request(NewSessionRequest::new(worktree))
-                    .block_task()
-                    .await?;
-                Ok::<_, agent_client_protocol::Error>(Ok(session.session_id))
+                let open = NewSessionRequest::new(worktree).meta(lockdown.session_meta());
+                let id = agent.send_request(open).block_task().await?.session_id;
+                if let Some(wanted) = lockdown.mode() {
+                    // Which mode it started in doesn't matter.
+                    forget.send_replace(None);
+                    let set = SetSessionModeRequest::new(id.clone(), wanted);
+                    match agent.send_request(set).block_task().await {
+                        Err(err) if !disconnected(&err) => {
+                            let refusal = shown(&err.to_string());
+                            return Ok(Err(LaunchError::Mode(refusal)));
+                        }
+                        answer => answer?,
+                    };
+                }
+                Ok::<_, agent_client_protocol::Error>(Ok(id))
             };
             // Before there is a session, there is nothing to cancel in it.
             let id = tokio::select! {
@@ -169,6 +202,11 @@ async fn session(
                 },
                 () = cancel.cancelled() => return Ok(Ok(RunEnd::Cancelled)),
             };
+            // It can accept the mode and still be in another.
+            let mut left = pin!(left_mode(&mut mode, lockdown.mode()));
+            if let Some(err) = left.as_mut().now_or_never() {
+                return Ok(Err(err));
+            }
             let text = ContentBlock::Text(TextContent::new(prompt));
             let mut reply = pin!(
                 agent
@@ -176,6 +214,9 @@ async fn session(
                     .block_task()
             );
             let reply = tokio::select! {
+                // First, so a turn that ends in another mode still fails.
+                biased;
+                err = &mut left => return Ok(Err(err)),
                 reply = &mut reply => reply?,
                 () = cancel.cancelled() => {
                     agent.send_notification(CancelNotification::new(id))?;
@@ -195,14 +236,36 @@ async fn session(
     match ended {
         Ok(Ok(end)) => Ok(end),
         Ok(Err(err)) => Err(Failure::Launch(err)),
-        Err(err)
-            if agent_client_protocol::is_incoming_transport_closed(&err)
-                || agent_client_protocol::is_connection_terminated(&err) =>
-        {
-            Err(Failure::Closed)
-        }
+        Err(err) if disconnected(&err) => Err(Failure::Closed),
         Err(err) => Err(Failure::Launch(LaunchError::Failed(shown(
             &err.to_string(),
         )))),
     }
+}
+
+/// Waits until the agent says it is in a mode other than `wanted`. Never
+/// returns if it doesn't, or if any mode will do.
+async fn left_mode(
+    mode: &mut watch::Receiver<Option<SessionModeId>>,
+    wanted: Option<&str>,
+) -> LaunchError {
+    let other = |mode: &Option<SessionModeId>| {
+        let mode = mode.as_ref().map(|mode| &*mode.0);
+        wanted.is_some() && mode.is_some() && mode != wanted
+    };
+    let left = match mode.wait_for(other).await {
+        Ok(mode) => mode.as_ref().map(|mode| shown(&mode.0)),
+        Err(_) => None,
+    };
+    match left {
+        Some(mode) => LaunchError::Mode(format!("it is in {mode} mode")),
+        // The connection is gone, which ends the run by itself.
+        None => std::future::pending().await,
+    }
+}
+
+/// Whether a request failed because the agent has gone.
+fn disconnected(err: &agent_client_protocol::Error) -> bool {
+    agent_client_protocol::is_incoming_transport_closed(err)
+        || agent_client_protocol::is_connection_terminated(err)
 }

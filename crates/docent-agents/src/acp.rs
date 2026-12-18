@@ -21,7 +21,7 @@ use tokio_util::codec::{FramedRead, FramedWrite, LinesCodec};
 
 use crate::backend::{AgentBackend, AgentInfo, LaunchError};
 use crate::process::{AgentProcess, RunningAgents};
-use crate::profiles::{find_program, known_agent, runs_on_prs};
+use crate::profiles::{find_program, known_agent, lockdown};
 use crate::run::{RunEnd, RunEvent};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio_util::sync::CancellationToken;
@@ -116,7 +116,7 @@ impl AcpBackend {
     /// The profile's command, ready to start in `cwd`. The agent gets only
     /// the allowed variables, the `PATH`, and the profile's own variables.
     fn command(&self, profile: &NewAgentProfile, cwd: &Path) -> Result<Command, LaunchError> {
-        if known_agent(&profile.command).is_none() && !runs_on_prs(&profile.command) {
+        if known_agent(&profile.command).is_none() && lockdown(&profile.command).is_none() {
             return Err(LaunchError::Unsupported);
         }
         let own_path = profile.env.iter().rfind(|var| var.name == "PATH");
