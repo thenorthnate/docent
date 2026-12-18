@@ -305,15 +305,18 @@ async fn handshake(stdin: ChildStdin, stdout: ChildStdout) -> Result<Option<Agen
     match (answer, malformed.get()) {
         (Some(Ok(answer)), _) => agent_info(answer).map_err(Failure::Launch),
         (_, Some(line)) => Err(Failure::Launch(LaunchError::Malformed(line.clone()))),
-        (Some(Err(err)), None)
-            if !agent_client_protocol::is_incoming_transport_closed(&err)
-                && !agent_client_protocol::is_connection_terminated(&err) =>
-        {
+        (Some(Err(err)), None) if !disconnected(&err) => {
             let refused = LaunchError::Refused(shown(&err.to_string()));
             Err(Failure::Launch(refused))
         }
         _ => Err(Failure::Closed),
     }
+}
+
+/// Whether a request failed because the agent has gone.
+pub(crate) fn disconnected(err: &agent_client_protocol::Error) -> bool {
+    agent_client_protocol::is_incoming_transport_closed(err)
+        || agent_client_protocol::is_connection_terminated(err)
 }
 
 /// Who answered `initialize`, if it speaks the same protocol version.

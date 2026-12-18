@@ -4,7 +4,6 @@
 use std::future::ready;
 use std::path::{Path, PathBuf};
 use std::pin::pin;
-use std::sync::Arc;
 use std::time::Duration;
 
 use agent_client_protocol::schema::ProtocolVersion;
@@ -15,15 +14,14 @@ use agent_client_protocol::v1::schema::{
 };
 use agent_client_protocol::{Builder, Client, Lines, TransportFrame};
 use docent_store::NewAgentProfile;
-use futures_util::{FutureExt, SinkExt, StreamExt};
+use futures_util::{SinkExt, StreamExt};
 use tokio::process::{ChildStdin, ChildStdout};
-use tokio::sync::mpsc::UnboundedSender;
-use tokio::sync::watch;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio_util::codec::{FramedRead, FramedWrite, LinesCodec};
 use tokio_util::sync::CancellationToken;
 
 use crate::LaunchError;
-use crate::acp::{AcpBackend, Failure, shown, supervise};
+use crate::acp::{AcpBackend, Failure, disconnected, shown, supervise};
 use crate::lockdown::Lockdown;
 use crate::policy;
 use crate::profiles::lockdown;
@@ -129,10 +127,8 @@ async fn session(
         Ok(input)
     });
 
-    // The mode the agent last said it is in.
-    let (reported, mut mode) = watch::channel(None::<SessionModeId>);
-    let reported = Arc::new(reported);
-    let forget = reported.clone();
+    // Each mode the agent says it is in.
+    let (mode_reported, mut mode_reports) = unbounded_channel::<SessionModeId>();
 
     let worktree: PathBuf = worktree.to_path_buf();
     let asked = worktree.clone();
@@ -159,7 +155,7 @@ async fn session(
                         }
                     }
                     SessionUpdate::CurrentModeUpdate(update) => {
-                        reported.send_replace(Some(update.current_mode_id));
+                        let _ = mode_reported.send(update.current_mode_id);
                     }
                     _ => {}
                 }
@@ -182,7 +178,7 @@ async fn session(
                 let id = agent.send_request(open).block_task().await?.session_id;
                 if let Some(wanted) = lockdown.mode() {
                     // Which mode it started in doesn't matter.
-                    forget.send_replace(None);
+                    while mode_reports.try_recv().is_ok() {}
                     let set = SetSessionModeRequest::new(id.clone(), wanted);
                     match agent.send_request(set).block_task().await {
                         Err(err) if !disconnected(&err) => {
@@ -191,6 +187,13 @@ async fn session(
                         }
                         answer => answer?,
                     };
+                    // It can accept the mode and still be in another.
+                    let reports = std::iter::from_fn(|| mode_reports.try_recv().ok());
+                    if let Some(mode) = reports.last()
+                        && &*mode.0 != wanted
+                    {
+                        return Ok(Err(wrong_mode(&mode)));
+                    }
                 }
                 Ok::<_, agent_client_protocol::Error>(Ok(id))
             };
@@ -202,11 +205,7 @@ async fn session(
                 },
                 () = cancel.cancelled() => return Ok(Ok(RunEnd::Cancelled)),
             };
-            // It can accept the mode and still be in another.
-            let mut left = pin!(left_mode(&mut mode, lockdown.mode()));
-            if let Some(err) = left.as_mut().now_or_never() {
-                return Ok(Err(err));
-            }
+            let mut other_mode = pin!(other_mode(&mut mode_reports, lockdown.mode()));
             let text = ContentBlock::Text(TextContent::new(prompt));
             let mut reply = pin!(
                 agent
@@ -216,11 +215,16 @@ async fn session(
             let reply = tokio::select! {
                 // First, so a turn that ends in another mode still fails.
                 biased;
-                err = &mut left => return Ok(Err(err)),
+                err = &mut other_mode => return Ok(Err(err)),
                 reply = &mut reply => reply?,
                 () = cancel.cancelled() => {
                     agent.send_notification(CancelNotification::new(id))?;
-                    reply.await?
+                    // It can still act while it is stopping.
+                    tokio::select! {
+                        biased;
+                        err = &mut other_mode => return Ok(Err(err)),
+                        reply = &mut reply => reply?,
+                    }
                 }
             };
             Ok(Ok(match reply.stop_reason {
@@ -243,29 +247,21 @@ async fn session(
     }
 }
 
-/// Waits until the agent says it is in a mode other than `wanted`. Never
-/// returns if it doesn't, or if any mode will do.
-async fn left_mode(
-    mode: &mut watch::Receiver<Option<SessionModeId>>,
+/// Waits until the agent says it is in a mode other than `wanted`, however
+/// briefly. Never returns if it doesn't, or if any mode will do.
+async fn other_mode(
+    reports: &mut UnboundedReceiver<SessionModeId>,
     wanted: Option<&str>,
 ) -> LaunchError {
-    let other = |mode: &Option<SessionModeId>| {
-        let mode = mode.as_ref().map(|mode| &*mode.0);
-        wanted.is_some() && mode.is_some() && mode != wanted
-    };
-    let left = match mode.wait_for(other).await {
-        Ok(mode) => mode.as_ref().map(|mode| shown(&mode.0)),
-        Err(_) => None,
-    };
-    match left {
-        Some(mode) => LaunchError::Mode(format!("it is in {mode} mode")),
-        // The connection is gone, which ends the run by itself.
-        None => std::future::pending().await,
+    while let Some(mode) = reports.recv().await {
+        if wanted.is_some_and(|wanted| wanted != &*mode.0) {
+            return wrong_mode(&mode);
+        }
     }
+    // The connection is gone, which ends the run by itself.
+    std::future::pending().await
 }
 
-/// Whether a request failed because the agent has gone.
-fn disconnected(err: &agent_client_protocol::Error) -> bool {
-    agent_client_protocol::is_incoming_transport_closed(err)
-        || agent_client_protocol::is_connection_terminated(err)
+fn wrong_mode(mode: &SessionModeId) -> LaunchError {
+    LaunchError::Mode(format!("it is in {} mode", shown(&mode.0)))
 }

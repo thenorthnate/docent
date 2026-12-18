@@ -350,4 +350,6 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 |---|---|
 | A mode other than the one asked for | Fails the run, before or after the prompt. Claude Code can accept `session/set_mode` and be in another mode, which the adapter only reports in a `current_mode_update` |
 | `claude-agent-acp --cli` | Not run on a PR: it starts plain `claude`, which gets none of the lockdown |
+| What a repo can still affect | Possibly the model, when the profile sets `ANTHROPIC_MODEL`: the adapter reads `availableModels` and `modelOverrides` from the repo's settings itself, whatever `settingSources` says, and has no option to stop it. Found by reading adapter 0.117.1, not seen in a run. It doesn't change which tools the agent has |
+| Modes the adapter doesn't report | It only logs a change to a mode the session doesn't offer, such as `dontAsk`, so Docent can't see it. The `tools` list still holds in every mode |
 | Repeating the hostile-repo check | An ignored test against the real adapter, with a control that has no lockdown. Not in CI, which has no Claude login |

@@ -551,6 +551,53 @@ async fn changing_mode_mid_run_stops_claude_code() {
     mock.assert_gone("child").await;
 }
 
+/// Any time spent in another mode counts, even if it is back by the time
+/// Docent looks.
+#[tokio::test]
+async fn leaving_the_mode_for_a_moment_fails_the_run() {
+    let mock = Mock::new();
+
+    let ended = mock
+        .run_claude(script([
+            json!({ "reply": {} }),
+            json!("read"),
+            reports_mode("auto"),
+            reports_mode("default"),
+            end_turn("end_turn"),
+        ]))
+        .await;
+
+    assert_eq!(ended.expect_err("fails").kind(), "agent_mode");
+}
+
+/// It can still act while it is stopping.
+#[tokio::test]
+async fn changing_mode_after_a_cancel_fails_the_run() {
+    let mock = Mock::new();
+    let cancel = CancellationToken::new();
+    let cancelling = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        cancelling.cancel();
+    });
+
+    let (ended, _) = mock
+        .run_as(
+            "claude-agent-acp",
+            script([
+                json!({ "reply": {} }),
+                json!("read"),
+                json!("read"),
+                reports_mode("auto"),
+                end_turn("cancelled"),
+            ]),
+            cancel,
+        )
+        .await;
+
+    assert_eq!(ended.expect_err("fails").kind(), "agent_mode");
+}
+
 /// `--cli` makes the adapter run plain `claude`, which takes none of the
 /// lockdown and loads the repo's settings.
 #[tokio::test]
