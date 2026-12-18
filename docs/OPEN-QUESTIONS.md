@@ -353,3 +353,12 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | What a repo can still affect | Possibly the model, when the profile sets `ANTHROPIC_MODEL`: the adapter reads `availableModels` and `modelOverrides` from the repo's settings itself, whatever `settingSources` says, and has no option to stop it. Found by reading adapter 0.117.1, not seen in a run. It doesn't change which tools the agent has |
 | Modes the adapter doesn't report | It only logs a change to a mode the session doesn't offer, such as `dontAsk`, so Docent can't see it. The `tools` list still holds in every mode |
 | Repeating the hostile-repo check | An ignored test against the real adapter, with a control that has no lockdown. Not in CI, which has no Claude login |
+
+### Added while assigning agent profiles (#137)
+
+| Topic | Decision |
+|---|---|
+| Where profiles are assigned | On each account's and repo's own row in Settings. A repo's default names its account's profile, so what it will use is visible |
+| Deleting a profile in use | The database clears its assignments with it, so a new profile that gets the same id inherits nothing. The warning also names unwatched repos, which lose theirs too |
+| Unwatching a repo | Keeps its own profile, like its binding, but it uses none until it's watched again |
+| Connecting an account again, even as another login | Keeps its profile: there is one account per host |
