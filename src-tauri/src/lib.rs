@@ -1,3 +1,4 @@
+mod agent_run;
 mod bind;
 mod changed_files;
 mod clone;
@@ -42,7 +43,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tokio::sync::OnceCell;
-use worktrees::{InUse, Worktrees};
+use worktrees::{Busy, InUse, Worktrees};
 
 /// Process-wide state. Tokens live only in `accounts`, in memory.
 ///
@@ -56,6 +57,8 @@ struct AppState {
     /// Set once the remembered hosts have been reconnected (or have failed).
     restored: OnceCell<()>,
     worktrees_in_use: InUse,
+    /// The worktrees with an agent running in them.
+    worktrees_busy: Busy,
     /// Each open PR's moved blocks, by base and head.
     moves: moves::MovesCache,
     /// Stopped when the app quits.
@@ -473,6 +476,7 @@ async fn worktrees(
     })?;
     Ok(Worktrees {
         in_use: state.worktrees_in_use.clone(),
+        busy: state.worktrees_busy.clone(),
         store: store.clone(),
         git: state.git().await,
         root: data.join("worktrees"),

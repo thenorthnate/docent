@@ -16,12 +16,15 @@ use agent_client_protocol::{Builder, Client, Lines, TransportFrame, UntypedMessa
 use docent_store::NewAgentProfile;
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncRead, AsyncReadExt};
-use tokio::process::{ChildStdin, ChildStdout, Command};
+use tokio::process::{ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio_util::codec::{FramedRead, FramedWrite, LinesCodec};
 
 use crate::backend::{AgentBackend, AgentInfo, LaunchError};
-use crate::process::RunningAgents;
-use crate::profiles::{find_program, known_agent};
+use crate::process::{AgentProcess, RunningAgents};
+use crate::profiles::{find_program, known_agent, runs_on_prs};
+use crate::run::{RunEnd, RunEvent};
+use tokio::sync::mpsc::UnboundedSender;
+use tokio_util::sync::CancellationToken;
 
 /// Parent variables passed on to agents, so they find the user's login and
 /// settings. Anything else, forge tokens included, is dropped: a list of
@@ -113,7 +116,7 @@ impl AcpBackend {
     /// The profile's command, ready to start in `cwd`. The agent gets only
     /// the allowed variables, the `PATH`, and the profile's own variables.
     fn command(&self, profile: &NewAgentProfile, cwd: &Path) -> Result<Command, LaunchError> {
-        if known_agent(&profile.command).is_none() {
+        if known_agent(&profile.command).is_none() && !runs_on_prs(&profile.command) {
             return Err(LaunchError::Unsupported);
         }
         let own_path = profile.env.iter().rfind(|var| var.name == "PATH");
@@ -142,39 +145,71 @@ impl AcpBackend {
         Ok(command)
     }
 
+    /// Starts the profile's agent in `cwd`.
+    pub(crate) fn spawn(
+        &self,
+        profile: &NewAgentProfile,
+        cwd: &Path,
+    ) -> Result<AgentProcess, LaunchError> {
+        self.running.spawn(&mut self.command(profile, cwd)?)
+    }
+
     async fn launch(&self, profile: &NewAgentProfile) -> Result<Option<AgentInfo>, LaunchError> {
         let folder = empty_folder(&self.scratch_root)?;
-        let mut agent = self
-            .running
-            .spawn(&mut self.command(profile, folder.path())?)?;
+        let mut agent = self.spawn(profile, folder.path())?;
         let (stdin, stdout, stderr) = agent.pipes()?;
-        let printed = Tail::of(stderr);
-
-        let answer = tokio::select! {
-            answer = handshake(stdin, stdout) => answer,
-            // It may have answered first. A child can hold its output open.
-            () = async {
-                agent.exited().await;
-                tokio::time::sleep(DRAIN_LIMIT).await;
-            } => Err(Failure::Closed),
-            () = tokio::time::sleep(self.time_limit) => {
-                Err(Failure::Launch(LaunchError::TimedOut(self.time_limit)))
-            }
+        let limit = self.time_limit;
+        let timed_out = async move {
+            tokio::time::sleep(limit).await;
+            Err(Failure::Launch(LaunchError::TimedOut(limit)))
         };
-        // Its input is closed now, which asks it to exit.
-        let by_itself = tokio::time::timeout(EXIT_LIMIT, agent.exited()).await;
-        let status = agent.stop().await;
-        match answer {
-            Ok(info) => Ok(info),
-            Err(Failure::Launch(err)) => Err(err),
-            Err(Failure::Closed) => Err(LaunchError::Exited {
+        supervise(agent, stderr, handshake(stdin, stdout), timed_out, || None).await
+    }
+}
+
+/// Why an agent's work gave no answer.
+pub(crate) enum Failure {
+    /// The agent closed its output. Its process says why.
+    Closed,
+    Launch(LaunchError),
+}
+
+/// Waits for `work`, until the agent exits or `give_up` ends first, then
+/// stops the agent and says how it went. `work` returning closes the
+/// agent's input, which asks it to exit; it is killed if it doesn't. An
+/// agent that closed its output fails, unless `closed` gives an answer.
+pub(crate) async fn supervise<T>(
+    agent: AgentProcess,
+    stderr: ChildStderr,
+    work: impl Future<Output = Result<T, Failure>>,
+    give_up: impl Future<Output = Result<T, Failure>>,
+    closed: impl FnOnce() -> Option<T>,
+) -> Result<T, LaunchError> {
+    let printed = Tail::of(stderr);
+    let answer = tokio::select! {
+        answer = work => answer,
+        // It may have answered first. A child can hold its output open.
+        () = async {
+            agent.exited().await;
+            tokio::time::sleep(DRAIN_LIMIT).await;
+        } => Err(Failure::Closed),
+        answer = give_up => answer,
+    };
+    let by_itself = tokio::time::timeout(EXIT_LIMIT, agent.exited()).await;
+    let status = agent.stop().await;
+    match answer {
+        Ok(answer) => Ok(answer),
+        Err(Failure::Launch(err)) => Err(err),
+        Err(Failure::Closed) => match closed() {
+            Some(answer) => Ok(answer),
+            None => Err(LaunchError::Exited {
                 how: match (by_itself, status) {
                     (Ok(()), Ok(status)) => status.to_string(),
                     _ => "it closed its output".to_string(),
                 },
                 stderr: shown(&printed.finish().await),
             }),
-        }
+        },
     }
 }
 
@@ -190,13 +225,24 @@ impl AgentBackend for AcpBackend {
         }
         result
     }
-}
 
-/// Why a handshake gave no answer.
-enum Failure {
-    /// The agent closed its output. Its process says why.
-    Closed,
-    Launch(LaunchError),
+    async fn run(
+        &self,
+        profile: &NewAgentProfile,
+        worktree: &Path,
+        prompt: &str,
+        events: UnboundedSender<RunEvent>,
+        cancel: CancellationToken,
+    ) -> Result<RunEnd, LaunchError> {
+        let result = self
+            .run_session(profile, worktree, prompt, events, cancel)
+            .await;
+        if let Err(err) = &result {
+            // Not the prompt or the reply, which may hold secrets.
+            eprintln!("A run of {} failed: {}", profile.command, err.kind());
+        }
+        result
+    }
 }
 
 /// Connects to a started agent and asks who it is. Returning closes the
@@ -302,7 +348,7 @@ fn empty_folder(root: &Path) -> Result<tempfile::TempDir, LaunchError> {
 }
 
 /// Text from an agent, on one line and cut to a length that can be shown.
-fn shown(text: &str) -> String {
+pub(crate) fn shown(text: &str) -> String {
     let text = text.trim();
     let mut shown: String = text
         .chars()

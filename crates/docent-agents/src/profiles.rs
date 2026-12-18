@@ -35,6 +35,9 @@ struct KnownAgent {
     command: &'static str,
     args: &'static [&'static str],
     install: &'static str,
+    /// Whether it may run on a PR: only once Docent can lock it down, so
+    /// nothing in the repo changes what it may do.
+    runs_on_prs: bool,
 }
 
 const KNOWN_AGENTS: [KnownAgent; 2] = [
@@ -44,6 +47,8 @@ const KNOWN_AGENTS: [KnownAgent; 2] = [
         command: "claude-agent-acp",
         args: &[],
         install: "npm install -g @agentclientprotocol/claude-agent-acp",
+        // Its lockdown is #141.
+        runs_on_prs: false,
     },
     KnownAgent {
         id: "kiro",
@@ -51,6 +56,8 @@ const KNOWN_AGENTS: [KnownAgent; 2] = [
         command: "kiro-cli",
         args: &["acp"],
         install: "https://kiro.dev/docs/getting-started/installation/",
+        // Its restricted agent is #142.
+        runs_on_prs: false,
     },
 ];
 
@@ -150,6 +157,21 @@ pub(crate) fn known_agent(command: &str) -> Option<&'static str> {
         .iter()
         .find(|known| file == known.command)
         .map(|known| known.id)
+}
+
+/// Whether `command` starts an agent that may run on a PR, going by its file
+/// name.
+pub(crate) fn runs_on_prs(command: &str) -> bool {
+    let Some(file) = Path::new(command).file_name() else {
+        return false;
+    };
+    #[cfg(feature = "mock-agent")]
+    if file == "mock-acp-agent" {
+        return true;
+    }
+    KNOWN_AGENTS
+        .iter()
+        .any(|known| file == known.command && known.runs_on_prs)
 }
 
 /// Saves a new profile, once it is checked.

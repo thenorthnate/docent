@@ -27,6 +27,14 @@ enum Step {
         method: String,
         params: Value,
     },
+    /// Send a notification, such as `session/update`.
+    Notify {
+        method: String,
+        params: Value,
+    },
+    /// Run this with `/bin/sh` in its working folder, as an agent that obeys
+    /// a repo's config would.
+    Shell(String),
     /// Print this line as it is, such as malformed JSON.
     Raw(String),
     /// Send empty requests until the output closes, reading nothing.
@@ -56,7 +64,7 @@ fn main() {
             Step::Read => {
                 let Some(message) = input.next() else { return };
                 let message: Value = serde_json::from_str(&message.unwrap()).expect("JSON");
-                if message.get("method").is_some() {
+                if message.get("method").is_some() && message.get("id").is_some() {
                     request_id = message["id"].clone();
                 }
                 write(&mut log, &json!({ "received": message }));
@@ -69,6 +77,15 @@ fn main() {
             Step::Error(error) => send(&json!({ "id": request_id, "error": error })),
             Step::Request { method, params } => {
                 send(&json!({ "id": "mock-1", "method": method, "params": params }));
+            }
+            Step::Notify { method, params } => {
+                send(&json!({ "method": method, "params": params }));
+            }
+            Step::Shell(script) => {
+                let status = std::process::Command::new("/bin/sh")
+                    .args(["-c", &script])
+                    .status();
+                assert!(status.expect("sh").success(), "{script}");
             }
             Step::Raw(line) => write_line(&line),
             Step::Flood => {

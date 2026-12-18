@@ -4,10 +4,14 @@
 
 mod acp;
 mod backend;
+mod policy;
 mod process;
 pub mod profiles;
+mod run;
 
 pub use acp::AcpBackend;
 pub use backend::{AgentBackend, AgentInfo, LaunchError};
 pub use process::RunningAgents;
 pub use profiles::ProfileError;
+pub use run::{RunEnd, RunEvent};
+pub use tokio_util::sync::CancellationToken;
