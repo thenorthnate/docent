@@ -211,7 +211,7 @@ How Kiro asks for the sign-in:
 
 ### Usage shapes (7b)
 
-Kiro reports credits, not tokens or money. Neither engine sends `usage_update`, and the `session/prompt` result is `{"stopReason": "end_turn"}` on both.
+Kiro reports what a turn used in credits, not tokens or money. Token counts appear only in v3's breakdown of the context. Neither engine sends `usage_update`, and the `session/prompt` result is `{"stopReason": "end_turn"}` on both.
 
 **v2** sends `_kiro.dev/metadata` at the end of a turn. Its `_meta` blocks carry no usage.
 
