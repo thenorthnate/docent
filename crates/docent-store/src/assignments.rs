@@ -9,6 +9,15 @@ pub struct AccountProfile {
     pub profile_id: ProfileId,
 }
 
+/// What uses a profile directly.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct ProfileUses {
+    /// Their hosts, since there is one account per host.
+    pub accounts: Vec<String>,
+    /// As `host:owner/name`.
+    pub repos: Vec<String>,
+}
+
 impl Store {
     /// The profile a watched repo uses: its own, then its account's. `None`
     /// means no agent runs until the user chooses one. There is no global
@@ -36,6 +45,28 @@ impl Store {
         .fetch_all(&self.pool)
         .await?;
         Ok(assigned)
+    }
+
+    /// The accounts and repos that deleting a profile would leave without it.
+    /// That includes unwatched repos, which keep theirs.
+    pub async fn profile_uses(&self, id: ProfileId) -> Result<ProfileUses, StoreError> {
+        let accounts = sqlx::query_scalar(
+            "SELECT accounts.host \
+             FROM account_profiles JOIN accounts ON accounts.id = account_profiles.account_id \
+             WHERE account_profiles.profile_id = ?1 ORDER BY accounts.host",
+        )
+        .bind(id)
+        .fetch_all(&self.pool)
+        .await?;
+        let repos = sqlx::query_scalar(
+            "SELECT accounts.host || ':' || repos.owner || '/' || repos.name \
+             FROM repos JOIN accounts ON accounts.id = repos.account_id \
+             WHERE repos.profile_id = ?1 ORDER BY accounts.host, repos.owner, repos.name",
+        )
+        .bind(id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(ProfileUses { accounts, repos })
     }
 
     /// Chooses the profile for the account on `host`, or `None` for no

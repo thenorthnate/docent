@@ -13,7 +13,7 @@ mod trust;
 
 use std::path::Path;
 
-pub use assignments::AccountProfile;
+pub use assignments::{AccountProfile, ProfileUses};
 pub use drafts::{Draft, DraftId, NewDraft};
 pub use profiles::{AgentProfile, EnvVar, NewAgentProfile, ProfileId};
 pub use reanchor::{Anchor, LineChange, Side, reanchor};

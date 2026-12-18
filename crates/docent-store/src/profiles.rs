@@ -87,7 +87,8 @@ impl Store {
         Ok(())
     }
 
-    /// Deletes a profile. One that is already gone is left alone.
+    /// Deletes a profile, and clears it from the accounts and repos that use
+    /// it ([`Store::profile_uses`] says which). One that is already gone is left alone.
     pub async fn delete_agent_profile(&self, id: ProfileId) -> Result<(), StoreError> {
         sqlx::query("DELETE FROM agent_profiles WHERE id = ?1")
             .bind(id)
