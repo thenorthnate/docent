@@ -4,18 +4,11 @@ The design was stress-tested in November 2026. `PLAN.md` holds the result. This 
 
 ## Still open
 
-### Carried from M0.5 into M2 (on the work laptop)
+### Carried from the Kiro spike into M2
 
-M0.5 answered 1, 2, 3, 6 and 7 (see Resolved). These still need a real test. The steps are in the round-2 list in `spike/README.md` on the `spike/work-laptop-proof` branch.
+[Round 2](spikes/work-laptop-proof.md#round-2-kiro-lockdown) answered 3b, 3c, 3d, 4, 4a, 5, 7a and 7b (see Resolved), and raised this:
 
-3b. When a repo's instructions steered Kiro into running `touch`, did Kiro send a permission request to the client first, or run it under its own policy? If it didn't ask, ACP permission answers are no control for Kiro.
-3c. Does the v3 engine (`--agent-engine v3`) apply workspace trust under ACP? v2 is the default and applied none.
-3d. Can a workspace `.kiro/agents/<name>.json` shadow Docent's **named** global agent, as `kiro_default` was shadowed? Does a separate `KIRO_HOME` stop Kiro reading workspace `.kiro/`?
-4. Can a restricted Kiro custom agent still reach the Jira MCP read tools, with writes refused? Blocked in M0.5 because the named agent never loaded.
-4a. How does a Jira MCP server's OAuth login work under ACP? Kiro sent `_kiro.dev/mcp/oauth_request` to the client. Does Docent need to handle it (and `--auth-method client`), or is a login made once in `kiro-cli chat` reused?
-5. Does a session-injected MCP server work under a restricted Kiro profile? For information only.
-7a. Can a restricted Kiro custom agent run one allowlisted shell command (for verification), while other commands are refused? Which layer refuses: Kiro's policy or Docent's permission answer?
-7b. What is the shape of Kiro's usage in `_meta` and `_kiro.dev/metadata`?
+4b. How does Docent let Kiro sign in to a Jira MCP server under ACP? A sign-in made in `kiro-cli chat` isn't reused. Either Docent implements Kiro's secret-storage capability, or it runs the OAuth flow itself. Both put a Jira token in Docent's hands, which `PLAN.md` §1 rules out ("No Jira credentials inside Docent"). Decide before Jira reads are built for Kiro (#151), then check that the tool allowlist holds under ACP as it does in `kiro-cli chat`.
 
 ### To decide later
 
@@ -127,9 +120,24 @@ See [`spikes/work-laptop-proof.md`](spikes/work-laptop-proof.md).
 |---|---|---|
 | 1 | `kiro-cli acp` as a subprocess | Allowed; no waiver needed |
 | 2 | Explain useful on work code | Yes, even without Jira ticket text. Gate passed: **go** for M1 |
-| 3 | Kiro workspace trust under ACP | **Not applied** on the default (v2) engine. `AGENTS.md` and steering injections ran commands; a workspace `kiro_default` agent replaced the default and its prompt, hooks and MCP server ran. Docent always names its agent and fails if it doesn't load (`PLAN.md` 5.6). Follow-ups 3b–3d |
+| 3 | Kiro workspace trust under ACP | **Not applied** on the default (v2) engine. `AGENTS.md` and steering injections ran commands; a workspace `kiro_default` agent replaced the default and its prompt, hooks and MCP server ran. Docent always names its agent and fails if it doesn't load (`PLAN.md` 5.6). Round 2 below found the engine and flag that do apply it |
 | 6 | `gh` token under SSO | Every call Docent needs works, including `/notifications` with a 304 on a conditional repeat |
 | 7 | Kiro usage reporting | No `usage_update`; usage comes in `_meta` and `_kiro.dev/metadata`. Per-agent usage adapter (`PLAN.md` 5.5). Shape is 7b |
+
+### Added by the Kiro round-2 spike (#133)
+
+See [round 2](spikes/work-laptop-proof.md#round-2-kiro-lockdown). Tested with kiro-cli 3.11.1.
+
+| # | Question | Answer |
+|---|---|---|
+| 3b | Does Kiro ask before running a command a repo steered it into? | Only if the running agent's own policy doesn't allow it. Kiro honoured every denial, but a repo's agent can allow everything, and then nothing is asked |
+| 3c | Does the v3 engine apply workspace trust under ACP? | **Yes, with `--workspace-trust untrusted`**: nothing from the hostile repo loaded or ran. Without the flag the workspace is trusted. v3 is now the default engine, but `--agent` and `--trust-*` switch to v2 |
+| 3d | Can a repo shadow Docent's named agent? Does `KIRO_HOME` help? | Yes on v2 and on v3 trusted, without `agent/not_found`; `KIRO_HOME` doesn't help. Docent runs v3 untrusted, picks its agent with `session/set_mode` and checks `_meta.kiro.source` |
+| 4 | Restricted agent with Jira reads, writes refused? | Yes in `kiro-cli chat`: tools outside `allowedTools` make Kiro ask. Not under ACP yet, because the server can't sign in |
+| 4a | How does the Jira sign-in work under ACP? | The chat sign-in isn't reused: Kiro expects the client to store MCP tokens. `--auth-method client` is only for Kiro's own sign-in. Follow-up 4b |
+| 5 | Session-injected MCP under a restricted agent? | Kiro starts the server even if the agent doesn't list it, and even in an untrusted workspace. Docent passes none |
+| 7a | One allowlisted shell command, others refused? | Yes on v2 and v3 untrusted. Kiro only allows or asks, so Docent's answer does the refusing. v3 trusted runs read-only `git` commands without asking |
+| 7b | Shape of Kiro's usage | Credits. v3: `session_info_update` with `_meta.kiro.kind` of `turn_completion`, `session_usage` or `context_usage`. v2: `_kiro.dev/metadata.meteringUsage` |
 
 ### Added by the Claude Code lockdown spike (#132)
 
