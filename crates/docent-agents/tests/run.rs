@@ -534,18 +534,17 @@ async fn accepting_the_mode_but_being_in_another_fails_the_run_before_the_prompt
 async fn changing_mode_mid_run_stops_claude_code() {
     let mock = Mock::new();
 
-    let ended = mock
-        .run_claude(script([
-            json!({ "reply": {} }),
-            json!("read"),
-            says("Half"),
-            reports_mode("auto"),
-            json!("child"),
-            json!("hang"),
-        ]))
-        .await;
+    let run = mock.run_claude(script([
+        json!({ "reply": {} }),
+        json!("read"),
+        says("Half"),
+        reports_mode("auto"),
+        json!("child"),
+        json!("hang"),
+    ]));
+    let ended = tokio::time::timeout(Duration::from_secs(20), run).await;
 
-    let err = ended.expect_err("fails");
+    let err = ended.expect("stops by itself").expect_err("fails");
     assert_eq!(err.kind(), "agent_mode");
     assert!(err.to_string().contains("auto"), "{err}");
     mock.assert_gone("pid").await;
@@ -557,7 +556,7 @@ async fn changing_mode_mid_run_stops_claude_code() {
 #[tokio::test]
 async fn claude_code_is_not_started_as_a_plain_cli() {
     let mock = Mock::new();
-    let mut profile = mock.profile("claude-agent-acp", &script([end_turn("end_turn")]));
+    let mut profile = mock.profile("claude-agent-acp", &json!([{ "exit": 0 }]));
     profile.args.push("--cli".into());
     let path: OsString = mock.folder("bin").into();
     let backend = AcpBackend::with_env(path, mock.running.clone(), []);
