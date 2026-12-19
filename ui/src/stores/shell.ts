@@ -10,8 +10,11 @@ export const DRAWER_WIDTH_KEY = "docent.drawer.width";
 /** Where the review page's right-hand panel being open lives in `localStorage`. */
 export const REVIEW_PANEL_KEY = "docent.review.panelOpen";
 
-/** The drawer's width in pixels. It also never takes more than half the window, unless that is under `min`. */
-export const DRAWER_WIDTH = { min: 160, initial: 256, max: 640 };
+/**
+ * The drawer's width in pixels. Narrower than `min`, the line counts leave no room for file names.
+ * It also never takes more than half the window, unless that is under `min`.
+ */
+export const DRAWER_WIDTH = { min: 200, initial: 256, max: 640 };
 
 function savedDrawerWidth() {
   const width = Number(stored(DRAWER_WIDTH_KEY) || NaN);

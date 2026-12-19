@@ -163,7 +163,7 @@ describe("Drawer width", () => {
     const { wrapper } = await mountApp("/review");
 
     await drag(wrapper, 0);
-    expect(drawerWidth(wrapper)).toBe("160px");
+    expect(drawerWidth(wrapper)).toBe("200px");
     await drag(wrapper, 1900);
     expect(drawerWidth(wrapper)).toBe("640px");
   });
@@ -223,7 +223,7 @@ describe("Drawer width", () => {
     expect(edge(wrapper).attributes()).toMatchObject({
       tabindex: "0",
       "aria-valuenow": "256",
-      "aria-valuemin": "160",
+      "aria-valuemin": "200",
       "aria-valuemax": "500",
     });
 
