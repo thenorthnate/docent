@@ -145,6 +145,15 @@ impl AcpBackend {
         Ok(command)
     }
 
+    /// What the profile's agent will have as variable `name`, other than
+    /// `PATH`.
+    pub(crate) fn variable(&self, profile: &NewAgentProfile, name: &str) -> Option<PathBuf> {
+        let own = profile.env.iter().rfind(|var| var.name == name);
+        let inherited = || self.env.iter().rfind(|(key, _)| key == name);
+        own.map(|var| PathBuf::from(&var.value))
+            .or_else(|| inherited().map(|(_, value)| PathBuf::from(value)))
+    }
+
     /// Starts the profile's agent in `cwd`.
     pub(crate) fn spawn(
         &self,

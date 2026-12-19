@@ -67,7 +67,11 @@ impl AcpBackend {
         let worktree = worktree
             .canonicalize()
             .map_err(|err| LaunchError::Folder(err.to_string()))?;
-        let mut agent = self.spawn(profile, &worktree)?;
+        lockdown.install(|name| self.variable(profile, name))?;
+        let mut profile = profile.clone();
+        let args = lockdown.args().iter().map(ToString::to_string);
+        profile.args.extend(args);
+        let mut agent = self.spawn(&profile, &worktree)?;
         let (stdin, stdout, stderr) = agent.pipes()?;
         let work = session(
             stdin,
@@ -137,7 +141,7 @@ async fn session(
     let connection = Builder::new(Client)
         .on_receive_request(
             async move |request: RequestPermissionRequest, responder, _| {
-                let (response, allowed) = policy::answer(&request, &asked);
+                let (response, allowed) = policy::answer(&request, &asked, lockdown.may_allow());
                 let fields = &request.tool_call.fields;
                 let tool = fields.title.as_ref().or(fields.name.as_ref());
                 let tool = tool.map_or_else(|| "a tool".to_string(), |tool| shown(tool));
@@ -175,7 +179,11 @@ async fn session(
                 }
                 // No MCP servers: Docent offers the agent none.
                 let open = NewSessionRequest::new(worktree).meta(lockdown.session_meta());
-                let id = agent.send_request(open).block_task().await?.session_id;
+                let opened = agent.send_request(open).block_task().await?;
+                if let Err(err) = lockdown.check_modes(opened.modes.as_ref()) {
+                    return Ok(Err(err));
+                }
+                let id = opened.session_id;
                 if let Some(wanted) = lockdown.mode() {
                     // Which mode it started in doesn't matter.
                     while mode_reports.try_recv().is_ok() {}
