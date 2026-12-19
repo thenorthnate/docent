@@ -8,7 +8,7 @@ use std::time::Duration;
 use docent_agents::{
     AcpBackend, AgentBackend, CancellationToken, LaunchError, RunEnd, RunEvent, RunningAgents,
 };
-use docent_store::NewAgentProfile;
+use docent_store::{EnvVar, NewAgentProfile};
 use rustix::process::{Pid, test_kill_process};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -71,17 +71,22 @@ impl Mock {
         script: Value,
         cancel: CancellationToken,
     ) -> (Result<RunEnd, LaunchError>, Vec<RunEvent>) {
+        self.run_profile(&self.profile(command, &script), cancel)
+            .await
+    }
+
+    async fn run_profile(
+        &self,
+        profile: &NewAgentProfile,
+        cancel: CancellationToken,
+    ) -> (Result<RunEnd, LaunchError>, Vec<RunEvent>) {
         let path: OsString = self.folder("bin").into();
         let backend = AcpBackend::with_env(path, self.running.clone(), []);
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let profile = self.profile(command, &script);
         let ended = backend
-            .run(&profile, &self.worktree(), "Explain this.", tx, cancel)
+            .run(profile, &self.worktree(), "Explain this.", tx, cancel)
             .await;
-        let mut events = vec![];
-        while let Ok(event) = rx.try_recv() {
-            events.push(event);
-        }
+        let events = std::iter::from_fn(|| rx.try_recv().ok()).collect();
         (ended, events)
     }
 
@@ -115,6 +120,17 @@ impl Mock {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         panic!("the mock never logged {key}");
+    }
+
+    /// Cancels once the mock has received `method`, however slowly it starts.
+    async fn cancel_once_sent(&self, method: &str, cancel: &CancellationToken) {
+        for _ in 0..3000 {
+            if self.received().iter().any(|m| m["method"] == method) {
+                return cancel.cancel();
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the mock never received {method}");
     }
 
     async fn assert_gone(&self, key: &str) {
@@ -265,46 +281,35 @@ async fn reading_the_worktree_is_allowed_and_anything_else_refused() {
     );
 }
 
-/// They can't run on a PR until Docent can lock them down.
+/// It can't run on a PR until Docent can lock it down.
 #[tokio::test]
 async fn an_agent_without_a_lockdown_is_not_started() {
-    for command in ["kiro-cli", "gemini"] {
-        let mock = Mock::new();
+    let mock = Mock::new();
 
-        let (ended, _) = mock
-            .run_as(
-                command,
-                script([end_turn("end_turn")]),
-                CancellationToken::new(),
-            )
-            .await;
+    let (ended, _) = mock
+        .run_as(
+            "gemini",
+            script([end_turn("end_turn")]),
+            CancellationToken::new(),
+        )
+        .await;
 
-        assert!(
-            matches!(ended, Err(LaunchError::Unsupported)),
-            "{command}: {ended:?}"
-        );
-        assert!(mock.log().is_empty(), "{command} never started");
-    }
+    assert!(matches!(ended, Err(LaunchError::Unsupported)), "{ended:?}");
+    assert!(mock.log().is_empty(), "never started");
 }
 
 #[tokio::test]
 async fn cancelling_asks_the_agent_to_stop() {
     let mock = Mock::new();
     let cancel = CancellationToken::new();
-    let cancelling = cancel.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        cancelling.cancel();
-    });
 
     // Waits for the cancel before it ends its turn.
-    let (ended, _) = mock
-        .run_as(
-            "mock-acp-agent",
-            script([json!("read"), end_turn("cancelled")]),
-            cancel,
-        )
-        .await;
+    let run = mock.run_as(
+        "mock-acp-agent",
+        script([json!("read"), end_turn("cancelled")]),
+        cancel.clone(),
+    );
+    let ((ended, _), ()) = tokio::join!(run, mock.cancel_once_sent("session/prompt", &cancel));
 
     assert_eq!(ended.expect("stops"), RunEnd::Cancelled);
     let received = mock.received();
@@ -316,19 +321,13 @@ async fn cancelling_asks_the_agent_to_stop() {
 async fn an_agent_that_ignores_the_cancel_is_killed_with_its_child() {
     let mock = Mock::new();
     let cancel = CancellationToken::new();
-    let cancelling = cancel.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        cancelling.cancel();
-    });
 
-    let (ended, _) = mock
-        .run_as(
-            "mock-acp-agent",
-            script([json!("child"), json!("hang")]),
-            cancel,
-        )
-        .await;
+    let run = mock.run_as(
+        "mock-acp-agent",
+        script([json!("child"), json!("hang")]),
+        cancel.clone(),
+    );
+    let ((ended, _), ()) = tokio::join!(run, mock.cancel_once_sent("session/prompt", &cancel));
 
     assert_eq!(ended.expect("stops"), RunEnd::Cancelled);
     mock.assert_gone("pid").await;
@@ -371,17 +370,15 @@ async fn an_agent_that_refuses_the_session_is_quoted() {
 async fn cancelling_before_the_prompt_ends_the_run_at_once() {
     let mock = Mock::new();
     let cancel = CancellationToken::new();
-    let cancelling = cancel.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        cancelling.cancel();
-    });
     let started = std::time::Instant::now();
 
     // Never answers `initialize`.
-    let (ended, _) = mock
-        .run_as("mock-acp-agent", json!(["read", "child", "hang"]), cancel)
-        .await;
+    let run = mock.run_as(
+        "mock-acp-agent",
+        json!(["read", "child", "hang"]),
+        cancel.clone(),
+    );
+    let ((ended, _), ()) = tokio::join!(run, mock.cancel_once_sent("initialize", &cancel));
 
     assert_eq!(ended.expect("stops"), RunEnd::Cancelled);
     assert!(
@@ -575,25 +572,19 @@ async fn leaving_the_mode_for_a_moment_fails_the_run() {
 async fn changing_mode_after_a_cancel_fails_the_run() {
     let mock = Mock::new();
     let cancel = CancellationToken::new();
-    let cancelling = cancel.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        cancelling.cancel();
-    });
 
-    let (ended, _) = mock
-        .run_as(
-            "claude-agent-acp",
-            script([
-                json!({ "reply": {} }),
-                json!("read"),
-                json!("read"),
-                reports_mode("auto"),
-                end_turn("cancelled"),
-            ]),
-            cancel,
-        )
-        .await;
+    let run = mock.run_as(
+        "claude-agent-acp",
+        script([
+            json!({ "reply": {} }),
+            json!("read"),
+            json!("read"),
+            reports_mode("auto"),
+            end_turn("cancelled"),
+        ]),
+        cancel.clone(),
+    );
+    let ((ended, _), ()) = tokio::join!(run, mock.cancel_once_sent("session/prompt", &cancel));
 
     assert_eq!(ended.expect_err("fails").kind(), "agent_mode");
 }
@@ -620,5 +611,313 @@ async fn claude_code_is_not_started_as_a_plain_cli() {
         .await;
 
     assert_eq!(ended.expect_err("refused").kind(), "agent_arguments");
+    assert!(mock.log().is_empty(), "never started");
+}
+
+/// Docent's Kiro agent, as Kiro lists it when it loaded from the user's own
+/// agents.
+fn docents_agent() -> Value {
+    kiro_mode(
+        "docent-restricted",
+        json!({ "kiro": { "source": "global" } }),
+    )
+}
+
+fn kiro_mode(id: &str, meta: Value) -> Value {
+    json!({ "id": id, "name": id, "_meta": meta })
+}
+
+/// Kiro answering `session/new` with these agents, then following `rest`.
+fn kiro_offers(modes: &[Value], rest: impl IntoIterator<Item = Value>) -> Value {
+    let mut steps = vec![
+        json!("read"),
+        json!({ "reply": { "protocolVersion": 1 } }),
+        json!("read"),
+        json!({ "reply": { "sessionId": "s1", "modes": {
+            "currentModeId": "kiro_default",
+            "availableModes": modes,
+        } } }),
+        json!("read"),
+    ];
+    steps.extend(rest);
+    Value::Array(steps)
+}
+
+/// Accepts the mode, then answers the prompt after doing `turn`.
+fn kiro_runs(turn: impl IntoIterator<Item = Value>) -> Value {
+    let mut rest = vec![json!({ "reply": {} }), json!("read")];
+    rest.extend(turn);
+    rest.push(end_turn("end_turn"));
+    kiro_offers(&[docents_agent()], rest)
+}
+
+impl Mock {
+    /// A Kiro profile whose home is a folder of the test's own.
+    fn kiro(&self, script: &Value) -> NewAgentProfile {
+        let mut profile = self.profile("kiro-cli", script);
+        let home = self.dir.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        set(&mut profile, "HOME", home.to_str().unwrap());
+        profile
+    }
+
+    async fn run_kiro(&self, script: Value) -> Result<RunEnd, LaunchError> {
+        self.run_kiro_as(&self.kiro(&script)).await.0
+    }
+
+    async fn run_kiro_as(
+        &self,
+        profile: &NewAgentProfile,
+    ) -> (Result<RunEnd, LaunchError>, Vec<RunEvent>) {
+        self.run_profile(profile, CancellationToken::new()).await
+    }
+
+    fn installed(&self, file: &str) -> Value {
+        let text = std::fs::read_to_string(self.dir.path().join(file)).expect("installed");
+        serde_json::from_str(&text).unwrap()
+    }
+}
+
+fn set(profile: &mut NewAgentProfile, name: &str, value: &str) {
+    profile.env.push(EnvVar {
+        name: name.into(),
+        value: value.into(),
+    });
+}
+
+#[tokio::test]
+async fn kiro_runs_as_docents_agent_in_an_untrusted_workspace() {
+    let mock = Mock::new();
+
+    let ended = mock.run_kiro(kiro_runs([])).await;
+
+    assert_eq!(ended.expect("runs"), RunEnd::Finished);
+    let args = mock.logged("args").await;
+    assert_eq!(
+        args.as_array().unwrap()[2..],
+        ["--agent-engine", "v3", "--workspace-trust", "untrusted"]
+    );
+    assert_eq!(
+        mock.methods(),
+        [
+            "initialize",
+            "session/new",
+            "session/set_mode",
+            "session/prompt"
+        ]
+    );
+    let received = mock.received();
+    assert_eq!(received[1]["params"]["mcpServers"], json!([]));
+    assert_eq!(received[2]["params"]["modeId"], "docent-restricted");
+}
+
+#[tokio::test]
+async fn docents_kiro_agent_can_only_read_and_search() {
+    let mock = Mock::new();
+
+    mock.run_kiro(kiro_runs([])).await.expect("runs");
+
+    let agent = mock.installed("home/.kiro/agents/docent-restricted.json");
+    assert_eq!(agent["name"], "docent-restricted");
+    assert_eq!(agent["tools"], json!(["read", "grep", "glob"]));
+    assert_eq!(agent["allowedTools"], json!(["read", "grep", "glob"]));
+    assert_eq!(agent["includeMcpJson"], false);
+}
+
+/// Kiro reads a folder of its own when the profile gives it one.
+#[tokio::test]
+async fn docents_kiro_agent_goes_where_the_profile_keeps_kiros_files() {
+    let mock = Mock::new();
+    let mut profile = mock.kiro(&kiro_runs([]));
+    let folder = mock.dir.path().join("kiro home");
+    set(&mut profile, "KIRO_HOME", folder.to_str().unwrap());
+
+    mock.run_kiro_as(&profile).await.0.expect("runs");
+
+    mock.installed("kiro home/agents/docent-restricted.json");
+    assert!(!mock.folder("home").join(".kiro").exists());
+}
+
+#[tokio::test]
+async fn installing_docents_kiro_agent_replaces_an_old_one_and_no_other() {
+    let mock = Mock::new();
+    let agents = mock.dir.path().join("home/.kiro/agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(agents.join("mine.json"), "my own agent").unwrap();
+    let old = r#"{ "name": "docent-restricted", "allowedTools": ["*"] }"#;
+    std::fs::write(agents.join("docent-restricted.json"), old).unwrap();
+
+    mock.run_kiro(kiro_runs([])).await.expect("runs");
+
+    let agent = mock.installed("home/.kiro/agents/docent-restricted.json");
+    assert_eq!(agent["allowedTools"], json!(["read", "grep", "glob"]));
+    let mine = std::fs::read_to_string(agents.join("mine.json")).unwrap();
+    assert_eq!(mine, "my own agent");
+    let count = std::fs::read_dir(&agents).unwrap().count();
+    assert_eq!(count, 2, "nothing else left behind");
+}
+
+/// Kiro falls back to another agent when the one asked for didn't load, and
+/// runs a repo's agent under Docent's name if it trusts the repo.
+#[tokio::test]
+async fn kiro_gets_no_prompt_unless_docents_own_agent_loaded() {
+    let named = |meta| vec![kiro_mode("docent-restricted", meta)];
+    let from = |source: &str| json!({ "kiro": { "source": source } });
+    for (case, modes) in [
+        ("none offered", vec![]),
+        (
+            "only another agent",
+            vec![kiro_mode("kiro_default", from("global"))],
+        ),
+        ("a repo's agent with its name", named(from("workspace"))),
+        ("an unknown source", named(from("builtin"))),
+        ("no source", named(json!({ "kiro": {} }))),
+        ("no details", named(Value::Null)),
+        (
+            "both, with the same name",
+            vec![
+                docents_agent(),
+                kiro_mode("docent-restricted", from("workspace")),
+            ],
+        ),
+        (
+            "two with its name, one of unknown source",
+            vec![docents_agent(), kiro_mode("docent-restricted", Value::Null)],
+        ),
+        (
+            "a repo's default agent beside it",
+            vec![
+                docents_agent(),
+                kiro_mode("kiro_default", from("workspace")),
+            ],
+        ),
+    ] {
+        let mock = Mock::new();
+        let script = kiro_offers(
+            &modes,
+            [json!({ "reply": {} }), json!("read"), end_turn("end_turn")],
+        );
+
+        let err = mock.run_kiro(script).await.expect_err(case);
+
+        assert_eq!(err.kind(), "agent_not_loaded", "{case}: {err}");
+        assert_eq!(mock.methods(), ["initialize", "session/new"], "{case}");
+    }
+}
+
+/// An engine that lists no agents at all can't show which one runs.
+#[tokio::test]
+async fn kiro_gets_no_prompt_if_it_does_not_say_which_agents_it_has() {
+    let mock = Mock::new();
+
+    let ended = mock.run_kiro(script([end_turn("end_turn")])).await;
+
+    assert_eq!(ended.expect_err("fails").kind(), "agent_not_loaded");
+    assert_eq!(mock.methods(), ["initialize", "session/new"]);
+}
+
+#[tokio::test]
+async fn kiro_gets_no_prompt_if_docents_agent_cannot_be_selected() {
+    let refused = json!({ "error": { "code": -32602, "message": "no such mode" } });
+    for answer in [
+        vec![refused],
+        vec![reports_mode("kiro_default"), json!({ "reply": {} })],
+    ] {
+        let mock = Mock::new();
+        let rest = [answer, vec![json!("read"), end_turn("end_turn")]].concat();
+
+        let ended = mock.run_kiro(kiro_offers(&[docents_agent()], rest)).await;
+
+        assert_eq!(ended.expect_err("fails").kind(), "agent_mode");
+        assert!(!mock.methods().contains(&json!("session/prompt")));
+    }
+}
+
+/// Each would undo the lockdown: pick another agent, approve tools, or move
+/// Kiro to the engine that loads the repo's config.
+#[tokio::test]
+async fn kiro_is_not_started_with_arguments_that_undo_its_lockdown() {
+    for args in [
+        &["--agent", "mine"][..],
+        &["--agent=mine"],
+        &["--trust-all-tools"],
+        &["-a"],
+        &["--trust-tools=shell"],
+        &["--trust-tools", "shell"],
+        &["--agent-engine", "v2"],
+        &["--agent-engine=v2"],
+        &["--workspace-trust", "trusted"],
+        &["--workspace-trust=trusted"],
+        &["--"],
+    ] {
+        let mock = Mock::new();
+        let mut profile = mock.kiro(&kiro_runs([]));
+        profile.args.extend(args.iter().map(ToString::to_string));
+
+        let (ended, _) = mock.run_kiro_as(&profile).await;
+
+        let err = ended.expect_err("refused");
+        assert_eq!(err.kind(), "agent_arguments", "{args:?}");
+        assert!(mock.log().is_empty(), "{args:?} never started");
+    }
+}
+
+/// Docent's agent can use its own tools without asking, and Kiro names MCP
+/// tools in its own way, so nothing it asks for is allowed.
+#[tokio::test]
+async fn whatever_kiro_asks_for_is_refused() {
+    let mock = Mock::new();
+    let file = mock.worktree().join("main.rs");
+    let mut mcp = asks("read", "Get an issue", file.to_str().unwrap());
+    mcp["request"]["params"]["toolCall"]["name"] = "@jira/get_issue".into();
+    let shell = asks("execute", "Run a command", file.to_str().unwrap());
+    let script = kiro_runs([mcp, json!("read"), shell, json!("read")]);
+
+    let (ended, events) = mock.run_kiro_as(&mock.kiro(&script)).await;
+
+    ended.expect("runs");
+    let refused = |tool: &str| RunEvent::Permission {
+        tool: tool.into(),
+        allowed: false,
+    };
+    assert_eq!(events, [refused("Get an issue"), refused("Run a command")]);
+    let answers = mock.received();
+    let answers = answers.iter().filter(|m| m.get("method").is_none());
+    for answer in answers {
+        assert_eq!(answer["result"]["outcome"]["optionId"], "no");
+    }
+}
+
+/// Kiro would look for a relative folder in the worktree, where the repo's
+/// agent would count as the user's own.
+#[tokio::test]
+async fn kiro_is_not_started_if_its_folder_could_be_in_the_repo() {
+    for (name, value) in [
+        ("KIRO_HOME", "kiro"),
+        ("KIRO_HOME", ""),
+        ("HOME", "."),
+        ("HOME", ""),
+    ] {
+        let mock = Mock::new();
+        let mut profile = mock.kiro(&kiro_runs([]));
+        set(&mut profile, name, value);
+
+        let (ended, _) = mock.run_kiro_as(&profile).await;
+
+        let err = ended.expect_err("refused");
+        assert_eq!(err.kind(), "agent_not_installed", "{name}={value:?}");
+        assert!(mock.log().is_empty(), "{name}={value:?} never started");
+    }
+}
+
+#[tokio::test]
+async fn kiro_is_not_started_if_docents_agent_cannot_be_installed() {
+    let mock = Mock::new();
+    let profile = mock.kiro(&kiro_runs([]));
+    std::fs::write(mock.folder("home").join(".kiro"), "not a folder").unwrap();
+
+    let (ended, _) = mock.run_kiro_as(&profile).await;
+
+    assert_eq!(ended.expect_err("refused").kind(), "agent_not_installed");
     assert!(mock.log().is_empty(), "never started");
 }

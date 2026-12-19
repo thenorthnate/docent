@@ -71,9 +71,15 @@ pub enum LaunchError {
         "Docent can't run this agent on a PR with the argument {0}. Remove it from the profile."
     )]
     Arguments(String),
-    /// It isn't in the mode where it asks before it acts.
-    #[error("The agent isn't asking before it acts, so it was stopped: {0}")]
+    /// It isn't in the mode that keeps it read-only.
+    #[error("The agent isn't in the mode Docent needs, so it was stopped: {0}")]
     Mode(String),
+    /// Docent's own Kiro agent couldn't be put where Kiro looks for it.
+    #[error("Docent couldn't install its read-only Kiro agent: {0}")]
+    NotInstalled(String),
+    /// Kiro would run some other agent, maybe one from the repo.
+    #[error("Kiro didn't load Docent's read-only agent, so it was stopped: {0}")]
+    NotLoaded(String),
     #[error("The agent failed: {0}")]
     Failed(String),
     #[error("The agent didn't answer within {} seconds, so it was stopped.", .0.as_secs())]
@@ -95,6 +101,8 @@ impl LaunchError {
             Self::Protocol(_) => "agent_protocol",
             Self::Arguments(_) => "agent_arguments",
             Self::Mode(_) => "agent_mode",
+            Self::NotInstalled(_) => "agent_not_installed",
+            Self::NotLoaded(_) => "agent_not_loaded",
             Self::Failed(_) => "agent_failed",
             Self::TimedOut(_) => "agent_timed_out",
         }
