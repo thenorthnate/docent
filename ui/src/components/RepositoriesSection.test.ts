@@ -32,6 +32,8 @@ type CoreOptions = {
   clone?: (args: unknown) => unknown;
   profiles?: Array<{ id: number; name: string }>;
   accountProfiles?: Array<{ host: string; profile_id: number }>;
+  failProfiles?: Failure;
+  failAssign?: Failure;
 };
 
 /** A clone that reports and finishes when told to. */
@@ -62,10 +64,12 @@ function mockCore(accounts: Account[], options: CoreOptions = {}) {
       case "list_watched_repos":
         return [...repos];
       case "list_agent_profiles":
+        if (options.failProfiles) throw options.failProfiles;
         return options.profiles ?? [];
       case "list_account_profiles":
         return options.accountProfiles ?? [];
       case "set_repo_profile": {
+        if (options.failAssign) throw options.failAssign;
         const { id, profile } = args as { id: number; profile: number | null };
         const at = repos.findIndex((r) => r.id === id);
         repos[at] = { ...repos[at], profile_id: profile };
@@ -438,5 +442,35 @@ describe("RepositoriesSection", () => {
     await flushPromises();
     expect(core.calls).toContainEqual({ cmd: "set_repo_profile", args: { id: 1, profile: null } });
     expect(shown("hello")).toBe("Account's profile (Claude Code)");
+  });
+
+  const hello = { id: 1, host: "github.com", owner: "octocat", name: "hello", default_branch: "main", local_path: null };
+
+  it("goes back to the saved profile when a choice can't be saved", async () => {
+    const core = mockCore([{ host: "github.com", login: "octocat" }], {
+      profiles: [{ id: 2, name: "Kiro" }],
+      failAssign: { kind: "database", message: "locked" },
+    });
+    core.repos.push({ ...hello, profile_id: null });
+    const wrapper = await mountRepos();
+    const picker = wrapper.get<HTMLSelectElement>("select[aria-label='Agent profile for octocat/hello']");
+
+    await picker.setValue("2");
+    await flushPromises();
+
+    expect(wrapper.get("[role=alert]").text()).toBe("locked");
+    expect(picker.element.value).toBe("");
+  });
+
+  it("lists the repos even when the profiles can't be read", async () => {
+    const core = mockCore([{ host: "github.com", login: "octocat" }], {
+      failProfiles: { kind: "database", message: "locked" },
+    });
+    core.repos.push(hello);
+
+    const wrapper = await mountRepos();
+
+    expect(rows(wrapper)).toHaveLength(1);
+    expect(wrapper.get("[role=alert]").text()).toBe("locked");
   });
 });

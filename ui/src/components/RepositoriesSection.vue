@@ -213,8 +213,8 @@ onMounted(() => {
         </div>
         <ProfilePicker
           v-if="profiles.length"
-          :user="`${r.owner}/${r.name}`"
-          :none="inherited(r.host)"
+          :assignee="`${r.owner}/${r.name}`"
+          :none-label="inherited(r.host)"
           :profiles="profiles"
           :selected="r.profile_id"
           :disabled="assigning"

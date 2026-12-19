@@ -211,3 +211,25 @@ async fn deleting_a_profile_clears_its_assignments_and_no_others() {
     assert_eq!(store.repo_profile(other).await, Ok(Some(claude)));
     assert_eq!(store.repo_profile(tool).await, Ok(Some(claude)));
 }
+
+#[tokio::test]
+async fn assignments_survive_reopening_the_file() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("docent.sqlite");
+    let store = Store::open(&path).await.expect("create");
+    let hello = repo(&store, "github.com", "hello").await;
+    let other = repo(&store, "github.com", "other").await;
+    let claude = profile(&store, "Claude Code").await;
+    let kiro = profile(&store, "Kiro").await;
+    store
+        .set_account_profile("github.com", Some(claude))
+        .await
+        .unwrap();
+    store.set_repo_profile(hello, Some(kiro)).await.unwrap();
+    store.close().await;
+
+    let reopened = Store::open(&path).await.expect("reopen");
+
+    assert_eq!(reopened.repo_profile(hello).await, Ok(Some(kiro)));
+    assert_eq!(reopened.repo_profile(other).await, Ok(Some(claude)));
+}

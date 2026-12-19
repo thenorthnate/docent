@@ -123,8 +123,8 @@ onMounted(() => {
         </div>
         <ProfilePicker
           v-if="profiles.length"
-          :user="account.host"
-          none="No profile"
+          :assignee="account.host"
+          none-label="No profile"
           :profiles="profiles"
           :selected="accountProfile(account.host)"
           :disabled="assigning"

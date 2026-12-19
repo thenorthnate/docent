@@ -2,12 +2,12 @@
 import type { ProfileChoice } from "@/lib/profileChoices";
 
 /**
- * Chooses the agent profile that `user` (an account or a repo) has. `none`
- * says what having no profile of its own means.
+ * Chooses the agent profile that an account or repo has. `assignee` is
+ * its name, and `noneLabel` says what having no profile of its own means.
  */
 const props = defineProps<{
-  user: string;
-  none: string;
+  assignee: string;
+  noneLabel: string;
   profiles: ProfileChoice[];
   /** The saved choice, or null for none. */
   selected: number | null;
@@ -29,13 +29,13 @@ function choose(event: Event) {
     Agent profile
     <select
       :value="selected ?? ''"
-      :aria-label="`Agent profile for ${user}`"
+      :aria-label="`Agent profile for ${assignee}`"
       :disabled="disabled"
       class="h-7 min-w-0 rounded-lg border bg-background px-2 text-foreground"
       @change="choose"
     >
       <option value="">
-        {{ none }}
+        {{ noneLabel }}
       </option>
       <option
         v-for="p in profiles"
