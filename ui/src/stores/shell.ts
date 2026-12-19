@@ -48,8 +48,11 @@ export const useShellStore = defineStore("shell", () => {
   }
 
   function setDrawerWidth(width: number) {
-    chosenDrawerWidth.value = clampDrawerWidth(width);
-    save(DRAWER_WIDTH_KEY, String(chosenDrawerWidth.value));
+    const next = clampDrawerWidth(width);
+    // Pushing against a limit isn't a choice: it would lose the wider one a small window has no room for.
+    if (next === drawerWidth.value) return;
+    chosenDrawerWidth.value = next;
+    save(DRAWER_WIDTH_KEY, String(next));
   }
 
   function setReviewPanelOpen(open: boolean) {

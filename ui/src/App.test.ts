@@ -178,6 +178,11 @@ describe("Drawer width", () => {
     await flushPromises();
     expect(drawerWidth(wrapper)).toBe("350px");
 
+    // Pushing against the limit changes nothing, so it doesn't count as choosing 350px.
+    await edge(wrapper).trigger("keydown", { key: "ArrowRight" });
+    await drag(wrapper, 300, 320);
+    expect(drawerWidth(wrapper)).toBe("350px");
+
     resizeWindow(1000);
     await flushPromises();
     expect(drawerWidth(wrapper)).toBe("500px");
