@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 /// A `PATH` folder with the mock agent under its own name, which the
-/// `mock-agent` feature lets run on a PR, and under the names of the agents
-/// that can't run yet. And a worktree to run in.
+/// `mock-agent` feature lets run on a PR, and under the names of real agents.
+/// And a worktree to run in.
 struct Mock {
     dir: tempfile::TempDir,
     running: RunningAgents,
@@ -130,7 +130,8 @@ impl Mock {
     }
 }
 
-/// The steps that bring the mock to the point where it has the prompt.
+/// The steps that bring the mock to the point where it has the prompt, or for
+/// Claude Code, `session/set_mode`.
 fn up_to_the_prompt() -> Vec<Value> {
     vec![
         json!("read"),
@@ -267,7 +268,7 @@ async fn reading_the_worktree_is_allowed_and_anything_else_refused() {
 /// They can't run on a PR until Docent can lock them down.
 #[tokio::test]
 async fn an_agent_without_a_lockdown_is_not_started() {
-    for command in ["claude-agent-acp", "kiro-cli", "gemini"] {
+    for command in ["kiro-cli", "gemini"] {
         let mock = Mock::new();
 
         let (ended, _) = mock
@@ -406,4 +407,218 @@ async fn malformed_output_mid_run_is_shown() {
     let err = ended.expect_err("fails");
     assert_eq!(err.kind(), "agent_malformed");
     assert!(err.to_string().contains("not json"), "{err}");
+}
+
+/// Claude Code saying which mode it is in.
+fn reports_mode(mode: &str) -> Value {
+    json!({ "notify": { "method": "session/update", "params": {
+        "sessionId": "s1",
+        "update": { "sessionUpdate": "current_mode_update", "currentModeId": mode },
+    } } })
+}
+
+impl Mock {
+    async fn run_claude(&self, script: Value) -> Result<RunEnd, LaunchError> {
+        self.run_as("claude-agent-acp", script, CancellationToken::new())
+            .await
+            .0
+    }
+
+    fn methods(&self) -> Vec<Value> {
+        let received = self.received();
+        received.iter().map(|m| m["method"].clone()).collect()
+    }
+}
+
+/// The exact options proven in `docs/spikes/claude-lockdown.md`. Without
+/// them, opening the session runs the repo's hooks and MCP servers.
+#[tokio::test]
+async fn claude_code_opens_its_session_locked_down() {
+    let mock = Mock::new();
+
+    let ended = mock
+        .run_claude(script([
+            json!({ "reply": {} }),
+            json!("read"),
+            end_turn("end_turn"),
+        ]))
+        .await;
+
+    assert_eq!(ended.expect("runs"), RunEnd::Finished);
+    let opened = &mock.received()[1];
+    assert_eq!(opened["method"], "session/new");
+    assert_eq!(opened["params"]["mcpServers"], json!([]));
+    assert_eq!(
+        opened["params"]["_meta"],
+        json!({ "claudeCode": { "options": {
+            "settingSources": [],
+            "tools": ["Read", "Grep", "Glob"],
+            "strictMcpConfig": true,
+            "settings": { "disableAllHooks": true },
+            "allowDangerouslySkipPermissions": false,
+            "persistSession": false,
+        } } })
+    );
+}
+
+/// Sessions start in `auto`, where Claude approves actions itself.
+#[tokio::test]
+async fn claude_code_is_told_to_ask_before_it_gets_the_prompt() {
+    let mock = Mock::new();
+
+    let ended = mock
+        .run_claude(script([
+            reports_mode("default"),
+            json!({ "reply": {} }),
+            json!("read"),
+            end_turn("end_turn"),
+        ]))
+        .await;
+
+    ended.expect("runs");
+    assert_eq!(
+        mock.methods(),
+        [
+            "initialize",
+            "session/new",
+            "session/set_mode",
+            "session/prompt"
+        ]
+    );
+    assert_eq!(
+        mock.received()[2]["params"],
+        json!({ "sessionId": "s1", "modeId": "default" })
+    );
+}
+
+#[tokio::test]
+async fn a_refused_mode_fails_the_run_before_the_prompt() {
+    let mock = Mock::new();
+
+    let ended = mock
+        .run_claude(script([
+            json!({ "error": { "code": -32602, "message": "Mode default is not available" } }),
+            json!("read"),
+            end_turn("end_turn"),
+        ]))
+        .await;
+
+    let err = ended.expect_err("fails");
+    assert_eq!(err.kind(), "agent_mode");
+    assert!(err.to_string().contains("not available"), "{err}");
+    assert!(!mock.methods().contains(&json!("session/prompt")));
+}
+
+/// Claude Code can accept the request and be in another mode, which the
+/// adapter reports before it answers.
+#[tokio::test]
+async fn accepting_the_mode_but_being_in_another_fails_the_run_before_the_prompt() {
+    let mock = Mock::new();
+
+    let ended = mock
+        .run_claude(script([
+            reports_mode("acceptEdits"),
+            json!({ "reply": {} }),
+            json!("read"),
+            end_turn("end_turn"),
+        ]))
+        .await;
+
+    let err = ended.expect_err("fails");
+    assert_eq!(err.kind(), "agent_mode");
+    assert!(err.to_string().contains("acceptEdits"), "{err}");
+    assert!(!mock.methods().contains(&json!("session/prompt")));
+}
+
+#[tokio::test]
+async fn changing_mode_mid_run_stops_claude_code() {
+    let mock = Mock::new();
+
+    let run = mock.run_claude(script([
+        json!({ "reply": {} }),
+        json!("read"),
+        says("Half"),
+        reports_mode("auto"),
+        json!("child"),
+        json!("hang"),
+    ]));
+    let ended = tokio::time::timeout(Duration::from_secs(20), run).await;
+
+    let err = ended.expect("stops by itself").expect_err("fails");
+    assert_eq!(err.kind(), "agent_mode");
+    assert!(err.to_string().contains("auto"), "{err}");
+    mock.assert_gone("pid").await;
+    mock.assert_gone("child").await;
+}
+
+/// Any time spent in another mode counts, even if it is back by the time
+/// Docent looks.
+#[tokio::test]
+async fn leaving_the_mode_for_a_moment_fails_the_run() {
+    let mock = Mock::new();
+
+    let ended = mock
+        .run_claude(script([
+            json!({ "reply": {} }),
+            json!("read"),
+            reports_mode("auto"),
+            reports_mode("default"),
+            end_turn("end_turn"),
+        ]))
+        .await;
+
+    assert_eq!(ended.expect_err("fails").kind(), "agent_mode");
+}
+
+/// It can still act while it is stopping.
+#[tokio::test]
+async fn changing_mode_after_a_cancel_fails_the_run() {
+    let mock = Mock::new();
+    let cancel = CancellationToken::new();
+    let cancelling = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        cancelling.cancel();
+    });
+
+    let (ended, _) = mock
+        .run_as(
+            "claude-agent-acp",
+            script([
+                json!({ "reply": {} }),
+                json!("read"),
+                json!("read"),
+                reports_mode("auto"),
+                end_turn("cancelled"),
+            ]),
+            cancel,
+        )
+        .await;
+
+    assert_eq!(ended.expect_err("fails").kind(), "agent_mode");
+}
+
+/// `--cli` makes the adapter run plain `claude`, which takes none of the
+/// lockdown and loads the repo's settings.
+#[tokio::test]
+async fn claude_code_is_not_started_as_a_plain_cli() {
+    let mock = Mock::new();
+    let mut profile = mock.profile("claude-agent-acp", &json!([{ "exit": 0 }]));
+    profile.args.push("--cli".into());
+    let path: OsString = mock.folder("bin").into();
+    let backend = AcpBackend::with_env(path, mock.running.clone(), []);
+    let (tx, _rx) = mpsc::unbounded_channel();
+
+    let ended = backend
+        .run(
+            &profile,
+            &mock.worktree(),
+            "Explain this.",
+            tx,
+            CancellationToken::new(),
+        )
+        .await;
+
+    assert_eq!(ended.expect_err("refused").kind(), "agent_arguments");
+    assert!(mock.log().is_empty(), "never started");
 }

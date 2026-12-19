@@ -133,4 +133,4 @@ Each session that got a prompt was also saved as a `.jsonl` file under `~/.claud
 
 - User-level allow rules, hooks or MCP servers under `["user"]`: the test machine had none.
 - A managed (enterprise) Claude policy, or a login kept in user settings.
-- Other models, Linux and Windows, and adapter versions after 0.115.1. #141 repeats the hostile-repo check, which is worth doing on each adapter upgrade.
+- Other models, Linux and Windows, and adapter versions after 0.115.1. #141 repeated the hostile-repo check on 0.117.1, with the same result, and made it a test to run on each adapter upgrade: `crates/docent-agents/tests/hostile_claude.rs`.

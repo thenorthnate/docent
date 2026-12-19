@@ -9,20 +9,22 @@ use std::time::Duration;
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{
     CancelNotification, ContentBlock, InitializeRequest, NewSessionRequest, PromptRequest,
-    RequestPermissionRequest, SessionNotification, SessionUpdate, StopReason, TextContent,
+    RequestPermissionRequest, SessionModeId, SessionNotification, SessionUpdate,
+    SetSessionModeRequest, StopReason, TextContent,
 };
 use agent_client_protocol::{Builder, Client, Lines, TransportFrame};
 use docent_store::NewAgentProfile;
 use futures_util::{SinkExt, StreamExt};
 use tokio::process::{ChildStdin, ChildStdout};
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio_util::codec::{FramedRead, FramedWrite, LinesCodec};
 use tokio_util::sync::CancellationToken;
 
 use crate::LaunchError;
-use crate::acp::{AcpBackend, Failure, shown, supervise};
+use crate::acp::{AcpBackend, Failure, disconnected, shown, supervise};
+use crate::lockdown::Lockdown;
 use crate::policy;
-use crate::profiles::runs_on_prs;
+use crate::profiles::lockdown;
 
 /// How long an agent has to stop by itself once asked to cancel, before it
 /// is killed.
@@ -60,15 +62,22 @@ impl AcpBackend {
         events: UnboundedSender<RunEvent>,
         cancel: CancellationToken,
     ) -> Result<RunEnd, LaunchError> {
-        if !runs_on_prs(&profile.command) {
-            return Err(LaunchError::Unsupported);
-        }
+        let lockdown = lockdown(&profile.command).ok_or(LaunchError::Unsupported)?;
+        lockdown.check_args(&profile.args)?;
         let worktree = worktree
             .canonicalize()
             .map_err(|err| LaunchError::Folder(err.to_string()))?;
         let mut agent = self.spawn(profile, &worktree)?;
         let (stdin, stdout, stderr) = agent.pipes()?;
-        let work = session(stdin, stdout, &worktree, prompt, events, cancel.clone());
+        let work = session(
+            stdin,
+            stdout,
+            lockdown,
+            &worktree,
+            prompt,
+            events,
+            cancel.clone(),
+        );
         // It ignored the cancel.
         let ignored = async {
             cancel.cancelled().await;
@@ -81,12 +90,13 @@ impl AcpBackend {
     }
 }
 
-/// Starts a session in `worktree`, sends `prompt`, and streams the reply to
+/// Starts a session in `worktree` under `lockdown`, sends `prompt`, and streams the reply to
 /// `events` until the agent ends its turn. Returning closes the agent's
 /// input.
 async fn session(
     stdin: ChildStdin,
     stdout: ChildStdout,
+    lockdown: Lockdown,
     worktree: &Path,
     prompt: &str,
     events: UnboundedSender<RunEvent>,
@@ -117,6 +127,9 @@ async fn session(
         Ok(input)
     });
 
+    // Each mode the agent says it is in.
+    let (mode_reported, mut mode_reports) = unbounded_channel::<SessionModeId>();
+
     let worktree: PathBuf = worktree.to_path_buf();
     let asked = worktree.clone();
     let told = events.clone();
@@ -135,10 +148,16 @@ async fn session(
         )
         .on_receive_notification(
             async move |notification: SessionNotification, _| {
-                if let SessionUpdate::AgentMessageChunk(chunk) = notification.update
-                    && let ContentBlock::Text(TextContent { text, .. }) = chunk.content
-                {
-                    let _ = events.send(RunEvent::Text { text });
+                match notification.update {
+                    SessionUpdate::AgentMessageChunk(chunk) => {
+                        if let ContentBlock::Text(TextContent { text, .. }) = chunk.content {
+                            let _ = events.send(RunEvent::Text { text });
+                        }
+                    }
+                    SessionUpdate::CurrentModeUpdate(update) => {
+                        let _ = mode_reported.send(update.current_mode_id);
+                    }
+                    _ => {}
                 }
                 Ok(())
             },
@@ -155,11 +174,28 @@ async fn session(
                     return Ok(Err(LaunchError::Protocol(version)));
                 }
                 // No MCP servers: Docent offers the agent none.
-                let session = agent
-                    .send_request(NewSessionRequest::new(worktree))
-                    .block_task()
-                    .await?;
-                Ok::<_, agent_client_protocol::Error>(Ok(session.session_id))
+                let open = NewSessionRequest::new(worktree).meta(lockdown.session_meta());
+                let id = agent.send_request(open).block_task().await?.session_id;
+                if let Some(wanted) = lockdown.mode() {
+                    // Which mode it started in doesn't matter.
+                    while mode_reports.try_recv().is_ok() {}
+                    let set = SetSessionModeRequest::new(id.clone(), wanted);
+                    match agent.send_request(set).block_task().await {
+                        Err(err) if !disconnected(&err) => {
+                            let refusal = shown(&err.to_string());
+                            return Ok(Err(LaunchError::Mode(refusal)));
+                        }
+                        answer => answer?,
+                    };
+                    // It can accept the mode and still be in another.
+                    let reports = std::iter::from_fn(|| mode_reports.try_recv().ok());
+                    if let Some(mode) = reports.last()
+                        && &*mode.0 != wanted
+                    {
+                        return Ok(Err(wrong_mode(&mode)));
+                    }
+                }
+                Ok::<_, agent_client_protocol::Error>(Ok(id))
             };
             // Before there is a session, there is nothing to cancel in it.
             let id = tokio::select! {
@@ -169,6 +205,7 @@ async fn session(
                 },
                 () = cancel.cancelled() => return Ok(Ok(RunEnd::Cancelled)),
             };
+            let mut other_mode = pin!(other_mode(&mut mode_reports, lockdown.mode()));
             let text = ContentBlock::Text(TextContent::new(prompt));
             let mut reply = pin!(
                 agent
@@ -176,10 +213,18 @@ async fn session(
                     .block_task()
             );
             let reply = tokio::select! {
+                // First, so a turn that ends in another mode still fails.
+                biased;
+                err = &mut other_mode => return Ok(Err(err)),
                 reply = &mut reply => reply?,
                 () = cancel.cancelled() => {
                     agent.send_notification(CancelNotification::new(id))?;
-                    reply.await?
+                    // It can still act while it is stopping.
+                    tokio::select! {
+                        biased;
+                        err = &mut other_mode => return Ok(Err(err)),
+                        reply = &mut reply => reply?,
+                    }
                 }
             };
             Ok(Ok(match reply.stop_reason {
@@ -195,14 +240,28 @@ async fn session(
     match ended {
         Ok(Ok(end)) => Ok(end),
         Ok(Err(err)) => Err(Failure::Launch(err)),
-        Err(err)
-            if agent_client_protocol::is_incoming_transport_closed(&err)
-                || agent_client_protocol::is_connection_terminated(&err) =>
-        {
-            Err(Failure::Closed)
-        }
+        Err(err) if disconnected(&err) => Err(Failure::Closed),
         Err(err) => Err(Failure::Launch(LaunchError::Failed(shown(
             &err.to_string(),
         )))),
     }
+}
+
+/// Waits until the agent says it is in a mode other than `wanted`, however
+/// briefly. Never returns if it doesn't, or if any mode will do.
+async fn other_mode(
+    reports: &mut UnboundedReceiver<SessionModeId>,
+    wanted: Option<&str>,
+) -> LaunchError {
+    while let Some(mode) = reports.recv().await {
+        if wanted.is_some_and(|wanted| wanted != &*mode.0) {
+            return wrong_mode(&mode);
+        }
+    }
+    // The connection is gone, which ends the run by itself.
+    std::future::pending().await
+}
+
+fn wrong_mode(mode: &SessionModeId) -> LaunchError {
+    LaunchError::Mode(format!("it is in {} mode", shown(&mode.0)))
 }

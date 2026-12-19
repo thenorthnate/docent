@@ -21,7 +21,7 @@ use tokio_util::codec::{FramedRead, FramedWrite, LinesCodec};
 
 use crate::backend::{AgentBackend, AgentInfo, LaunchError};
 use crate::process::{AgentProcess, RunningAgents};
-use crate::profiles::{find_program, known_agent, runs_on_prs};
+use crate::profiles::{find_program, known_agent, lockdown};
 use crate::run::{RunEnd, RunEvent};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio_util::sync::CancellationToken;
@@ -116,7 +116,7 @@ impl AcpBackend {
     /// The profile's command, ready to start in `cwd`. The agent gets only
     /// the allowed variables, the `PATH`, and the profile's own variables.
     fn command(&self, profile: &NewAgentProfile, cwd: &Path) -> Result<Command, LaunchError> {
-        if known_agent(&profile.command).is_none() && !runs_on_prs(&profile.command) {
+        if known_agent(&profile.command).is_none() && lockdown(&profile.command).is_none() {
             return Err(LaunchError::Unsupported);
         }
         let own_path = profile.env.iter().rfind(|var| var.name == "PATH");
@@ -305,15 +305,18 @@ async fn handshake(stdin: ChildStdin, stdout: ChildStdout) -> Result<Option<Agen
     match (answer, malformed.get()) {
         (Some(Ok(answer)), _) => agent_info(answer).map_err(Failure::Launch),
         (_, Some(line)) => Err(Failure::Launch(LaunchError::Malformed(line.clone()))),
-        (Some(Err(err)), None)
-            if !agent_client_protocol::is_incoming_transport_closed(&err)
-                && !agent_client_protocol::is_connection_terminated(&err) =>
-        {
+        (Some(Err(err)), None) if !disconnected(&err) => {
             let refused = LaunchError::Refused(shown(&err.to_string()));
             Err(Failure::Launch(refused))
         }
         _ => Err(Failure::Closed),
     }
+}
+
+/// Whether a request failed because the agent has gone.
+pub(crate) fn disconnected(err: &agent_client_protocol::Error) -> bool {
+    agent_client_protocol::is_incoming_transport_closed(err)
+        || agent_client_protocol::is_connection_terminated(err)
 }
 
 /// Who answered `initialize`, if it speaks the same protocol version.

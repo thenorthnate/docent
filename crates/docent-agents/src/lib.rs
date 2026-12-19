@@ -4,6 +4,7 @@
 
 mod acp;
 mod backend;
+mod lockdown;
 mod policy;
 mod process;
 pub mod profiles;
