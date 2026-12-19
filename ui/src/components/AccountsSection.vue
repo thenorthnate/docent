@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import ProfilePicker from "@/components/ProfilePicker.vue";
 import { Button } from "@/components/ui/button";
 import { messageOf } from "@/lib/ipc";
+import { useProfileChoices } from "@/lib/profileChoices";
 import { useInboxStore } from "@/stores/inbox";
 
 /**
@@ -22,6 +24,9 @@ const connecting = ref(false);
 /** The last error to show, or null when there is none. */
 const error = ref<string | null>(null);
 const inbox = useInboxStore();
+const { profiles, load: loadProfiles, accountProfile } = useProfileChoices();
+/** True while a choice of profile is being saved. */
+const assigning = ref(false);
 
 async function refresh() {
   try {
@@ -49,7 +54,24 @@ async function connect(target: string = host.value) {
   }
 }
 
-onMounted(refresh);
+/** Chooses the agent profile for the account on `target`; null is none. */
+async function assign(target: string, profile: number | null) {
+  assigning.value = true;
+  error.value = null;
+  try {
+    await invoke("set_account_profile", { host: target, profile });
+    await loadProfiles();
+  } catch (err) {
+    error.value = messageOf(err);
+  } finally {
+    assigning.value = false;
+  }
+}
+
+onMounted(() => {
+  void refresh();
+  loadProfiles().catch((err) => (error.value = messageOf(err)));
+});
 </script>
 
 <template>
@@ -99,6 +121,15 @@ onMounted(refresh);
             Reconnect
           </Button>
         </div>
+        <ProfilePicker
+          v-if="profiles.length"
+          :assignee="account.host"
+          none-label="No profile"
+          :profiles="profiles"
+          :selected="accountProfile(account.host)"
+          :disabled="assigning"
+          @choose="assign(account.host, $event)"
+        />
       </li>
     </ul>
     <form

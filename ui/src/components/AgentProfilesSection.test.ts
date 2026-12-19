@@ -18,6 +18,8 @@ type Failures = Record<string, { kind: string; message: string }>;
 
 /** A fake Rust core with Claude Code on the `PATH` and Kiro not. `launched` answers a test launch. */
 function mockCore(saved: Saved[] = [], failures: Failures = {}, launched: () => unknown = () => null) {
+  /** What uses each profile. */
+  const uses: Record<number, { accounts: string[]; repos: string[] }> = {};
   const calls: Array<{ cmd: string; args: unknown }> = [];
   mockIPC((cmd, args) => {
     calls.push({ cmd, args });
@@ -44,13 +46,15 @@ function mockCore(saved: Saved[] = [], failures: Failures = {}, launched: () => 
       }
       case "test_agent_profile":
         return launched();
+      case "agent_profile_uses":
+        return uses[(args as { id: number }).id] ?? { accounts: [], repos: [] };
       case "delete_agent_profile":
         saved.splice(saved.findIndex((p) => p.id === (args as { id: number }).id), 1);
         return null;
     }
     throw new Error(`unexpected command: ${cmd}`);
   });
-  return { calls };
+  return { calls, uses };
 }
 
 async function mountSection() {
@@ -174,6 +178,47 @@ describe("AgentProfilesSection", () => {
     expect(calls).toContainEqual({ cmd: "delete_agent_profile", args: { id: 1 } });
     expect(texts(wrapper, "profile")).toEqual([]);
     expect(wrapper.find("form").exists()).toBe(false);
+  });
+
+  it("names what uses a profile before deleting it", async () => {
+    const { calls, uses } = mockCore([{ ...gemini }]);
+    uses[1] = { accounts: ["github.com"], repos: ["ghe.corp.test:octocat/tool"] };
+    const wrapper = await mountSection();
+    const deletions = () => calls.filter((c) => c.cmd === "delete_agent_profile");
+
+    await click(wrapper, "Delete Gemini");
+
+    const warning = wrapper.get("[data-testid=delete-warning]").text();
+    expect(warning).toContain("github.com (account)");
+    expect(warning).toContain("ghe.corp.test:octocat/tool");
+    expect(deletions()).toEqual([]);
+
+    await click(wrapper, "Delete anyway");
+
+    expect(deletions()).toEqual([{ cmd: "delete_agent_profile", args: { id: 1 } }]);
+    expect(texts(wrapper, "profile")).toEqual([]);
+  });
+
+  it("keeps a profile in use when its deletion is called off", async () => {
+    const { calls, uses } = mockCore([{ ...gemini }]);
+    uses[1] = { accounts: ["github.com"], repos: [] };
+    const wrapper = await mountSection();
+
+    await click(wrapper, "Delete Gemini");
+    await click(wrapper, "Keep it");
+
+    expect(wrapper.find("[data-testid=delete-warning]").exists()).toBe(false);
+    expect(calls.map((c) => c.cmd)).not.toContain("delete_agent_profile");
+  });
+
+  it("doesn't delete a profile when it can't tell what uses it", async () => {
+    const { calls } = mockCore([{ ...gemini }], { agent_profile_uses: { kind: "database", message: "locked" } });
+    const wrapper = await mountSection();
+
+    await click(wrapper, "Delete Gemini");
+
+    expect(wrapper.get("[role=alert]").text()).toBe("locked");
+    expect(calls.map((c) => c.cmd)).not.toContain("delete_agent_profile");
   });
 
   it("warns in the form that environment values are stored unencrypted", async () => {

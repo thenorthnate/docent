@@ -1,10 +1,11 @@
 //! Docent's local state in SQLite: connected accounts, watched repos, PR
 //! worktrees, the files ticked Viewed, PRs moved to Waiting on author, what
-//! the user trusts and agent profiles.
+//! the user trusts, agent profiles and what uses them.
 //!
 //! Queries are plain SQL checked at runtime, so building needs no database.
 //! The schema lives in `migrations/`, which run every time a store opens.
 
+mod assignments;
 mod drafts;
 mod profiles;
 mod reanchor;
@@ -12,6 +13,7 @@ mod trust;
 
 use std::path::Path;
 
+pub use assignments::{AccountProfile, ProfileUses};
 pub use drafts::{Draft, DraftId, NewDraft};
 pub use profiles::{AgentProfile, EnvVar, NewAgentProfile, ProfileId};
 pub use reanchor::{Anchor, LineChange, Side, reanchor};
@@ -42,6 +44,8 @@ pub struct WatchedRepo {
     pub default_branch: String,
     /// The bound local clone, if any.
     pub local_path: Option<String>,
+    /// Its own agent profile, if it doesn't use its account's.
+    pub profile_id: Option<ProfileId>,
 }
 
 /// A connected host as remembered across launches: its name and login only.
@@ -127,6 +131,8 @@ pub enum StoreError {
     NotWatched(String),
     #[error("That pending comment is gone.")]
     DraftNotFound(crate::DraftId),
+    #[error("Docent has no account on {0}. Connect it in Settings → Accounts.")]
+    AccountNotFound(String),
     #[error("No agent profile has id {0}.")]
     ProfileNotFound(ProfileId),
     #[error("Another agent profile is called {0}. Choose a different name.")]
@@ -145,6 +151,7 @@ impl StoreError {
             Self::RepoNotFound(_) => "repo_not_found",
             Self::NotWatched(_) => "not_watched",
             Self::DraftNotFound(_) => "draft_not_found",
+            Self::AccountNotFound(_) => "account_not_found",
             Self::ProfileNotFound(_) => "profile_not_found",
             Self::ProfileNameTaken(_) => "profile_name_taken",
             Self::InvalidAnchor(_) => "invalid_anchor",
@@ -172,7 +179,7 @@ macro_rules! select_repo {
     ($($rest:literal),+) => {
         concat!(
             "SELECT repos.id, accounts.host, repos.owner, repos.name, ",
-            "repos.default_branch, repos.local_path ",
+            "repos.default_branch, repos.local_path, repos.profile_id ",
             "FROM repos JOIN accounts ON accounts.id = repos.account_id ",
             $($rest),+
         )

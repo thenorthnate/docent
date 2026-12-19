@@ -25,6 +25,9 @@ const testing = ref<number | null>(null);
 /** How the last test launch went. Gone once a profile changes. */
 const launched = ref<{ id: number; works: boolean; text: string } | null>(null);
 
+/** A profile that is in use, and what by, while the user is asked whether to delete it. */
+const deleting = ref<{ id: number; uses: string[] } | null>(null);
+
 /** Found agents that no profile starts yet. */
 const offers = computed(() =>
   (detected.value ?? []).filter((a) => a.foundAt && !profiles.value.some((p) => p.agent === a.agent)),
@@ -49,6 +52,7 @@ async function apply(change: () => Promise<unknown>): Promise<boolean> {
   saving.value = true;
   error.value = null;
   launched.value = null;
+  deleting.value = null;
   try {
     await change();
     await refresh();
@@ -75,6 +79,23 @@ async function addOffer(profile: Profile) {
 
 async function remove(id: number) {
   if ((await apply(() => invoke("delete_agent_profile", { id }))) && form.value?.id === id) form.value = null;
+}
+
+/** Deletes a profile, asking first if an account or repo uses it. */
+async function askToRemove(id: number) {
+  saving.value = true;
+  error.value = null;
+  deleting.value = null;
+  try {
+    const { accounts, repos } = await invoke<{ accounts: string[]; repos: string[] }>("agent_profile_uses", { id });
+    const uses = [...accounts.map((host) => `${host} (account)`), ...repos];
+    if (uses.length) deleting.value = { id, uses };
+    else await remove(id);
+  } catch (err) {
+    error.value = messageOf(err);
+  } finally {
+    saving.value = false;
+  }
 }
 
 /** Starts a profile's agent to see if it answers. The core stops it again. */
@@ -155,6 +176,7 @@ onMounted(() => {
     <p class="text-sm text-muted-foreground">
       A profile says how to launch a coding agent over ACP. Docent never installs an agent.
       Only Claude Code and Kiro will run for now; you can save profiles for others.
+      Choose which one an account or a repo uses under Accounts and Repositories.
     </p>
     <ul
       v-if="profiles.length"
@@ -193,7 +215,7 @@ onMounted(() => {
               size="xs"
               :aria-label="`Delete ${p.name}`"
               :disabled="saving || testing === p.id"
-              @click="remove(p.id)"
+              @click="askToRemove(p.id)"
             >
               Delete
             </Button>
@@ -217,6 +239,44 @@ onMounted(() => {
         >
           {{ launched.text }}
         </p>
+        <div
+          v-if="deleting?.id === p.id"
+          data-testid="delete-warning"
+          role="alert"
+          class="space-y-1.5 rounded-md border border-destructive/40 p-2 text-xs"
+        >
+          <p>{{ p.name }} is in use. Deleting it also clears it from:</p>
+          <ul class="list-disc pl-4">
+            <li
+              v-for="use in deleting.uses"
+              :key="use"
+              class="break-all"
+            >
+              {{ use }}
+            </li>
+          </ul>
+          <p class="text-muted-foreground">
+            A repo then uses its account's profile. With neither, no agent runs until you choose one.
+          </p>
+          <div class="flex justify-end gap-1">
+            <Button
+              variant="ghost"
+              size="xs"
+              :disabled="saving"
+              @click="deleting = null"
+            >
+              Keep it
+            </Button>
+            <Button
+              variant="destructive"
+              size="xs"
+              :disabled="saving || testing === p.id"
+              @click="remove(p.id)"
+            >
+              Delete anyway
+            </Button>
+          </div>
+        </div>
       </li>
     </ul>
     <ul

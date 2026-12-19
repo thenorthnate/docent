@@ -37,7 +37,8 @@ use docent_forge::{
 };
 use docent_git::{ChangedFile, DiffOptions, FileDiff, Git, PrMovedBlock};
 use docent_store::{
-    Draft, DraftId, NewAgentProfile, OpenReview, ProfileId, RepoId, Store, ViewedFile, WatchedRepo,
+    AccountProfile, Draft, DraftId, NewAgentProfile, OpenReview, ProfileId, ProfileUses, RepoId,
+    Store, ViewedFile, WatchedRepo,
 };
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
@@ -457,7 +458,47 @@ async fn test_agent_profile(
     Ok(state.agents().await.test_launch(&profile).await?)
 }
 
-/// Deletes an agent profile.
+/// The accounts and repos that use agent profile `id`, for the UI to name
+/// before deleting it.
+#[tauri::command]
+async fn agent_profile_uses(
+    id: ProfileId,
+    store: State<'_, Store>,
+) -> Result<ProfileUses, CommandError> {
+    Ok(store.profile_uses(id).await?)
+}
+
+/// The accounts that have an agent profile. A repo's own is on its
+/// `WatchedRepo`.
+#[tauri::command]
+async fn list_account_profiles(
+    store: State<'_, Store>,
+) -> Result<Vec<AccountProfile>, CommandError> {
+    Ok(store.account_profiles().await?)
+}
+
+/// Chooses the agent profile for the account on `host`; `null` is none.
+#[tauri::command]
+async fn set_account_profile(
+    host: String,
+    profile: Option<ProfileId>,
+    store: State<'_, Store>,
+) -> Result<(), CommandError> {
+    Ok(store.set_account_profile(&host, profile).await?)
+}
+
+/// Chooses a watched repo's own agent profile; `null` uses its account's.
+#[tauri::command]
+async fn set_repo_profile(
+    id: RepoId,
+    profile: Option<ProfileId>,
+    store: State<'_, Store>,
+) -> Result<(), CommandError> {
+    Ok(store.set_repo_profile(id, profile).await?)
+}
+
+/// Deletes an agent profile, and clears it from whatever uses it. The UI
+/// warns the user first.
 #[tauri::command]
 async fn delete_agent_profile(id: ProfileId, store: State<'_, Store>) -> Result<(), CommandError> {
     Ok(store.delete_agent_profile(id).await?)
@@ -672,6 +713,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            agent_profile_uses,
             app_version,
             back_to_inbox,
             bind_repo,
@@ -686,6 +728,7 @@ pub fn run() {
             detect_agents,
             edit_draft,
             file_diff,
+            list_account_profiles,
             list_accounts,
             list_agent_profiles,
             list_drafts,
@@ -701,7 +744,9 @@ pub fn run() {
             reply_to_thread,
             remove_closed_worktrees,
             reveal_data_folder,
+            set_account_profile,
             set_file_viewed,
+            set_repo_profile,
             submit_review,
             test_agent_profile,
             trust_repo,

@@ -14,6 +14,7 @@ type Repo = {
   name: string;
   default_branch: string;
   local_path: string | null;
+  profile_id?: number | null;
 };
 type Failure = { kind: string; message: string };
 
@@ -29,6 +30,10 @@ type CoreOptions = {
   bind?: { path: string } | "cancel" | Failure;
   /** Answers Clone. */
   clone?: (args: unknown) => unknown;
+  profiles?: Array<{ id: number; name: string }>;
+  accountProfiles?: Array<{ host: string; profile_id: number }>;
+  failProfiles?: Failure;
+  failAssign?: Failure;
 };
 
 /** A clone that reports and finishes when told to. */
@@ -58,6 +63,18 @@ function mockCore(accounts: Account[], options: CoreOptions = {}) {
         return [...accounts];
       case "list_watched_repos":
         return [...repos];
+      case "list_agent_profiles":
+        if (options.failProfiles) throw options.failProfiles;
+        return options.profiles ?? [];
+      case "list_account_profiles":
+        return options.accountProfiles ?? [];
+      case "set_repo_profile": {
+        if (options.failAssign) throw options.failAssign;
+        const { id, profile } = args as { id: number; profile: number | null };
+        const at = repos.findIndex((r) => r.id === id);
+        repos[at] = { ...repos[at], profile_id: profile };
+        return null;
+      }
       case "watch_repo": {
         if (options.failWatch) throw options.failWatch;
         const { host, repo } = args as { host: string; repo: string };
@@ -397,5 +414,63 @@ describe("RepositoriesSection", () => {
 
     expect(core.calls).toContainEqual({ cmd: "unwatch_repo", args: { id: 1 } });
     expect(rows(wrapper)).toHaveLength(0);
+  });
+
+  it("uses the account's agent profile, by name, until a repo is given its own", async () => {
+    const core = mockCore([{ host: "github.com", login: "octocat" }], {
+      profiles: [
+        { id: 1, name: "Claude Code" },
+        { id: 2, name: "Kiro" },
+      ],
+      accountProfiles: [{ host: "github.com", profile_id: 1 }],
+    });
+    const repo = { host: "github.com", owner: "octocat", default_branch: "main", local_path: null };
+    core.repos.push({ ...repo, id: 1, name: "hello" }, { ...repo, id: 2, name: "other", host: "ghe.corp.test" });
+    const wrapper = await mountRepos();
+    const picker = (name: string) =>
+      wrapper.get<HTMLSelectElement>(`select[aria-label='Agent profile for octocat/${name}']`);
+    const shown = (name: string) => picker(name).element.selectedOptions[0]?.text.trim();
+    expect(shown("hello")).toBe("Account's profile (Claude Code)");
+    expect(shown("other")).toBe("Account's profile (none)");
+
+    await picker("hello").setValue("2");
+    await flushPromises();
+    expect(core.calls).toContainEqual({ cmd: "set_repo_profile", args: { id: 1, profile: 2 } });
+    expect(shown("hello")).toBe("Kiro");
+
+    await picker("hello").setValue("");
+    await flushPromises();
+    expect(core.calls).toContainEqual({ cmd: "set_repo_profile", args: { id: 1, profile: null } });
+    expect(shown("hello")).toBe("Account's profile (Claude Code)");
+  });
+
+  const hello = { id: 1, host: "github.com", owner: "octocat", name: "hello", default_branch: "main", local_path: null };
+
+  it("goes back to the saved profile when a choice can't be saved", async () => {
+    const core = mockCore([{ host: "github.com", login: "octocat" }], {
+      profiles: [{ id: 2, name: "Kiro" }],
+      failAssign: { kind: "database", message: "locked" },
+    });
+    core.repos.push({ ...hello, profile_id: null });
+    const wrapper = await mountRepos();
+    const picker = wrapper.get<HTMLSelectElement>("select[aria-label='Agent profile for octocat/hello']");
+
+    await picker.setValue("2");
+    await flushPromises();
+
+    expect(wrapper.get("[role=alert]").text()).toBe("locked");
+    expect(picker.element.value).toBe("");
+  });
+
+  it("lists the repos even when the profiles can't be read", async () => {
+    const core = mockCore([{ host: "github.com", login: "octocat" }], {
+      failProfiles: { kind: "database", message: "locked" },
+    });
+    core.repos.push(hello);
+
+    const wrapper = await mountRepos();
+
+    expect(rows(wrapper)).toHaveLength(1);
+    expect(wrapper.get("[role=alert]").text()).toBe("locked");
   });
 });
