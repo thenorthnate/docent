@@ -2,8 +2,10 @@
 import { computed, onMounted, ref, watch as watchValue } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import CloneButton from "@/components/CloneButton.vue";
+import ProfilePicker from "@/components/ProfilePicker.vue";
 import { Button } from "@/components/ui/button";
 import { messageOf } from "@/lib/ipc";
+import { useProfileChoices } from "@/lib/profileChoices";
 import { useClonesStore } from "@/stores/clones";
 import { useInboxStore } from "@/stores/inbox";
 
@@ -17,6 +19,8 @@ type WatchedRepo = {
   name: string;
   default_branch: string;
   local_path: string | null;
+  /** Its own agent profile; null uses its account's. */
+  profile_id: number | null;
 };
 
 /** What Bind does (PLAN §4, "Repo binding"). */
@@ -33,6 +37,9 @@ const watching = ref(false);
 const error = ref<string | null>(null);
 const inbox = useInboxStore();
 const clones = useClonesStore();
+const { profiles, load: loadProfiles, accountProfile } = useProfileChoices();
+/** True while a choice of profile is being saved. */
+const assigning = ref(false);
 
 /** The host picker only appears when there is a choice to make. */
 const pickHost = computed(() => accounts.value.length > 1);
@@ -105,8 +112,31 @@ async function unwatch(id: number) {
   }
 }
 
+/** What a repo on `repoHost` uses when it has no profile of its own. */
+function inherited(repoHost: string) {
+  const id = accountProfile(repoHost);
+  return `Account's profile (${profiles.value.find((p) => p.id === id)?.name ?? "none"})`;
+}
+
+/** Chooses a repo's own agent profile; null uses its account's. */
+async function assign(id: number, profile: number | null) {
+  assigning.value = true;
+  error.value = null;
+  try {
+    await invoke("set_repo_profile", { id, profile });
+    await refresh();
+  } catch (err) {
+    error.value = messageOf(err);
+  } finally {
+    assigning.value = false;
+  }
+}
+
 watchValue(() => clones.finished, refresh);
-onMounted(refresh);
+onMounted(() => {
+  void refresh();
+  loadProfiles().catch((err) => (error.value = messageOf(err)));
+});
 </script>
 
 <template>
@@ -181,6 +211,15 @@ onMounted(refresh);
             :disabled="binding === r.id"
           />
         </div>
+        <ProfilePicker
+          v-if="profiles.length"
+          :assignee="`${r.owner}/${r.name}`"
+          :none-label="inherited(r.host)"
+          :profiles="profiles"
+          :selected="r.profile_id"
+          :disabled="assigning"
+          @choose="assign(r.id, $event)"
+        />
       </li>
     </ul>
     <p

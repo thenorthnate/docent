@@ -13,9 +13,22 @@ afterEach(() => {
 /** A fake Rust core: `connect_host` answers from `logins`, or fails as given. */
 function mockCore(logins: Record<string, string>, failure?: { kind: string; message: string }) {
   const connected: Account[] = [];
+  const profiles: Array<{ id: number; name: string }> = [];
+  /** Each host's agent profile. */
+  const assigned = new Map<string, number>();
+  const failures: Record<string, { kind: string; message: string }> = {};
   const calls: Array<{ cmd: string; args: unknown }> = [];
   mockIPC((cmd, args) => {
     calls.push({ cmd, args });
+    if (failures[cmd]) throw failures[cmd];
+    if (cmd === "list_agent_profiles") return [...profiles];
+    if (cmd === "list_account_profiles") return [...assigned].map(([host, profile_id]) => ({ host, profile_id }));
+    if (cmd === "set_account_profile") {
+      const { host, profile } = args as { host: string; profile: number | null };
+      if (profile === null) assigned.delete(host);
+      else assigned.set(host, profile);
+      return null;
+    }
     if (cmd === "list_accounts") {
       return [...connected];
     }
@@ -32,7 +45,7 @@ function mockCore(logins: Record<string, string>, failure?: { kind: string; mess
     }
     throw new Error(`unexpected command: ${cmd}`);
   });
-  return { calls, connected };
+  return { calls, connected, profiles, assigned, failures };
 }
 
 async function mountSection() {
@@ -140,5 +153,77 @@ describe("AccountsSection", () => {
 
     expect(wrapper.get("[role=alert]").text()).toBe(message);
     expect(rows(wrapper)).toEqual([]);
+  });
+
+  /** A core with two accounts and two profiles, where github.com uses Kiro. */
+  function coreWithProfiles() {
+    const core = mockCore({});
+    core.connected.push({ host: "ghe.corp.test", login: "mona" }, { host: "github.com", login: "octocat" });
+    core.profiles.push({ id: 1, name: "Claude Code" }, { id: 2, name: "Kiro" });
+    core.assigned.set("github.com", 2);
+    return core;
+  }
+
+  function picker(wrapper: Awaited<ReturnType<typeof mountSection>>, host: string) {
+    return wrapper.get<HTMLSelectElement>(`select[aria-label='Agent profile for ${host}']`);
+  }
+
+  function shown(select: ReturnType<typeof picker>) {
+    return select.element.selectedOptions[0]?.text.trim();
+  }
+
+  it("shows each account's agent profile, or that it has none", async () => {
+    coreWithProfiles();
+
+    const wrapper = await mountSection();
+
+    expect(shown(picker(wrapper, "github.com"))).toBe("Kiro");
+    expect(shown(picker(wrapper, "ghe.corp.test"))).toBe("No profile");
+  });
+
+  it("gives an account a profile, and takes it away", async () => {
+    const core = coreWithProfiles();
+    const wrapper = await mountSection();
+
+    await picker(wrapper, "ghe.corp.test").setValue("1");
+    await flushPromises();
+    expect(core.calls).toContainEqual({ cmd: "set_account_profile", args: { host: "ghe.corp.test", profile: 1 } });
+    expect(shown(picker(wrapper, "ghe.corp.test"))).toBe("Claude Code");
+
+    await picker(wrapper, "github.com").setValue("");
+    await flushPromises();
+    expect(core.calls).toContainEqual({ cmd: "set_account_profile", args: { host: "github.com", profile: null } });
+    expect(shown(picker(wrapper, "github.com"))).toBe("No profile");
+  });
+
+  it("goes back to the saved profile when a choice can't be saved", async () => {
+    const core = coreWithProfiles();
+    core.failures.set_account_profile = { kind: "database", message: "locked" };
+    const wrapper = await mountSection();
+
+    await picker(wrapper, "github.com").setValue("1");
+    await flushPromises();
+
+    expect(wrapper.get("[role=alert]").text()).toBe("locked");
+    expect(shown(picker(wrapper, "github.com"))).toBe("Kiro");
+  });
+
+  it("offers no choice until there is a profile to choose", async () => {
+    const core = mockCore({});
+    core.connected.push({ host: "github.com", login: "octocat" });
+
+    const wrapper = await mountSection();
+
+    expect(wrapper.find("select").exists()).toBe(false);
+  });
+
+  it("lists the accounts even when the profiles can't be read", async () => {
+    const core = coreWithProfiles();
+    core.failures.list_agent_profiles = { kind: "database", message: "locked" };
+
+    const wrapper = await mountSection();
+
+    expect(rows(wrapper)).toHaveLength(2);
+    expect(wrapper.get("[role=alert]").text()).toBe("locked");
   });
 });
