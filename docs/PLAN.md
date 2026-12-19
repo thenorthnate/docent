@@ -220,7 +220,7 @@ For PRs in the second search, Docent fetches your latest review's commit and tim
 
 ### 5.4 PR review view (M1–M4)
 
-The app shell is an **activity bar** down the far left: Inbox, Review, Explore, Projects, Bookmarks, Steering suggestions, and Settings at the bottom. Each icon opens a **drawer** beside it with options for that area; clicking the active icon closes it. Bookmarks and Steering open over any page. Chosen in the [UI mockups spike](spikes/ui-mockups.md).
+The app shell is an **activity bar** down the far left: Inbox, Review, Explore, Projects, Bookmarks, Steering suggestions, and Settings at the bottom. Each icon opens a **drawer** beside it with options for that area; clicking the active icon closes it. Dragging the drawer's edge resizes it (M1), up to half the window. Bookmarks and Steering open over any page. Chosen in the [UI mockups spike](spikes/ui-mockups.md).
 
 Settings' drawer lists its sections as tabs, each with its own route: **Accounts**, **Repositories**, **Appearance**, **Data & storage** (M1.5).
 

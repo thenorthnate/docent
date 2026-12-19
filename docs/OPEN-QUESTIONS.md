@@ -156,6 +156,7 @@ See [`spikes/ui-mockups.md`](spikes/ui-mockups.md).
 | Topic | Decision |
 |---|---|
 | App shell | Activity bar with drawers (VS Code style), over browser-style tabs. Steering and Bookmarks on the rail |
+| Drawer width | Set by dragging the drawer's edge (#172). One width for every area, so the drawer doesn't jump when switching, remembered across restarts |
 | Inbox layout | Mail split: sections in the drawer, PR list, preview pane |
 | PR view layout | Three panes: file tree in the drawer, diff, agent panel. Findings only in the agent panel |
 | Findings in the agent panel | Grouped by lens, each with an on/off switch; expanded by default, collapsible |
