@@ -1,15 +1,34 @@
+import { useWindowSize } from "@vueuse/core";
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { useRouter } from "vue-router";
 import type { Area } from "@/router";
 import { save, stored } from "@/lib/storage";
 
+/** Where the drawer's width lives in `localStorage`. */
+export const DRAWER_WIDTH_KEY = "docent.drawer.width";
 /** Where the review page's right-hand panel being open lives in `localStorage`. */
 export const REVIEW_PANEL_KEY = "docent.review.panelOpen";
+
+/** The drawer's width in pixels. It also never takes more than half the window, unless that is under `min`. */
+export const DRAWER_WIDTH = { min: 160, initial: 256, max: 640 };
+
+function savedDrawerWidth() {
+  const width = Number(stored(DRAWER_WIDTH_KEY) || NaN);
+  return Number.isFinite(width) ? width : DRAWER_WIDTH.initial;
+}
 
 export const useShellStore = defineStore("shell", () => {
   const router = useRouter();
   const drawerOpen = ref(true);
+  const { width: windowWidth } = useWindowSize();
+  const drawerMaxWidth = computed(() =>
+    Math.max(DRAWER_WIDTH.min, Math.min(DRAWER_WIDTH.max, Math.floor(windowWidth.value / 2))),
+  );
+  /** The width that was chosen, which a window made smaller since may have no room for. */
+  const chosenDrawerWidth = ref(savedDrawerWidth());
+  /** The width the drawer shows at, shared by every area. */
+  const drawerWidth = computed(() => clampDrawerWidth(chosenDrawerWidth.value));
   /** The review page's right-hand panel, open unless it was collapsed. */
   const reviewPanelOpen = ref(stored(REVIEW_PANEL_KEY) !== "false");
   const activeArea = computed(() => router.currentRoute.value.meta.area);
@@ -24,10 +43,28 @@ export const useShellStore = defineStore("shell", () => {
     drawerOpen.value = true;
   }
 
+  function clampDrawerWidth(width: number) {
+    return Math.min(drawerMaxWidth.value, Math.max(DRAWER_WIDTH.min, Math.round(width)));
+  }
+
+  function setDrawerWidth(width: number) {
+    chosenDrawerWidth.value = clampDrawerWidth(width);
+    save(DRAWER_WIDTH_KEY, String(chosenDrawerWidth.value));
+  }
+
   function setReviewPanelOpen(open: boolean) {
     reviewPanelOpen.value = open;
     save(REVIEW_PANEL_KEY, String(open));
   }
 
-  return { drawerOpen, activeArea, selectArea, reviewPanelOpen, setReviewPanelOpen };
+  return {
+    drawerOpen,
+    drawerWidth,
+    drawerMaxWidth,
+    setDrawerWidth,
+    activeArea,
+    selectArea,
+    reviewPanelOpen,
+    setReviewPanelOpen,
+  };
 });
