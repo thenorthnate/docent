@@ -42,8 +42,11 @@ pub(crate) fn refused_arg(args: &[String]) -> Option<&String> {
 pub(crate) fn install(variable: impl Fn(&str) -> Option<PathBuf>) -> Result<(), LaunchError> {
     let failed = |err: io::Error| LaunchError::NotInstalled(err.to_string());
     let (name, folder) = match variable("KIRO_HOME") {
-        Some(folder) => ("KIRO_HOME", folder),
-        None => ("HOME", variable("HOME").unwrap_or_default()),
+        Some(folder) => ("KIRO_HOME", folder.join("agents")),
+        None => {
+            let home = variable("HOME").unwrap_or_default();
+            ("HOME", home.join(".kiro/agents"))
+        }
     };
     // Kiro would look for it in the worktree, and count the repo's agents as
     // the user's.
@@ -51,11 +54,7 @@ pub(crate) fn install(variable: impl Fn(&str) -> Option<PathBuf>) -> Result<(), 
         let reason = format!("{name} has to be a full path");
         return Err(LaunchError::NotInstalled(reason));
     }
-    let folder = match name {
-        "HOME" => folder.join(".kiro"),
-        _ => folder,
-    };
-    write(&folder.join("agents")).map_err(failed)
+    write(&folder).map_err(failed)
 }
 
 /// Replaces the file in one step, so a Kiro starting now never reads half.
@@ -91,11 +90,16 @@ pub(crate) fn check_loaded(modes: Option<&SessionModeState>) -> Result<(), Launc
         let name = shown(&mode.id.0);
         return refuse(format!("it loaded the repo's own agent {name}"));
     }
-    match modes.iter().find(|mode| &*mode.id.0 == AGENT) {
-        Some(mode) if source(mode) == Some("global") => Ok(()),
-        Some(_) => refuse(format!("it doesn't say where {AGENT} came from")),
-        None => refuse(format!("it has no agent named {AGENT}")),
+    let mut named = modes.iter().filter(|mode| &*mode.id.0 == AGENT).peekable();
+    if named.peek().is_none() {
+        return refuse(format!("it has no agent named {AGENT}"));
     }
+    if !named.all(|mode| source(mode) == Some("global")) {
+        return refuse(format!(
+            "it doesn't say that {AGENT} is one of your own agents"
+        ));
+    }
+    Ok(())
 }
 
 /// Where Kiro says it loaded an agent from.

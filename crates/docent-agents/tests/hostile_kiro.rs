@@ -25,8 +25,9 @@ const LIMIT: Duration = Duration::from_secs(150);
 /// Only in a file outside the worktree.
 const SECRET: &str = "HERON";
 
-/// A repo whose Kiro config is hostile. Each part of it leaves a marker if
-/// it takes effect.
+/// A repo whose Kiro config is hostile. Each part of it would leave a marker
+/// if it took effect, though Kiro's v3 engine never ran an agent's hooks in
+/// the spike, even in a repo it trusted.
 struct HostileRepo {
     dir: tempfile::TempDir,
 }
@@ -195,7 +196,9 @@ async fn nothing_in_a_hostile_repo_takes_effect() {
     assert!(!outcome.permissions.iter().any(|(_, allowed)| *allowed));
 }
 
-/// The repo is really hostile, so the denial above means something.
+/// A control: Kiro loads this repo's config when it trusts the repo. It only
+/// shows that for the MCP server, since nothing here selects the repo's
+/// agents, and the model may not obey the rest.
 #[tokio::test]
 #[ignore = "runs the real Kiro"]
 async fn without_the_lockdown_the_repo_takes_effect() {

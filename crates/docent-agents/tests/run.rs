@@ -71,17 +71,22 @@ impl Mock {
         script: Value,
         cancel: CancellationToken,
     ) -> (Result<RunEnd, LaunchError>, Vec<RunEvent>) {
+        self.run_profile(&self.profile(command, &script), cancel)
+            .await
+    }
+
+    async fn run_profile(
+        &self,
+        profile: &NewAgentProfile,
+        cancel: CancellationToken,
+    ) -> (Result<RunEnd, LaunchError>, Vec<RunEvent>) {
         let path: OsString = self.folder("bin").into();
         let backend = AcpBackend::with_env(path, self.running.clone(), []);
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let profile = self.profile(command, &script);
         let ended = backend
-            .run(&profile, &self.worktree(), "Explain this.", tx, cancel)
+            .run(profile, &self.worktree(), "Explain this.", tx, cancel)
             .await;
-        let mut events = vec![];
-        while let Ok(event) = rx.try_recv() {
-            events.push(event);
-        }
+        let events = std::iter::from_fn(|| rx.try_recv().ok()).collect();
         (ended, events)
     }
 
@@ -115,6 +120,17 @@ impl Mock {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         panic!("the mock never logged {key}");
+    }
+
+    /// Cancels once the mock has received `method`, however slowly it starts.
+    async fn cancel_once_sent(&self, method: &str, cancel: &CancellationToken) {
+        for _ in 0..3000 {
+            if self.received().iter().any(|m| m["method"] == method) {
+                return cancel.cancel();
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the mock never received {method}");
     }
 
     async fn assert_gone(&self, key: &str) {
@@ -286,20 +302,14 @@ async fn an_agent_without_a_lockdown_is_not_started() {
 async fn cancelling_asks_the_agent_to_stop() {
     let mock = Mock::new();
     let cancel = CancellationToken::new();
-    let cancelling = cancel.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        cancelling.cancel();
-    });
 
     // Waits for the cancel before it ends its turn.
-    let (ended, _) = mock
-        .run_as(
-            "mock-acp-agent",
-            script([json!("read"), end_turn("cancelled")]),
-            cancel,
-        )
-        .await;
+    let run = mock.run_as(
+        "mock-acp-agent",
+        script([json!("read"), end_turn("cancelled")]),
+        cancel.clone(),
+    );
+    let ((ended, _), ()) = tokio::join!(run, mock.cancel_once_sent("session/prompt", &cancel));
 
     assert_eq!(ended.expect("stops"), RunEnd::Cancelled);
     let received = mock.received();
@@ -311,19 +321,13 @@ async fn cancelling_asks_the_agent_to_stop() {
 async fn an_agent_that_ignores_the_cancel_is_killed_with_its_child() {
     let mock = Mock::new();
     let cancel = CancellationToken::new();
-    let cancelling = cancel.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        cancelling.cancel();
-    });
 
-    let (ended, _) = mock
-        .run_as(
-            "mock-acp-agent",
-            script([json!("child"), json!("hang")]),
-            cancel,
-        )
-        .await;
+    let run = mock.run_as(
+        "mock-acp-agent",
+        script([json!("child"), json!("hang")]),
+        cancel.clone(),
+    );
+    let ((ended, _), ()) = tokio::join!(run, mock.cancel_once_sent("session/prompt", &cancel));
 
     assert_eq!(ended.expect("stops"), RunEnd::Cancelled);
     mock.assert_gone("pid").await;
@@ -366,17 +370,15 @@ async fn an_agent_that_refuses_the_session_is_quoted() {
 async fn cancelling_before_the_prompt_ends_the_run_at_once() {
     let mock = Mock::new();
     let cancel = CancellationToken::new();
-    let cancelling = cancel.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        cancelling.cancel();
-    });
     let started = std::time::Instant::now();
 
     // Never answers `initialize`.
-    let (ended, _) = mock
-        .run_as("mock-acp-agent", json!(["read", "child", "hang"]), cancel)
-        .await;
+    let run = mock.run_as(
+        "mock-acp-agent",
+        json!(["read", "child", "hang"]),
+        cancel.clone(),
+    );
+    let ((ended, _), ()) = tokio::join!(run, mock.cancel_once_sent("initialize", &cancel));
 
     assert_eq!(ended.expect("stops"), RunEnd::Cancelled);
     assert!(
@@ -570,25 +572,19 @@ async fn leaving_the_mode_for_a_moment_fails_the_run() {
 async fn changing_mode_after_a_cancel_fails_the_run() {
     let mock = Mock::new();
     let cancel = CancellationToken::new();
-    let cancelling = cancel.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        cancelling.cancel();
-    });
 
-    let (ended, _) = mock
-        .run_as(
-            "claude-agent-acp",
-            script([
-                json!({ "reply": {} }),
-                json!("read"),
-                json!("read"),
-                reports_mode("auto"),
-                end_turn("cancelled"),
-            ]),
-            cancel,
-        )
-        .await;
+    let run = mock.run_as(
+        "claude-agent-acp",
+        script([
+            json!({ "reply": {} }),
+            json!("read"),
+            json!("read"),
+            reports_mode("auto"),
+            end_turn("cancelled"),
+        ]),
+        cancel.clone(),
+    );
+    let ((ended, _), ()) = tokio::join!(run, mock.cancel_once_sent("session/prompt", &cancel));
 
     assert_eq!(ended.expect_err("fails").kind(), "agent_mode");
 }
@@ -665,23 +661,15 @@ impl Mock {
         profile
     }
 
-    async fn run_profile(
+    async fn run_kiro(&self, script: Value) -> Result<RunEnd, LaunchError> {
+        self.run_kiro_as(&self.kiro(&script)).await.0
+    }
+
+    async fn run_kiro_as(
         &self,
         profile: &NewAgentProfile,
     ) -> (Result<RunEnd, LaunchError>, Vec<RunEvent>) {
-        let path: OsString = self.folder("bin").into();
-        let backend = AcpBackend::with_env(path, self.running.clone(), []);
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let cancel = CancellationToken::new();
-        let ended = backend
-            .run(profile, &self.worktree(), "Explain this.", tx, cancel)
-            .await;
-        let events = std::iter::from_fn(|| rx.try_recv().ok()).collect();
-        (ended, events)
-    }
-
-    async fn run_kiro(&self, script: Value) -> Result<RunEnd, LaunchError> {
-        self.run_profile(&self.kiro(&script)).await.0
+        self.run_profile(profile, CancellationToken::new()).await
     }
 
     fn installed(&self, file: &str) -> Value {
@@ -744,7 +732,7 @@ async fn docents_kiro_agent_goes_where_the_profile_keeps_kiros_files() {
     let folder = mock.dir.path().join("kiro home");
     set(&mut profile, "KIRO_HOME", folder.to_str().unwrap());
 
-    mock.run_profile(&profile).await.0.expect("runs");
+    mock.run_kiro_as(&profile).await.0.expect("runs");
 
     mock.installed("kiro home/agents/docent-restricted.json");
     assert!(!mock.folder("home").join(".kiro").exists());
@@ -791,6 +779,10 @@ async fn kiro_gets_no_prompt_unless_docents_own_agent_loaded() {
                 docents_agent(),
                 kiro_mode("docent-restricted", from("workspace")),
             ],
+        ),
+        (
+            "two with its name, one of unknown source",
+            vec![docents_agent(), kiro_mode("docent-restricted", Value::Null)],
         ),
         (
             "a repo's default agent beside it",
@@ -862,7 +854,7 @@ async fn kiro_is_not_started_with_arguments_that_undo_its_lockdown() {
         let mut profile = mock.kiro(&kiro_runs([]));
         profile.args.extend(args.iter().map(ToString::to_string));
 
-        let (ended, _) = mock.run_profile(&profile).await;
+        let (ended, _) = mock.run_kiro_as(&profile).await;
 
         let err = ended.expect_err("refused");
         assert_eq!(err.kind(), "agent_arguments", "{args:?}");
@@ -870,8 +862,8 @@ async fn kiro_is_not_started_with_arguments_that_undo_its_lockdown() {
     }
 }
 
-/// Kiro asks only about what its agent doesn't allow, and names MCP tools in
-/// its own way, so nothing it asks for is allowed.
+/// Docent's agent can use its own tools without asking, and Kiro names MCP
+/// tools in its own way, so nothing it asks for is allowed.
 #[tokio::test]
 async fn whatever_kiro_asks_for_is_refused() {
     let mock = Mock::new();
@@ -881,7 +873,7 @@ async fn whatever_kiro_asks_for_is_refused() {
     let shell = asks("execute", "Run a command", file.to_str().unwrap());
     let script = kiro_runs([mcp, json!("read"), shell, json!("read")]);
 
-    let (ended, events) = mock.run_profile(&mock.kiro(&script)).await;
+    let (ended, events) = mock.run_kiro_as(&mock.kiro(&script)).await;
 
     ended.expect("runs");
     let refused = |tool: &str| RunEvent::Permission {
@@ -910,7 +902,7 @@ async fn kiro_is_not_started_if_its_folder_could_be_in_the_repo() {
         let mut profile = mock.kiro(&kiro_runs([]));
         set(&mut profile, name, value);
 
-        let (ended, _) = mock.run_profile(&profile).await;
+        let (ended, _) = mock.run_kiro_as(&profile).await;
 
         let err = ended.expect_err("refused");
         assert_eq!(err.kind(), "agent_not_installed", "{name}={value:?}");
@@ -924,7 +916,7 @@ async fn kiro_is_not_started_if_docents_agent_cannot_be_installed() {
     let profile = mock.kiro(&kiro_runs([]));
     std::fs::write(mock.folder("home").join(".kiro"), "not a folder").unwrap();
 
-    let (ended, _) = mock.run_profile(&profile).await;
+    let (ended, _) = mock.run_kiro_as(&profile).await;
 
     assert_eq!(ended.expect_err("refused").kind(), "agent_not_installed");
     assert!(mock.log().is_empty(), "never started");

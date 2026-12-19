@@ -37,7 +37,9 @@ impl Lockdown {
     pub(crate) fn args(self) -> &'static [&'static str] {
         match self {
             Self::Kiro => &kiro::ARGS,
-            _ => &[],
+            Self::ClaudeCode => &[],
+            #[cfg(feature = "mock-agent")]
+            Self::Mock => &[],
         }
     }
 
@@ -49,7 +51,9 @@ impl Lockdown {
     ) -> Result<(), LaunchError> {
         match self {
             Self::Kiro => kiro::install(variable),
-            _ => Ok(()),
+            Self::ClaudeCode => Ok(()),
+            #[cfg(feature = "mock-agent")]
+            Self::Mock => Ok(()),
         }
     }
 
@@ -57,16 +61,23 @@ impl Lockdown {
     pub(crate) fn check_modes(self, modes: Option<&SessionModeState>) -> Result<(), LaunchError> {
         match self {
             Self::Kiro => kiro::check_loaded(modes),
-            _ => Ok(()),
+            Self::ClaudeCode => Ok(()),
+            #[cfg(feature = "mock-agent")]
+            Self::Mock => Ok(()),
         }
     }
 
     /// Whether the read-only policy may allow what the agent asks for. Kiro
-    /// reads without asking, and asks only about what its agent doesn't
-    /// allow. It names MCP tools in its own way, so the policy might take
-    /// one for a read.
+    /// needs nothing allowed: its agent's tools all run without asking. It
+    /// names MCP tools in its own way, so the policy might take one for a
+    /// read.
     pub(crate) fn may_allow(self) -> bool {
-        self != Self::Kiro
+        match self {
+            Self::Kiro => false,
+            Self::ClaudeCode => true,
+            #[cfg(feature = "mock-agent")]
+            Self::Mock => true,
+        }
     }
 
     /// The `_meta` to open the session with. Opening it is what loads a

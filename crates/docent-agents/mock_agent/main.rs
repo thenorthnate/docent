@@ -136,5 +136,7 @@ fn write_line(line: &str) {
 }
 
 fn write(log: &mut File, line: &Value) {
-    writeln!(log, "{line}").expect("write the log");
+    // In one write, so a test reading it meanwhile never sees half a line.
+    log.write_all(format!("{line}\n").as_bytes())
+        .expect("write the log");
 }

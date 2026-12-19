@@ -359,8 +359,9 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | Topic | Decision |
 |---|---|
 | The agent's tools | `read`, `grep` and `glob`, all allowed without asking. No shell or MCP servers, which the spike's agent had for its experiments. Jira reads are #151 |
-| Permission requests from Kiro | All refused. Kiro asks only about what its agent doesn't allow, so this covers MCP tools without knowing how Kiro names them. #151 has to allow listed tools explicitly |
+| Permission requests from Kiro | All refused. The agent's own tools run without asking, so nothing it needs is lost, and this covers MCP tools without knowing how Kiro names them. #151 has to allow listed tools explicitly |
 | Reads outside the worktree | Not stopped: `read` is allowed without asking, so Docent never hears about them. The agent has no tool that could send what it read anywhere. Whether Kiro can limit `read` to a folder, or asks in a way Docent can check, is untested |
+| What still starts outside the agent | Probably the user's own MCP servers, in the PR's worktree: Kiro opens a session under the user's default agent, before Docent picks its own. A server started as `npx some-server` could then find a program the PR supplies. Not seen in a run. A `KIRO_HOME` of Docent's own might prevent it, if Kiro's sign-in survives that. To test on the work laptop |
 | The engine | `--agent-engine v3` is passed although it is the default. If a setting or another version chose v2, the repo's config would load before Docent could tell |
 | A workspace agent in the list | Fails the run even when Docent's own agent loaded: an untrusted workspace should offer none, so the trust flag didn't work |
 | The agent file | Rewritten before every run, in one step. A file of the same name is replaced; no other agent is touched |

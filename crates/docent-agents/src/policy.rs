@@ -1,6 +1,7 @@
 //! The one fixed, read-only policy for an agent's permission requests
 //! (PLAN §5.6). Reading or searching the PR's worktree is allowed; anything
-//! else is refused, including whatever the policy doesn't recognise.
+//! else is refused, including whatever the policy doesn't recognise. An
+//! agent's lockdown can refuse everything instead.
 
 use std::path::Path;
 
