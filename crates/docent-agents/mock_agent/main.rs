@@ -120,7 +120,8 @@ fn started() -> Value {
         .map(|entry| entry.expect("entry").path())
         .collect();
     let env: std::collections::BTreeMap<_, _> = std::env::vars().collect();
-    json!({ "pid": std::process::id(), "cwd": cwd, "files": files, "env": env })
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    json!({ "pid": std::process::id(), "cwd": cwd, "files": files, "env": env, "args": args })
 }
 
 fn send(message: &Value) {
