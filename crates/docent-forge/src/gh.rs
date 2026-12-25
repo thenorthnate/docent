@@ -1,7 +1,6 @@
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Output, Stdio};
 
 use tokio::process::Command;
 
@@ -27,24 +26,10 @@ impl GhCli {
     }
 
     /// Runs `gh auth token --hostname <host>`.
-    ///
-    /// gh is started by its full path. Given a bare name and a `PATH` of its
-    /// own, the standard library forks instead of using `posix_spawn`, and on
-    /// macOS a child forked while another thread is setting up a system
-    /// library is killed before it becomes gh.
     pub(crate) async fn token(&self, host: &Host) -> Result<Token, ConnectError> {
-        let program = find_gh(&self.path).ok_or(ConnectError::GhNotFound)?;
-        let output = Command::new(program)
-            .args(["auth", "token", "--hostname", host.as_str()])
-            .env("PATH", &self.path)
-            .stdin(Stdio::null())
-            .kill_on_drop(true)
-            .output()
-            .await
-            .map_err(|err| match err.kind() {
-                ErrorKind::NotFound => ConnectError::GhNotFound,
-                _ => ConnectError::GhFailed(err.to_string()),
-            })?;
+        let output = self
+            .run(&["auth", "token", "--hostname", host.as_str()])
+            .await?;
 
         // gh exits non-zero when it has no token for the host. Its output is
         // not passed on: the hint in `NotLoggedIn` is the actionable part.
@@ -63,19 +48,35 @@ impl GhCli {
             ConnectError::NotLoggedIn(host.as_str().to_string())
         })
     }
-}
 
-/// The first `gh` in the folders of `path` that can be run.
-fn find_gh(path: &OsStr) -> Option<PathBuf> {
-    std::env::split_paths(path)
-        .map(|dir| dir.join("gh"))
-        .find(|file| file.is_absolute() && is_executable(file))
-}
-
-fn is_executable(file: &Path) -> bool {
-    let Ok(metadata) = file.metadata() else {
-        return false;
-    };
-    let mode = std::os::unix::fs::PermissionsExt::mode(&metadata.permissions());
-    metadata.is_file() && mode & 0o111 != 0
+    /// Runs the first `gh` on the `PATH` that starts.
+    ///
+    /// Each is tried by its full path. Given a bare name and a `PATH` of its
+    /// own, the standard library forks instead of using `posix_spawn`, and on
+    /// macOS a child forked while another thread is setting up a system
+    /// library is killed before it becomes gh.
+    async fn run(&self, args: &[&str]) -> Result<Output, ConnectError> {
+        let mut failure = ConnectError::GhNotFound;
+        for dir in std::env::split_paths(&self.path).filter(|dir| dir.is_absolute()) {
+            let started = Command::new(dir.join("gh"))
+                .args(args)
+                .env("PATH", &self.path)
+                .stdin(Stdio::null())
+                .kill_on_drop(true)
+                .output()
+                .await;
+            match started {
+                Ok(output) => return Ok(output),
+                Err(err) => match err.kind() {
+                    ErrorKind::NotFound | ErrorKind::NotADirectory => {}
+                    // Not one this user may run. A later one may be.
+                    ErrorKind::PermissionDenied => {
+                        failure = ConnectError::GhFailed(err.to_string());
+                    }
+                    _ => return Err(ConnectError::GhFailed(err.to_string())),
+                },
+            }
+        }
+        Err(failure)
+    }
 }
