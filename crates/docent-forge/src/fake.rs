@@ -61,6 +61,14 @@ impl FakeForge {
         }
     }
 
+    /// Answers every PR's origin with `origin` too.
+    pub fn and_origin(self, origin: PullOrigin) -> Self {
+        Self {
+            origin: Some(origin),
+            ..self
+        }
+    }
+
     /// A forge that answers with `states`, kept to the PRs asked about. Unlike
     /// a real forge, it reports states even for hosts in `failures`.
     pub fn with_states(states: PullStates) -> Self {

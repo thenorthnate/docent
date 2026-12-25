@@ -7,6 +7,8 @@ mod command_error;
 mod data_folder;
 mod drafts;
 mod evict;
+mod explain;
+mod explain_prompt;
 mod inbox;
 mod links;
 mod moves;
@@ -32,7 +34,7 @@ use std::time::Duration;
 use clone::CloneUpdate;
 use command_error::CommandError;
 use data_folder::{DataAndStorage, DataFolder, SystemDirs};
-use docent_agents::{AcpBackend, AgentBackend, AgentInfo, RunningAgents, profiles};
+use docent_agents::{AcpBackend, AgentBackend, AgentInfo, RunEnd, RunningAgents, profiles};
 use docent_forge::{
     AccountSummary, Accounts, GhCli, PullOverview, PullThreads, Section, SectionPulls,
     ThreadComment,
@@ -64,6 +66,7 @@ struct AppState {
     worktrees_busy: Busy,
     /// Each open PR's moved blocks, by base and head.
     moves: moves::MovesCache,
+    explains: explain::Explains,
     /// Stopped when the app quits.
     running_agents: RunningAgents,
 }
@@ -228,7 +231,8 @@ async fn clone_repo(
 
 /// Opens PR `number` of `owner/repo` on `host` in its own worktree, under
 /// Docent's data folder. An unbound repo comes back as `unbound`, for the UI
-/// to offer Bind or Clone.
+/// to offer Bind or Clone. Stops the PR's Explain first: the worktree may move
+/// to another commit.
 #[tauri::command]
 async fn open_pr_worktree(
     host: String,
@@ -239,9 +243,18 @@ async fn open_pr_worktree(
     state: State<'_, AppState>,
     store: State<'_, Store>,
 ) -> Result<worktree::OpenedPr, CommandError> {
+    let pr = viewed::PullRef {
+        host,
+        owner,
+        repo,
+        number,
+    };
+    state.explains.stop(&pr).await;
     let worktrees = worktrees(&app, &state, &store).await?;
     // The eviction carries on in the background.
-    let (opened, _evicting) = worktrees.open(&host, &owner, &repo, number).await;
+    let (opened, _evicting) = worktrees
+        .open(&pr.host, &pr.owner, &pr.repo, pr.number)
+        .await;
     opened
 }
 
@@ -508,6 +521,34 @@ async fn pull_profile(
     pull_profile::pull_profile(&store, &pr).await
 }
 
+/// Asks the PR's agent about one hunk, and streams the answer to `on_text`.
+/// Trusted PRs only. Replaces the PR's last Explain.
+#[tauri::command]
+async fn explain_hunk(
+    request: explain::ExplainRequest,
+    on_text: Channel<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    store: State<'_, Store>,
+) -> Result<RunEnd, CommandError> {
+    // Before anything waits, so a Cancel sent after this finds it.
+    let turn = state.explains.start(&request.range.pr());
+    let accounts = state.accounts(&store).await;
+    let worktrees = worktrees(&app, &state, &store).await?;
+    let agents = state.agents().await;
+    explain::explain(accounts, &worktrees, &agents, &request, turn, |text| {
+        // The window may have gone.
+        let _ = on_text.send(text);
+    })
+    .await
+}
+
+/// Stops the PR's Explain, if one is running.
+#[tauri::command]
+fn cancel_explain(pr: viewed::PullRef, state: State<'_, AppState>) {
+    state.explains.cancel(&pr);
+}
+
 /// Deletes an agent profile, and clears it from whatever uses it. The UI
 /// warns the user first.
 #[tauri::command]
@@ -740,6 +781,7 @@ pub fn run() {
             app_version,
             back_to_inbox,
             bind_repo,
+            cancel_explain,
             changed_files,
             clone_repo,
             connect_host,
@@ -750,6 +792,7 @@ pub fn run() {
             delete_draft,
             detect_agents,
             edit_draft,
+            explain_hunk,
             file_diff,
             list_account_profiles,
             list_accounts,

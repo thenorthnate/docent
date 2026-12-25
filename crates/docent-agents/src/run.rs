@@ -50,6 +50,8 @@ pub enum RunEvent {
 #[serde(rename_all = "snake_case")]
 pub enum RunEnd {
     Finished,
+    /// It stopped before its answer was done, such as at a length limit.
+    Unfinished,
     Cancelled,
 }
 
@@ -229,7 +231,8 @@ async fn session(
             };
             Ok(Ok(match reply.stop_reason {
                 StopReason::Cancelled => RunEnd::Cancelled,
-                _ => RunEnd::Finished,
+                StopReason::EndTurn => RunEnd::Finished,
+                _ => RunEnd::Unfinished,
             }))
         });
 

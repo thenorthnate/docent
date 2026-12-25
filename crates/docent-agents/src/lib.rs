@@ -4,6 +4,7 @@
 
 mod acp;
 mod backend;
+mod lens;
 mod lockdown;
 mod policy;
 mod process;
@@ -12,6 +13,7 @@ mod run;
 
 pub use acp::AcpBackend;
 pub use backend::{AgentBackend, AgentInfo, LaunchError};
+pub use lens::{Lens, LensError};
 pub use process::RunningAgents;
 pub use profiles::ProfileError;
 pub use run::{RunEnd, RunEvent};

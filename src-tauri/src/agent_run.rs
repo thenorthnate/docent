@@ -22,10 +22,6 @@ pub struct RunRequest {
 /// Runs the requested agent on the PR, in its open worktree, streaming what
 /// happens to `events`. Refused unless the PR is trusted now. The worktree
 /// stays where it is until the run ends.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "Explain (#144) is the first caller")
-)]
 pub async fn run_agent(
     forge: &impl Forge,
     worktrees: &Worktrees,
@@ -51,6 +47,9 @@ pub async fn run_agent(
             kind: "untrusted",
             message: "Agents don't run on this PR until you trust it.".to_string(),
         });
+    }
+    if cancel.is_cancelled() {
+        return Ok(RunEnd::Cancelled);
     }
     let ended = backend
         .run(&profile, held.path(), prompt, events, cancel)
