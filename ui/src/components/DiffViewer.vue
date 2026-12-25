@@ -4,6 +4,7 @@ import { storeToRefs } from "pinia";
 import { invoke } from "@tauri-apps/api/core";
 import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView, lineNumbers } from "@codemirror/view";
+import ExplainOverlay from "@/components/ExplainOverlay.vue";
 import ReviewThreadCard from "@/components/ReviewThreadCard.vue";
 import { Button } from "@/components/ui/button";
 import { lineCommentRefusal } from "@/lib/commentable";
@@ -17,9 +18,11 @@ import { drawnOld, landUnified, movedAway } from "@/lib/movedAway";
 import { hasLine, placeOnSide, placeUnified, sideText, threadWidgets } from "@/lib/threadWidgets";
 import type { ChangedFile, CommentSide, Draft, FileDiff, MovedBlock, MoveSide } from "@/lib/review";
 import { type DiffLayout, useDiffViewStore } from "@/stores/diffView";
+import { useExplainStore } from "@/stores/explain";
 import { useReviewStore } from "@/stores/review";
 
 const review = useReviewStore();
+const explain = useExplainStore();
 const { range, currentFile, movesError, collapsedEnds, jump, threads, drafts } = storeToRefs(review);
 const view = useDiffViewStore();
 const { layout, ignoreWhitespace, collapseUnchanged } = storeToRefs(view);
@@ -420,11 +423,17 @@ function isSubmodule(file: ChangedFile): boolean {
       >
         Too large to highlight, so shown as plain text.
       </p>
-      <div
-        ref="host"
-        class="overflow-hidden rounded-md border font-mono text-xs [&_.cm-lineNumbers_.cm-gutterElement]:cursor-pointer"
-        @mousedown="onMousedown"
-      />
+      <ExplainOverlay
+        :hunks="diff.hunks"
+        :editors="() => shownViews"
+        @explain="explain.ask(currentFile.path, $event)"
+      >
+        <div
+          ref="host"
+          class="overflow-hidden rounded-md border font-mono text-xs [&_.cm-lineNumbers_.cm-gutterElement]:cursor-pointer"
+          @mousedown="onMousedown"
+        />
+      </ExplainOverlay>
     </template>
   </div>
 </template>

@@ -24,6 +24,6 @@
       "@/*": ["./src/*"]
     }
   },
-  "include": ["src/**/*.ts", "src/**/*.d.ts", "src/**/*.tsx", "src/**/*.vue"],
+  "include": ["src/**/*.ts", "src/**/*.d.ts", "src/**/*.tsx", "src/**/*.vue", "demos/boot.ts", "demos/core*.ts", "demos/*/mocks.ts"],
   "references": [{ "path": "./tsconfig.node.json" }]
 }

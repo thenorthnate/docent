@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { ref, shallowRef } from "vue";
+import { computed, ref, shallowRef } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { messageOf } from "@/lib/ipc";
 
@@ -20,6 +20,16 @@ export const useTrustStore = defineStore("trust", () => {
   /** Why the core could not answer. */
   const error = ref<string | null>(null);
 
+  /** Trusting the repo would cover the PR, and it isn't trusted yet. */
+  const offersRepo = computed(() => trust.value !== null && !trust.value.trusted && trust.value.head_repo === "same");
+  /** The trust dialog is open. */
+  const asking = ref(false);
+
+  /** Opens the trust dialog, if there is trust to grant. */
+  function ask() {
+    asking.value = offersRepo.value;
+  }
+
   /** Asks about the open PR again. The last answer shows meanwhile. */
   async function load() {
     const at = pr.value;
@@ -39,6 +49,8 @@ export const useTrustStore = defineStore("trust", () => {
   /** Switches to `next`, or to nothing, forgetting the last PR's answer. */
   async function show(next: PullRef | null) {
     pr.value = next;
+    // A dialog left open must not become one for the next PR's repo.
+    asking.value = false;
     trust.value = null;
     error.value = null;
     await load();
@@ -52,5 +64,5 @@ export const useTrustStore = defineStore("trust", () => {
     await load();
   }
 
-  return { pr, trust, error, load, show, trustRepo };
+  return { pr, trust, error, offersRepo, asking, ask, load, show, trustRepo };
 });

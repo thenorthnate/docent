@@ -18,7 +18,7 @@ A **slice** is one GitHub issue, delivered as one PR scoped to the [size target]
 4. **Check.** Run `just check` until it passes. Keep its final summary lines for the PR's "How it was tested" section.
 5. **Review.** Run `/code-review` (or your harness's equivalent) on the branch. Fix each finding, or note how you answered it for the PR's "Review notes".
 6. **Size.** Count the changed lines as [CONTRIBUTING.md](CONTRIBUTING.md#pr-size) does. Over the 400-line target, ship it whole and say why it grew. Over about 1500 lines, split it into two PRs that each pass `just check` and work alone, stacking the second on the first if needed, without asking. If splitting would be a bad idea, ship one PR and explain why.
-7. **Demo.** Run the app with `just dev` and gather the evidence for the template's Demo section, as [CONTRIBUTING.md](CONTRIBUTING.md#demos) describes: a screen recording of every UI change, attached to the PR; for a backend-only change, "No UI changes" plus logs, store queries or other output showing it working; for a docs-only change, "Docs only, nothing to run".
+7. **Demo.** Gather the evidence for the template's Demo section, as [CONTRIBUTING.md](CONTRIBUTING.md#demos) describes: for a UI change, screenshots from `just demo <name>`, checked by you and published as a private artifact, linked with a text description; for a change that depends on the Rust core, real IPC or WKWebView, output from running `just dev`, plus anything the maintainer should try by hand; for a backend-only change, "No UI changes" plus logs, store queries or other output showing it working; for a docs-only change, "Docs only, nothing to run".
 8. **Open the PR** ready for review, not as a draft, using the [PR template](.github/pull_request_template.md) with every section complete. Merging is the maintainer's call.
 
 Stay inside the slice. When you notice work outside it, don't fix it here, and don't leave it in the PR description. Track it as [CONTRIBUTING.md](CONTRIBUTING.md#follow-up-work) describes: add it to the open issue it belongs to; if it belongs in the current milestone but no slice covers it, draft a new issue for the milestone's tracking issue and ask the maintainer before filing it; otherwise add it to `PLAN.md` in this PR. Push only to the slice branch (or branches, if it was split). Once the maintainer has started reviewing, add new commits on top so they can see what changed since their review.
@@ -44,7 +44,7 @@ Docent treats PR content as **hostile** until the user trusts the repo, branch o
 - cloning: the folder a clone goes in, whose name the forge supplies, and deleting that folder after a failed clone
 - verification: running commands and managing the verify worktree
 - removing PR worktrees and deleting folders in Docent's worktrees folder, where a path that escapes the folder would delete the user's files
-- opening or revealing paths in the OS file manager or browser: only paths the core supplies, through Rust commands that take no path from the webview, with no `opener` permission granted to it
+- opening or revealing paths in the OS file manager or browser: only paths the core supplies, through Rust commands that take no path from the webview, with no `opener` permission granted to it. The one exception is `open_link`, which takes a link from rendered Markdown and refuses any URL that isn't `http:` or `https:`
 
 A PR touching any of these ticks the template's security box, includes a denial test, and contains nothing else. Add to this list when new code of this kind appears.
 
@@ -54,6 +54,7 @@ These are already decided. Add a convention here in the PR that first settles it
 
 - Rust library crates define typed errors with `thiserror`. Use `unwrap`/`expect` only in tests and in startup code where failure should abort, and give `expect` a message saying why.
 - All `git` invocations go through `docent-git`. All agent processes go through `docent-agents`. All `gh` invocations go through `docent-forge`'s `gh` module. One module owns each kind of child process, so environment scrubbing and logging live in one place.
+- Start a child process by its full path, found in the absolute folders of the `PATH` it is given. A bare name with a `PATH` of its own makes Rust fork instead of using `posix_spawn`, and macOS sometimes kills the forked child before it starts.
 - Treat agent output as untrusted input: validate it against its schema and check every reported line against the real file.
 - UI tests use Vitest and Vue Test Utils on happy-dom, next to the code as `*.test.ts`. Mock Tauri commands with `mockIPC` from `@tauri-apps/api/mocks`, never a hand-rolled `invoke` stub.
 - Prefer the standard library and existing dependencies. A new dependency needs the justification described in [CONTRIBUTING.md](CONTRIBUTING.md#dependencies).

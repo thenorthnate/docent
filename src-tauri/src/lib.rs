@@ -8,9 +8,11 @@ mod data_folder;
 mod drafts;
 mod evict;
 mod inbox;
+mod links;
 mod moves;
 #[cfg(all(test, unix))]
 mod pr_fixture;
+mod pull_profile;
 mod reanchor;
 mod remember;
 mod review;
@@ -497,6 +499,15 @@ async fn set_repo_profile(
     Ok(store.set_repo_profile(id, profile).await?)
 }
 
+/// The agent profile that `pr`'s repo uses, and the repo to choose one for.
+#[tauri::command]
+async fn pull_profile(
+    pr: viewed::PullRef,
+    store: State<'_, Store>,
+) -> Result<pull_profile::PullProfile, CommandError> {
+    pull_profile::pull_profile(&store, &pr).await
+}
+
 /// Deletes an agent profile, and clears it from whatever uses it. The UI
 /// warns the user first.
 #[tauri::command]
@@ -565,6 +576,18 @@ fn reveal_data_folder(app: AppHandle) -> Result<(), CommandError> {
     tauri_plugin_opener::reveal_item_in_dir(folder.path()).map_err(|err| CommandError {
         kind: "reveal_failed",
         message: format!("Docent couldn't show {}: {err}", folder.path().display()),
+    })
+}
+
+/// Opens a link from rendered Markdown in the user's default browser. The
+/// link comes from the webview, so `web_url` decides whether it may open.
+/// Off the main thread, because the opener waits for the system's launcher.
+#[tauri::command(async)]
+fn open_link(link: String) -> Result<(), CommandError> {
+    let url = links::web_url(&link)?;
+    tauri_plugin_opener::open_url(url.as_str(), None::<&str>).map_err(|err| CommandError {
+        kind: "open_failed",
+        message: format!("Docent couldn't open the link in your browser: {err}"),
     })
 }
 
@@ -736,6 +759,7 @@ pub fn run() {
             list_sections,
             list_watched_repos,
             moved_blocks,
+            open_link,
             open_pr_worktree,
             pull_overview,
             reanchor_drafts,
@@ -747,6 +771,7 @@ pub fn run() {
             set_account_profile,
             set_file_viewed,
             set_repo_profile,
+            pull_profile,
             submit_review,
             test_agent_profile,
             trust_repo,
@@ -779,8 +804,9 @@ mod tests {
     }
 
     /// `reveal_data_folder` calls the opener from Rust on the core's own
-    /// path. The plugin isn't registered and the webview is granted none of
-    /// its permissions, so a page can't open or reveal a path it chooses.
+    /// path, and `open_link` only on a URL that `links::web_url` passed. The
+    /// plugin isn't registered and the webview is granted none of its
+    /// permissions, so a page can't open or reveal a path it chooses.
     #[test]
     fn the_webview_cannot_open_or_reveal_paths_itself() {
         let capability: serde_json::Value =

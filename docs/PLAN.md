@@ -94,7 +94,8 @@ docent/
 ├─ ui/                   # Vue 3 + TS + Vite + Tailwind
 │  ├─ src/views/         # Inbox, PullRequest, Explore, Settings
 │  ├─ src/components/    # DiffViewer, FileTree, AgentPanel, FindingCard, CommentBox…
-│  └─ src/stores/        # Pinia stores
+│  ├─ src/stores/        # Pinia stores
+│  └─ demos/             # demo scripts and their mocks, not in the release build
 ├─ lenses/               # built-in agent definitions (markdown + frontmatter)
 ├─ docs/
 └─ .github/workflows/    # CI + release builds (tauri-action)
@@ -130,7 +131,7 @@ Splitting the Rust side into small crates keeps the forge, git and agent logic t
 
 UI-only, per-machine preferences, such as Appearance (System, Light or Dark), live in the webview's `localStorage` instead of the settings files or the store. `localStorage` can be read synchronously before Vue mounts, so the app paints with the right theme from the start; settings read over IPC arrive asynchronously and would need a cache to avoid a flash.
 
-Apps launched from Finder don't inherit your shell's `PATH`, so Docent reads `PATH` from the login shell to find `gh`, `git` and `kiro-cli`. The probe uses POSIX syntax, so a fish login shell falls back to the app's `PATH` plus Homebrew's directories until M8.
+Apps launched from Finder don't inherit your shell's `PATH`, so Docent reads `PATH` from the login shell to find `gh`, `git` and `kiro-cli`. The probe uses POSIX syntax, so a fish login shell falls back to the app's `PATH` plus Homebrew's directories until M8. Git is looked for, and looks for its own helpers, only in that `PATH`'s absolute folders: it runs in PR worktrees, where a relative folder would be the PR's.
 
 ---
 
@@ -220,7 +221,7 @@ For PRs in the second search, Docent fetches your latest review's commit and tim
 
 ### 5.4 PR review view (M1–M4)
 
-The app shell is an **activity bar** down the far left: Inbox, Review, Explore, Projects, Bookmarks, Steering suggestions, and Settings at the bottom. Each icon opens a **drawer** beside it with options for that area; clicking the active icon closes it. Bookmarks and Steering open over any page. Chosen in the [UI mockups spike](spikes/ui-mockups.md).
+The app shell is an **activity bar** down the far left: Inbox, Review, Explore, Projects, Bookmarks, Steering suggestions, and Settings at the bottom. Each icon opens a **drawer** beside it with options for that area; clicking the active icon closes it. Dragging the drawer's edge resizes it (M1), up to half the window. Bookmarks and Steering open over any page. Chosen in the [UI mockups spike](spikes/ui-mockups.md).
 
 Settings' drawer lists its sections as tabs, each with its own route: **Accounts**, **Repositories**, **Appearance**, **Data & storage** (M1.5).
 
@@ -248,7 +249,7 @@ Settings' drawer lists its sections as tabs, each with its own route: **Accounts
 - Your pending comments have their own gutter marker, and the file tree counts them beside agent findings.
 - Findings appear only in the agent panel (plus gutter dots and tree counts), **grouped by lens**. Each group shows its steering count (`Style · 4 rules`), its finding count, and an on/off switch for this PR (a switched-off lens offers **Run anyway** and "apply to repo"). Groups start expanded and can be collapsed; a collapsed group shows how many findings it hides. Switching a lens off also hides its gutter dots.
 - Your pending comments are listed above the lens groups as **Your review**. On an untrusted PR they stay visible, and the trust card takes the place of the lens groups.
-- You can click and move the cursor anywhere freely. Agents are only triggered by the `?`.
+- You can click and move the cursor anywhere freely. Agents are only triggered by the `?`. From the keyboard, the `?` is one tab stop in the diff, and the up and down arrows move it between hunks.
 
 ### 5.5 Agents ("lenses") (M2–M3)
 
@@ -265,7 +266,7 @@ All lenses run through agent sessions with `cwd` set to the PR's worktree, so th
 
 Each review lens also receives its steering rules and the General rules (see 5.13). Moved, unchanged lines are left out of lens prompts (see 5.14).
 
-**Explain behaviour**: a `?` appears at the far right of the hovered line, and clicking it triggers Explain. Explain runs per **hunk or enclosing symbol**, and line-specific questions are answered from that cached result. One Explain runs at a time per PR, and clicking elsewhere cancels the older request.
+**Explain behaviour**: a `?` appears at the far right of the hovered line, and clicking it triggers Explain. If the PR isn't trusted, or its repo has no agent profile, it asks for that first. Explain runs per **hunk or enclosing symbol**, and line-specific questions are answered from that cached result. One Explain runs at a time per PR, and clicking elsewhere cancels the older request.
 
 **"Why" context**: agents have no forge access, so Docent looks up the PR behind each blamed commit (with its linked issues) and includes it in the prompt, cached.
 
@@ -317,6 +318,7 @@ Fork PRs always need **Trust this PR**, even in a trusted repo, and that resets 
 - **MCP tools**: denied unless on the profile's allowlist, including any new tools a server adds later. Lens sessions get Jira **read** tools only (get, search), so injected content can't write to Jira. Under Kiro, a tool outside the agent's `allowedTools` becomes a permission request, which Docent denies. Jira's sign-in doesn't work yet for Kiro over ACP (`OPEN-QUESTIONS.md` 4b); until it does, Explain under Kiro carries on without tickets.
 - A full OS sandbox around the agent process is decided at M8, before public release.
 - **Content Security Policy**: forge content (PR bodies, comments) and agent output are hostile, so they're rendered as Markdown with raw HTML escaped, never as raw HTML, and the CSP lets only the app's own bundled scripts run. It replaced the generator's `csp: null` in the Overview tab slice (#21); `OPEN-QUESTIONS.md` has the directives.
+- **Links in Markdown** open in your default browser, never in Docent's window. The core opens them, and only `http:` and `https:` URLs; the UI has no permission to open anything itself.
 
 **Permission modes** (per agent profile):
 
@@ -537,7 +539,8 @@ Each milestone is a set of short-lived branches off `main`.
 - **Hostile-repo fixtures**: repos with malicious `.kiro/`, `.claude/`, `.mcp.json`, `.docent/lenses/` and linter configs, proving nothing runs before trust, and no build or test runs without **allow verification** or on a fork PR.
 - **Moved-code fixtures**: `docent-git` tests for moves within a file, across files, and moved-with-changes.
 - **Mock agent** also scripts out-of-allowlist shell requests and write requests outside the verify worktree, which must be denied.
-- **Frontend**: Vitest + Vue Test Utils for components and stores. Playwright for a few smoke flows against the Vite dev build with mocked `invoke`, set up once M1 has a flow worth smoking (inbox → open PR → diff). Not set up yet.
+- **Frontend**: Vitest + Vue Test Utils for components and stores. Playwright for a few smoke flows against the Vite dev build with mocked `invoke`. The flows aren't written yet, but demos (below) set up what they need.
+- **Demos**: `just demo <name>` drives the real UI in headless Chromium with Playwright, against the Vite dev server with Tauri commands mocked and made-up data, and saves captioned screenshots for the PR. They show a change to the reviewer; they aren't tests, and CI doesn't run them. They don't cover the Rust core, real IPC or WKWebView.
 - **CI**: GitHub Actions on macOS arm64 (`just check` and `tauri build`), plus a cheap Linux `cargo check`. The Linux job switches to the full `just check` once platform-specific Rust lands (`docent-git`, process spawning). The full OS matrix arrives at M8.
 
 ## 9. Open-source hygiene

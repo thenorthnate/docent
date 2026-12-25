@@ -156,6 +156,7 @@ See [`spikes/ui-mockups.md`](spikes/ui-mockups.md).
 | Topic | Decision |
 |---|---|
 | App shell | Activity bar with drawers (VS Code style), over browser-style tabs. Steering and Bookmarks on the rail |
+| Drawer width | Set by dragging the drawer's edge (#172). One width for every area, so the drawer doesn't jump when switching, remembered across restarts |
 | Inbox layout | Mail split: sections in the drawer, PR list, preview pane |
 | PR view layout | Three panes: file tree in the drawer, diff, agent panel. Findings only in the agent panel |
 | Findings in the agent panel | Grouped by lens, each with an on/off switch; expanded by default, collapsible |
@@ -175,7 +176,7 @@ From the M1 breakdown ([#10](https://github.com/thenorthnate/docent/issues/10)) 
 | Hunk fidelity | The M1 viewer stops CodeMirror's `makePresentable` from sliding or merging git's hunks |
 | Content Security Policy | A real CSP replaces `csp: null` with the first M1 slice that renders forge or agent content |
 | Linux CI | Switches from `cargo check` to the full `just check` once platform-specific Rust lands |
-| Playwright smoke flows | Set up once M1 has an inbox → PR → diff flow |
+| Playwright smoke flows | Set up once M1 has an inbox → PR → diff flow. #175 set up Playwright for demos; the flows are still to write |
 | `release-please` and the app icon | At M8, before the first release |
 
 ### Added while connecting GitHub hosts (#12)
@@ -184,6 +185,7 @@ From the M1 breakdown ([#10](https://github.com/thenorthnate/docent/issues/10)) 
 |---|---|
 | When the `gh` token is read | When you connect a host, and again at startup for each remembered host (#13). Only the host name and login are stored, never the token. The startup reconnect runs in the background; commands that need accounts wait for it. It only reads the login shell's `PATH` when there is a host to reconnect. A host that fails stays listed with its error rather than being forgotten |
 | Login shell environment | Only `PATH` is read from the login shell, and only its absolute entries. It is passed to child processes explicitly; Docent's own environment is not changed |
+| Finding `git` | Docent looks for it in the `PATH`'s absolute folders and starts it by its full path. A bare name makes Rust fork, and macOS sometimes kills the forked child before it becomes git. A relative folder would be the PR's, since git runs in PR worktrees |
 
 ### Added while building inbox rows (#17)
 
@@ -200,7 +202,7 @@ From the M1 breakdown ([#10](https://github.com/thenorthnate/docent/issues/10)) 
 |---|---|
 | Content Security Policy | `script-src 'self'` only: no inline script, eval or remote host. Tauri adds hashes for its own scripts. `style-src` allows `'unsafe-inline'` (Tauri's style nonces are switched off so it takes effect), since styles can't run code. `object-src`, `frame-src`, `base-uri` and `form-action` are `'none'`. A test in `src-tauri` fails if `script-src` loosens |
 | Images in PR Markdown | Shown when served over https (`img-src 'self' data: https:`), as on GitHub. The trade-off: opening a PR fetches from hosts its author chose, which tells them when you looked |
-| Links in PR Markdown | Don't navigate: a click would take the app window away from Docent. The URL shows on hover. Opening links in the system browser is a follow-up |
+| Links in PR Markdown | Don't navigate: a click would take the app window away from Docent. The URL shows on hover. ~~Opening links in the system browser is a follow-up~~ **Superseded** by #54 (see below): links open in the browser |
 | Markdown rendering | `markdown-it` with `html: false`: raw HTML shows as text. It is the only path from forge content to `v-html` |
 | Timeline and checks | The latest 100 timeline events (the newest reviews matter most) and the first 100 checks, from one GraphQL query. A longer timeline says it was cut short |
 
@@ -354,6 +356,15 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | Modes the adapter doesn't report | It only logs a change to a mode the session doesn't offer, such as `dontAsk`, so Docent can't see it. The `tools` list still holds in every mode |
 | Repeating the hostile-repo check | An ignored test against the real adapter, with a control that has no lockdown. Not in CI, which has no Claude login |
 
+### Added while adding the Explain tab (#143)
+
+| Topic | Decision |
+|---|---|
+| The `?` from the keyboard | One tab stop, moved between hunks with the up and down arrows. A button per hunk couldn't all be reached, as CodeMirror only draws what is near the screen |
+| How the `?` is drawn | One button laid over the diff. A CodeMirror widget can't go on the unified view's deleted lines |
+| `?` where repo trust wouldn't help (a fork PR, or trust that can't be checked) | No dialog: the Explain tab shows the trust card, which says why |
+| Choosing a profile from Explain | Saves it as the repo's own, not its account's, so other repos don't change |
+
 ### Added while assigning agent profiles (#137)
 
 | Topic | Decision |
@@ -362,6 +373,24 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | Deleting a profile in use | The database clears its assignments with it, so a new profile that gets the same id inherits nothing. The warning also names unwatched repos, which lose theirs too |
 | Unwatching a repo | Keeps its own profile, like its binding, but it uses none until it's watched again |
 | Connecting an account again, even as another login | Keeps its profile: there is one account per host |
+
+### Added while replacing screen recordings in PRs (#175)
+
+| Topic | Decision |
+|---|---|
+| How a PR shows a UI change | Screenshots from a headless browser. Recording the screen needs a macOS permission and someone at the Mac, and `gh` can't attach a video to a PR |
+| Where the screenshots go | A private Claude artifact, readable on a phone. Not the repo, which is public and would grow with every PR |
+| Demo data | Made up, in each demo's `mocks.ts`. A command without a mock fails the demo, even if the UI handles the error |
+| What demos can't show | The Rust core, real IPC and WKWebView: demos run in Chromium. PRs that depend on those still run `just dev` |
+| Installing the browser | `just demo-setup`, once. Not in `just setup`, which CI runs without needing a browser |
+
+### Added while opening Markdown links (#54)
+
+| Topic | Decision |
+|---|---|
+| Who opens a link | The core's `open_link` command, called from Rust like the data folder's reveal. The issue first asked for an `opener` capability limited to http(s), but with one a page could call the plugin directly and skip the core's check |
+| Links that aren't `http:` or `https:` | Refused, with a message under the text. That includes `mailto:` and relative links, which GitHub would resolve against the repo |
+| Where links open | Wherever forge Markdown is shown, not only the Overview tab: the inbox preview, review threads and comment previews share one component |
 
 ### Added while building the Kiro restricted agent (#142)
 
