@@ -25,7 +25,7 @@ const button = useTemplateRef<HTMLButtonElement>("button");
 
 /** The hunk the `?` is for, and where it is in the frame; `null` while it's hidden. */
 const shown = shallowRef<{ hunk: Hunk; editor: DiffEditor; line: HTMLElement | null; top: number; right: number } | null>(null);
-/** The hunk the keyboard last went to, for when focus comes back. */
+/** The hunk the `?` was last for, for when focus comes back to it. */
 let last: Hunk | null = null;
 const label = computed(() => (shown.value ? `Explain ${hunkPlace(shown.value.hunk)}` : "Explain a hunk"));
 
@@ -39,6 +39,7 @@ function show(hunk: Hunk, editor: DiffEditor, line: HTMLElement | null) {
   const { view } = editor;
   const outer = frame.value?.getBoundingClientRect();
   if (!outer) return;
+  last = hunk;
   const top = line ? line.getBoundingClientRect().top : view.documentTop + view.lineBlockAt(startOf(hunk, editor)).top;
   shown.value = { hunk, editor, line, top: top - outer.top, right: outer.right - view.dom.getBoundingClientRect().right };
 }
@@ -58,16 +59,16 @@ function onMove(event: MouseEvent) {
     if (shown.value?.line !== found.line) show(found.hunk, editor, found.line);
     return;
   }
-  if (!onKeyboard()) shown.value = null;
+  hideUnlessFocused();
 }
 
-function onLeave() {
+/** The pointer left the diff, or the button lost focus. It keeps focus when only the window lost it. */
+function hideUnlessFocused() {
   if (!onKeyboard()) shown.value = null;
 }
 
 /** Scrolls to `hunk` and shows the `?` there. */
 function goTo(hunk: Hunk) {
-  last = hunk;
   const side = hunk.new_lines > 0 ? "new" : "old";
   const editor = editors().find((e) => e.side === undefined || e.side === side);
   if (!editor) return;
@@ -78,7 +79,7 @@ function goTo(hunk: Hunk) {
 }
 
 function onFocus() {
-  goTo(shown.value?.hunk ?? last ?? hunks[0]);
+  if (!shown.value) goTo(last ?? hunks[0]);
 }
 
 function step(by: 1 | -1) {
@@ -89,7 +90,8 @@ function step(by: 1 | -1) {
 /** Puts the `?` back beside its line after the diff's lines moved or were redrawn. */
 function replace() {
   const now = shown.value;
-  if (!now) return;
+  // The diff may have closed since this was scheduled, and its editors with it.
+  if (!now || !frame.value) return;
   if (now.line?.isConnected) return show(now.hunk, now.editor, now.line);
   const editor = editors().find(({ side }) => side === now.editor.side);
   const line = editor ? drawnLineOf(now.hunk, editor, hunks) : null;
@@ -108,7 +110,7 @@ function onClick() {
     ref="frame"
     class="relative"
     @mousemove="onMove"
-    @mouseleave="onLeave"
+    @mouseleave="hideUnlessFocused"
   >
     <!-- `tabindex` is spelled out because WebKit's Tab skips a button without one. -->
     <button
@@ -126,7 +128,7 @@ function onClick() {
       @mousedown.prevent
       @click="onClick"
       @focus="onFocus"
-      @blur="shown = null"
+      @blur="hideUnlessFocused"
       @keydown.down.prevent="step(1)"
       @keydown.up.prevent="step(-1)"
     >

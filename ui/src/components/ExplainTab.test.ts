@@ -7,6 +7,7 @@ import App from "@/App.vue";
 import { createAppRouter } from "@/router";
 import type { ChangedFile, FileDiff } from "@/lib/review";
 import { DIFF_LAYOUT_KEY } from "@/stores/diffView";
+import { useReviewStore } from "@/stores/review";
 import { REVIEW_PANEL_KEY } from "@/stores/shell";
 import type { PullTrust } from "@/stores/trust";
 
@@ -33,6 +34,7 @@ const DIFF: FileDiff = {
 };
 
 type Core = {
+  pullProfile?: () => void;
   trust?: () => PullTrust;
   /** The saved profiles, and the one the repo uses. */
   profiles?: { id: number; name: string }[];
@@ -45,7 +47,7 @@ const UNTRUSTED: PullTrust = { trusted: false, head_repo: "same" };
 const CLAUDE = { id: 4, name: "Claude Code" };
 
 /** The app at the PR with its file open, over a fake core. By default the PR is trusted and its repo uses Claude Code. */
-async function mountApp({ trust = () => TRUSTED, profiles = [CLAUDE], profile = CLAUDE.id, setProfile = () => null }: Core = {}) {
+async function mountApp({ pullProfile = () => {}, trust = () => TRUSTED, profiles = [CLAUDE], profile = CLAUDE.id, setProfile = () => null }: Core = {}) {
   const sent: { cmd: string; args: unknown }[] = [];
   let used = profile;
   mockIPC((cmd, args) => {
@@ -71,7 +73,12 @@ async function mountApp({ trust = () => TRUSTED, profiles = [CLAUDE], profile = 
         return trust();
       case "trust_repo":
         return null;
+      case "list_drafts":
+        return [];
+      case "submit_review":
+        throw { kind: "submitted_not_cleared", message: "Sent, but your comments are still here." };
       case "pull_profile":
+        pullProfile();
         return { repo_id: 3, profile_id: used };
       case "list_agent_profiles":
         return profiles;
@@ -204,6 +211,19 @@ describe("The ? on hovered lines", () => {
     expect(showing()).toBe(false);
   });
 
+  it("stays put when only the window loses focus", async () => {
+    const { button, showing } = await mountApp();
+    const element = button().element as HTMLElement;
+    element.focus();
+    await button().trigger("keydown", { key: "ArrowDown" });
+
+    // The window going to the background blurs the element without taking its focus.
+    await button().trigger("blur");
+
+    expect(document.activeElement).toBe(element);
+    expect(showing()).toBe(true);
+  });
+
   it("is the only thing in the diff that opens Explain", async () => {
     const { line, hover, tab, argsOf } = await mountApp({ trust: () => UNTRUSTED });
 
@@ -261,6 +281,17 @@ describe("Explain tab", () => {
     await clickNumber("1");
     expect(findings().isVisible()).toBe(true);
     expect(text()).toBe("Half a thought");
+  });
+
+  it("gives way to Findings when something goes wrong with your comments", async () => {
+    const { ask, findings } = await mountApp();
+    await ask("new line");
+
+    await useReviewStore().submitReview("comment", "");
+    await flushPromises();
+
+    expect(findings().isVisible()).toBe(true);
+    expect(findings().get("[role=alert]").text()).toContain("still here");
   });
 
   it("forgets the hunk when another PR opens", async () => {
@@ -342,6 +373,25 @@ describe("Explain on an untrusted PR", () => {
 });
 
 describe("Explain with no profile", () => {
+  it("says why when the profile can't be read, dropping the last one, and offers Retry", async () => {
+    let fails = false;
+    const { ask, explain } = await mountApp({
+      pullProfile: () => {
+        if (fails) throw { kind: "database", message: "disk full" };
+      },
+    });
+    await ask("new line");
+    fails = true;
+    await ask("gone");
+    expect(explain().get("[role=alert]").text()).toContain("disk full");
+    expect(explain().text()).not.toContain("Claude Code");
+
+    fails = false;
+    await explain().findAll("button").find((b) => b.text() === "Retry")!.trigger("click");
+    await flushPromises();
+    expect(explain().text()).toContain("Claude Code");
+  });
+
   it("offers the saved profiles and saves the choice for the repo", async () => {
     const { ask, explain, argsOf } = await mountApp({ profile: null, profiles: [CLAUDE, { id: 7, name: "Kiro" }] });
     await ask("new line");

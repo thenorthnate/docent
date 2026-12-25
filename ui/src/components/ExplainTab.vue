@@ -45,7 +45,9 @@ async function load() {
     ]);
     if (id === latest) setup.value = { ...used, profiles };
   } catch (err) {
-    if (id === latest) error.value = messageOf(err);
+    if (id !== latest) return;
+    setup.value = null;
+    error.value = messageOf(err);
   }
 }
 // Asked again for each `?`, as the profile may have changed in Settings.
