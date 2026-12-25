@@ -40,6 +40,7 @@ Docent treats PR content as **hostile** until the user trusts the repo, branch o
 - forge token handling: acquiring, storing, and stripping tokens from child process environments, including reconnecting remembered hosts at startup and anything that writes account rows to the store
 - spawning agent, git and `gh` processes, and reading the login shell's `PATH`
 - checking an agent profile's command: a relative path would resolve inside a PR's worktree
+- building an agent's prompt: text from the PR goes in marked as untrusted content
 - each agent's lockdown: the session options, mode and refused arguments that keep a repo from changing what the agent may do
 - cloning: the folder a clone goes in, whose name the forge supplies, and deleting that folder after a failed clone
 - verification: running commands and managing the verify worktree
