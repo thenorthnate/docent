@@ -542,9 +542,36 @@ mod tests {
         assert_eq!(said, "It");
     }
 
+    /// Some agents exit as soon as they are done, with much of the answer
+    /// still to be read.
+    #[tokio::test]
+    async fn a_quick_answer_is_whole_when_the_agent_exits_at_once() {
+        let mut quick = vec![says("word "); 2000];
+        quick.extend([end_turn("end_turn"), json!({ "exit": 0 })]);
+        let pr = Pr::new(quick).await;
+
+        let (ended, said) = pr.answer().await;
+
+        assert_eq!(ended, Ok(RunEnd::Finished));
+        assert_eq!(said.len(), 2000 * "word ".len());
+    }
+
+    /// Half an answer isn't passed off as a whole one.
+    #[tokio::test]
+    async fn an_answer_the_agent_did_not_finish_has_failed() {
+        for reason in ["max_tokens", "refusal"] {
+            let pr = Pr::new([says("It counts"), end_turn(reason)]).await;
+
+            let (ended, said) = pr.answer().await;
+
+            assert_eq!(ended.unwrap_err().kind, "answer_unfinished", "{reason}");
+            assert_eq!(said, "It counts");
+        }
+    }
+
     #[tokio::test]
     async fn an_agent_that_says_nothing_has_failed() {
-        let pr = Pr::new([says(" \n"), end_turn("refusal")]).await;
+        let pr = Pr::new([says(" \n"), end_turn("end_turn")]).await;
 
         let (ended, _) = pr.answer().await;
 
