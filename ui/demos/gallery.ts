@@ -40,7 +40,7 @@ label:has(:checked) { cursor: zoom-out; }
 label:has(:focus-visible) { outline: 2px solid; outline-offset: 2px; }
 input { position: absolute; opacity: 0; }
 :checked + img { width: 1200px; }
-img, video { display: block; width: 100%; border: 1px solid #8886; border-radius: 6px; }
+img, video { display: block; box-sizing: border-box; width: 100%; border: 1px solid #8886; border-radius: 6px; }
 figcaption { margin-top: 8px; }
 </style>
 </head>
