@@ -56,8 +56,7 @@ const KNOWN_AGENTS: [KnownAgent; 2] = [
         command: "kiro-cli",
         args: &["acp"],
         install: "https://kiro.dev/docs/getting-started/installation/",
-        // Its restricted agent is #142.
-        lockdown: None,
+        lockdown: Some(Lockdown::Kiro),
     },
 ];
 

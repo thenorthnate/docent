@@ -120,7 +120,8 @@ fn started() -> Value {
         .map(|entry| entry.expect("entry").path())
         .collect();
     let env: std::collections::BTreeMap<_, _> = std::env::vars().collect();
-    json!({ "pid": std::process::id(), "cwd": cwd, "files": files, "env": env })
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    json!({ "pid": std::process::id(), "cwd": cwd, "files": files, "env": env, "args": args })
 }
 
 fn send(message: &Value) {
@@ -135,5 +136,7 @@ fn write_line(line: &str) {
 }
 
 fn write(log: &mut File, line: &Value) {
-    writeln!(log, "{line}").expect("write the log");
+    // In one write, so a test reading it meanwhile never sees half a line.
+    log.write_all(format!("{line}\n").as_bytes())
+        .expect("write the log");
 }

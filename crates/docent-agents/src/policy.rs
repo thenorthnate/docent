@@ -1,6 +1,7 @@
 //! The one fixed, read-only policy for an agent's permission requests
 //! (PLAN §5.6). Reading or searching the PR's worktree is allowed; anything
-//! else is refused, including whatever the policy doesn't recognise.
+//! else is refused, including whatever the policy doesn't recognise. An
+//! agent's lockdown can refuse everything instead.
 
 use std::path::Path;
 
@@ -10,13 +11,14 @@ use agent_client_protocol::v1::schema::{
 };
 
 /// Docent's answer to `request` from an agent running in `worktree`, and
-/// whether it allows it. An allowed request is allowed once, never always,
-/// so the agent asks again next time.
+/// whether it allows it. Nothing is allowed unless `may_allow`. An allowed
+/// request is allowed once, never always, so the agent asks again next time.
 pub(crate) fn answer(
     request: &RequestPermissionRequest,
     worktree: &Path,
+    may_allow: bool,
 ) -> (RequestPermissionResponse, bool) {
-    let allowed = allows(&request.tool_call.fields, worktree);
+    let allowed = may_allow && allows(&request.tool_call.fields, worktree);
     let wanted = if allowed {
         PermissionOptionKind::AllowOnce
     } else {
@@ -112,7 +114,7 @@ mod tests {
                 ToolCallUpdate::new("t1", fields),
                 every_option(),
             );
-            picked(&answer(&request, &self.worktree()))
+            picked(&answer(&request, &self.worktree(), true))
         }
     }
 
@@ -252,7 +254,7 @@ mod tests {
         let request =
             RequestPermissionRequest::new("s1", ToolCallUpdate::new("t1", fields), only_allow);
 
-        assert_eq!(picked(&answer(&request, &f.worktree())), None);
+        assert_eq!(picked(&answer(&request, &f.worktree(), true)), None);
 
         let mut fields = ToolCallUpdateFields::default();
         fields.kind = Some(ToolKind::Read);
@@ -264,7 +266,7 @@ mod tests {
         )];
         let request =
             RequestPermissionRequest::new("s1", ToolCallUpdate::new("t1", fields), only_always);
-        let (response, allowed) = answer(&request, &f.worktree());
+        let (response, allowed) = answer(&request, &f.worktree(), true);
         assert!(!allowed, "never allows for always");
         assert_eq!(response.outcome, RequestPermissionOutcome::Cancelled);
     }

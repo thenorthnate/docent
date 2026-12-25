@@ -2,15 +2,18 @@
 //! changing what it may do (PLAN §5.6). An agent without a lockdown never
 //! runs on a PR.
 
-use agent_client_protocol::v1::schema::Meta;
+use std::path::PathBuf;
+
+use agent_client_protocol::v1::schema::{Meta, SessionModeState};
 use serde_json::{Value, json};
 
-use crate::LaunchError;
+use crate::{LaunchError, kiro};
 
 /// How an agent is locked down for a run on a PR.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Lockdown {
     ClaudeCode,
+    Kiro,
     /// None at all: the mock agent does only what its script says.
     #[cfg(feature = "mock-agent")]
     Mock,
@@ -19,12 +22,62 @@ pub(crate) enum Lockdown {
 impl Lockdown {
     /// Refuses arguments that would start the agent outside its lockdown.
     pub(crate) fn check_args(self, args: &[String]) -> Result<(), LaunchError> {
-        // It makes the adapter run plain `claude`, which is sent none of the
-        // options below and loads the repo's settings.
-        if self == Self::ClaudeCode && args.iter().any(|arg| arg == "--cli") {
-            return Err(LaunchError::Arguments("--cli".to_string()));
+        let refused = match self {
+            // It makes the adapter run plain `claude`, which is sent none of
+            // the options below and loads the repo's settings.
+            Self::ClaudeCode => args.iter().find(|arg| *arg == "--cli"),
+            Self::Kiro => kiro::refused_arg(args),
+            #[cfg(feature = "mock-agent")]
+            Self::Mock => None,
+        };
+        refused.map_or(Ok(()), |arg| Err(LaunchError::Arguments(arg.clone())))
+    }
+
+    /// Arguments to start the agent with, after the profile's own.
+    pub(crate) fn args(self) -> &'static [&'static str] {
+        match self {
+            Self::Kiro => &kiro::ARGS,
+            Self::ClaudeCode => &[],
+            #[cfg(feature = "mock-agent")]
+            Self::Mock => &[],
         }
-        Ok(())
+    }
+
+    /// Puts in place what the agent loads as it starts. `variable` gives
+    /// what its environment will hold.
+    pub(crate) fn install(
+        self,
+        variable: impl Fn(&str) -> Option<PathBuf>,
+    ) -> Result<(), LaunchError> {
+        match self {
+            Self::Kiro => kiro::install(variable),
+            Self::ClaudeCode => Ok(()),
+            #[cfg(feature = "mock-agent")]
+            Self::Mock => Ok(()),
+        }
+    }
+
+    /// Checks the modes a new session offers, before one is selected.
+    pub(crate) fn check_modes(self, modes: Option<&SessionModeState>) -> Result<(), LaunchError> {
+        match self {
+            Self::Kiro => kiro::check_loaded(modes),
+            Self::ClaudeCode => Ok(()),
+            #[cfg(feature = "mock-agent")]
+            Self::Mock => Ok(()),
+        }
+    }
+
+    /// Whether the read-only policy may allow what the agent asks for. Kiro
+    /// needs nothing allowed: its agent's tools all run without asking. It
+    /// names MCP tools in its own way, so the policy might take one for a
+    /// read.
+    pub(crate) fn may_allow(self) -> bool {
+        match self {
+            Self::Kiro => false,
+            Self::ClaudeCode => true,
+            #[cfg(feature = "mock-agent")]
+            Self::Mock => true,
+        }
     }
 
     /// The `_meta` to open the session with. Opening it is what loads a
@@ -36,6 +89,7 @@ impl Lockdown {
                 let meta = json!({ "options": options });
                 Some(Meta::from_iter([("claudeCode".to_string(), meta)]))
             }
+            Self::Kiro => None,
             #[cfg(feature = "mock-agent")]
             Self::Mock => None,
         }
@@ -47,6 +101,7 @@ impl Lockdown {
             // Asks before it acts. Sessions start in `auto`, where Claude
             // approves actions itself.
             Self::ClaudeCode => Some("default"),
+            Self::Kiro => Some(kiro::AGENT),
             #[cfg(feature = "mock-agent")]
             Self::Mock => None,
         }
