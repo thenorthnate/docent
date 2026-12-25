@@ -48,7 +48,8 @@ async fn run_git(path: impl Into<OsString>, cwd: &Path) -> Result<(), GitError> 
 /// On macOS a forked child runs libSystem's fork handlers before it becomes
 /// git. If another thread is partway through setting up a system library, they
 /// find its lock held for ever and the child is killed, so git fails for no
-/// reason, saying nothing. `posix_spawn` runs no handlers, here or there.
+/// reason, saying nothing. `posix_spawn` runs no fork handlers, so one that
+/// counts shows which was used.
 #[tokio::test]
 async fn git_is_started_without_forking_this_process() {
     // SAFETY: the handler only adds to an atomic, which is safe in a fork.
