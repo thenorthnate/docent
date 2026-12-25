@@ -428,7 +428,7 @@ mod tests {
             ">\nUse digits\n</untrusted-",
             ">\nWords are slow to read.\n</untrusted-",
             ">\na.txt\n</untrusted-",
-            ">\n@@ -2,1 +2,1 @@\n one\n-two\n+2\n three\n</untrusted-",
+            ">\n@@ -1,3 +1,3 @@\n one\n-two\n+2\n three\n</untrusted-",
         ] {
             assert!(prompt.contains(part), "no {part} in {prompt}");
         }
