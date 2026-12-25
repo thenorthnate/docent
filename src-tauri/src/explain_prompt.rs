@@ -246,7 +246,10 @@ mod tests {
 
         let key = key_of(&prompt);
         assert_ne!(key, key_of(&explain_prompt(&lens(), &hostile)));
-        let (open, close) = (format!("\n<untrusted-{key}>\n"), format!("\n</untrusted-{key}>\n"));
+        let (open, close) = (
+            format!("\n<untrusted-{key}>\n"),
+            format!("\n</untrusted-{key}>\n"),
+        );
         let mut outside = String::new();
         for part in prompt.split(&open) {
             outside.push_str(part.split_once(&close).map_or(part, |(_, after)| after));

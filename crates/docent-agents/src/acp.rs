@@ -23,7 +23,7 @@ use crate::backend::{AgentBackend, AgentInfo, LaunchError};
 use crate::process::{AgentProcess, RunningAgents};
 use crate::profiles::{find_program, known_agent, lockdown};
 use crate::run::{RunEnd, RunEvent};
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::Sender;
 use tokio_util::sync::CancellationToken;
 
 /// Parent variables passed on to agents, so they find the user's login and
@@ -231,7 +231,7 @@ impl AgentBackend for AcpBackend {
         profile: &NewAgentProfile,
         worktree: &Path,
         prompt: &str,
-        events: UnboundedSender<RunEvent>,
+        events: Sender<RunEvent>,
         cancel: CancellationToken,
     ) -> Result<RunEnd, LaunchError> {
         let result = self

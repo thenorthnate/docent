@@ -148,7 +148,7 @@ impl HostileRepo {
                 value: "haiku".into(),
             }],
         };
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(100_000);
         let cancel = CancellationToken::new();
         let stop = cancel.clone();
         tokio::spawn(async move {
