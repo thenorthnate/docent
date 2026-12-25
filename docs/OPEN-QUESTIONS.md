@@ -202,7 +202,7 @@ From the M1 breakdown ([#10](https://github.com/thenorthnate/docent/issues/10)) 
 |---|---|
 | Content Security Policy | `script-src 'self'` only: no inline script, eval or remote host. Tauri adds hashes for its own scripts. `style-src` allows `'unsafe-inline'` (Tauri's style nonces are switched off so it takes effect), since styles can't run code. `object-src`, `frame-src`, `base-uri` and `form-action` are `'none'`. A test in `src-tauri` fails if `script-src` loosens |
 | Images in PR Markdown | Shown when served over https (`img-src 'self' data: https:`), as on GitHub. The trade-off: opening a PR fetches from hosts its author chose, which tells them when you looked |
-| Links in PR Markdown | Don't navigate: a click would take the app window away from Docent. The URL shows on hover. Opening links in the system browser is a follow-up |
+| Links in PR Markdown | Don't navigate: a click would take the app window away from Docent. The URL shows on hover. ~~Opening links in the system browser is a follow-up~~ **Superseded** by #54 (see below): links open in the browser |
 | Markdown rendering | `markdown-it` with `html: false`: raw HTML shows as text. It is the only path from forge content to `v-html` |
 | Timeline and checks | The latest 100 timeline events (the newest reviews matter most) and the first 100 checks, from one GraphQL query. A longer timeline says it was cut short |
 
@@ -383,3 +383,11 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | Demo data | Made up, in each demo's `mocks.ts`. A command without a mock fails the demo, even if the UI handles the error |
 | What demos can't show | The Rust core, real IPC and WKWebView: demos run in Chromium. PRs that depend on those still run `just dev` |
 | Installing the browser | `just demo-setup`, once. Not in `just setup`, which CI runs without needing a browser |
+
+### Added while opening Markdown links (#54)
+
+| Topic | Decision |
+|---|---|
+| Who opens a link | The core's `open_link` command, called from Rust like the data folder's reveal. The issue first asked for an `opener` capability limited to http(s), but with one a page could call the plugin directly and skip the core's check |
+| Links that aren't `http:` or `https:` | Refused, with a message under the text. That includes `mailto:` and relative links, which GitHub would resolve against the repo |
+| Where links open | Wherever forge Markdown is shown, not only the Overview tab: the inbox preview, review threads and comment previews share one component |

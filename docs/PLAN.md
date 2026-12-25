@@ -318,6 +318,7 @@ Fork PRs always need **Trust this PR**, even in a trusted repo, and that resets 
 - **MCP tools**: denied unless on the profile's allowlist, including any new tools a server adds later. Lens sessions get Jira **read** tools only (get, search), so injected content can't write to Jira. Under Kiro, a tool outside the agent's `allowedTools` becomes a permission request, which Docent denies. Jira's sign-in doesn't work yet for Kiro over ACP (`OPEN-QUESTIONS.md` 4b); until it does, Explain under Kiro carries on without tickets.
 - A full OS sandbox around the agent process is decided at M8, before public release.
 - **Content Security Policy**: forge content (PR bodies, comments) and agent output are hostile, so they're rendered as Markdown with raw HTML escaped, never as raw HTML, and the CSP lets only the app's own bundled scripts run. It replaced the generator's `csp: null` in the Overview tab slice (#21); `OPEN-QUESTIONS.md` has the directives.
+- **Links in Markdown** open in your default browser, never in Docent's window. The core opens them, and only `http:` and `https:` URLs; the UI has no permission to open anything itself.
 
 **Permission modes** (per agent profile):
 

@@ -8,6 +8,7 @@ mod data_folder;
 mod drafts;
 mod evict;
 mod inbox;
+mod links;
 mod moves;
 #[cfg(all(test, unix))]
 mod pr_fixture;
@@ -578,6 +579,18 @@ fn reveal_data_folder(app: AppHandle) -> Result<(), CommandError> {
     })
 }
 
+/// Opens a link from rendered Markdown in the user's default browser. The
+/// link comes from the webview, so `web_url` decides whether it may open.
+/// Off the main thread, because the opener waits for the system's launcher.
+#[tauri::command(async)]
+fn open_link(link: String) -> Result<(), CommandError> {
+    let url = links::web_url(&link)?;
+    tauri_plugin_opener::open_url(url.as_str(), None::<&str>).map_err(|err| CommandError {
+        kind: "open_failed",
+        message: format!("Docent couldn't open the link in your browser: {err}"),
+    })
+}
+
 /// Removes the worktrees and pins of PRs that closed or merged. The inbox
 /// runs it on each refresh.
 #[tauri::command]
@@ -746,6 +759,7 @@ pub fn run() {
             list_sections,
             list_watched_repos,
             moved_blocks,
+            open_link,
             open_pr_worktree,
             pull_overview,
             reanchor_drafts,
@@ -790,8 +804,9 @@ mod tests {
     }
 
     /// `reveal_data_folder` calls the opener from Rust on the core's own
-    /// path. The plugin isn't registered and the webview is granted none of
-    /// its permissions, so a page can't open or reveal a path it chooses.
+    /// path, and `open_link` only on a URL that `links::web_url` passed. The
+    /// plugin isn't registered and the webview is granted none of its
+    /// permissions, so a page can't open or reveal a path it chooses.
     #[test]
     fn the_webview_cannot_open_or_reveal_paths_itself() {
         let capability: serde_json::Value =
