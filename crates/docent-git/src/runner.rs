@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::ErrorKind;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -20,6 +20,8 @@ use crate::GitError;
 /// credential-manager prompts are off.
 #[derive(Debug, Clone)]
 pub struct Git {
+    /// The `PATH` git is looked for on, and given: absolute folders only.
+    path: OsString,
     env: Vec<(OsString, OsString)>,
     /// How long a watched git may print nothing before it is killed.
     stall_limit: Duration,
@@ -87,10 +89,16 @@ impl Git {
                     .is_some_and(|name| ALLOWED.contains(&name) || name.starts_with("LC_"))
             })
             .collect();
-        env.push(("PATH".into(), path));
+        // Git runs in a PR's worktree, so a relative folder would let the PR
+        // supply git, or the ssh it starts.
+        let folders = std::env::split_paths(&path).filter(|dir| dir.is_absolute());
+        // Only fails on a `:` inside a folder, which `split_paths` can't give.
+        let path = std::env::join_paths(folders).unwrap_or_default();
+        env.push(("PATH".into(), path.clone()));
         env.push(("GIT_TERMINAL_PROMPT".into(), "0".into()));
         env.push(("GCM_INTERACTIVE".into(), "never".into()));
         Self {
+            path,
             env,
             stall_limit: NETWORK_TIMEOUT,
         }
@@ -104,8 +112,14 @@ impl Git {
     }
 
     /// `git <args>` in `cwd`, with the scrubbed environment and no input.
-    fn command(&self, cwd: &Path, args: &[&str]) -> Command {
-        let mut command = Command::new("git");
+    ///
+    /// Git is started by its full path. Given a bare name and a `PATH` of its
+    /// own, the standard library forks instead of using `posix_spawn`, and on
+    /// macOS a child forked while another thread is setting up a system
+    /// library is killed before it becomes git.
+    fn command(&self, cwd: &Path, args: &[&str]) -> Result<Command, GitError> {
+        let program = find_git(&self.path).ok_or(GitError::NotFound)?;
+        let mut command = Command::new(program);
         command
             .args(args)
             .current_dir(cwd)
@@ -113,7 +127,7 @@ impl Git {
             .envs(self.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::null())
             .kill_on_drop(true);
-        command
+        Ok(command)
     }
 
     /// Runs `git <args>` in `cwd` and returns its stdout. A failure is
@@ -141,7 +155,7 @@ impl Git {
         args: &[&str],
         timeout: Duration,
     ) -> Result<Vec<u8>, GitError> {
-        let run = self.command(cwd, args).output();
+        let run = self.command(cwd, args)?.output();
         let output = match tokio::time::timeout(timeout, run).await {
             Err(_) => return Err(self.failed(cwd, args, "timed out")),
             Ok(Err(err)) if err.kind() == ErrorKind::NotFound => return Err(GitError::NotFound),
@@ -165,7 +179,7 @@ impl Git {
         mut on_line: impl FnMut(&str) -> bool,
     ) -> Result<(), GitError> {
         let spawned = self
-            .command(cwd, args)
+            .command(cwd, args)?
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             // Its messages are matched and shown, so not in the user's language.
@@ -240,6 +254,21 @@ impl Git {
         );
         GitError::Failed(why.to_string())
     }
+}
+
+/// The first `git` in the folders of `path` that can be run.
+fn find_git(path: &OsStr) -> Option<PathBuf> {
+    std::env::split_paths(path)
+        .map(|dir| dir.join("git"))
+        .find(|file| file.is_absolute() && is_executable(file))
+}
+
+fn is_executable(file: &Path) -> bool {
+    let Ok(metadata) = file.metadata() else {
+        return false;
+    };
+    let mode = std::os::unix::fs::PermissionsExt::mode(&metadata.permissions());
+    metadata.is_file() && mode & 0o111 != 0
 }
 
 /// What a watched git did next.
