@@ -263,12 +263,9 @@ fn find_git(path: &OsStr) -> Option<PathBuf> {
         .find(|file| file.is_absolute() && is_executable(file))
 }
 
+/// Whether this user may run `file`, as the system would decide it.
 fn is_executable(file: &Path) -> bool {
-    let Ok(metadata) = file.metadata() else {
-        return false;
-    };
-    let mode = std::os::unix::fs::PermissionsExt::mode(&metadata.permissions());
-    metadata.is_file() && mode & 0o111 != 0
+    file.is_file() && rustix::fs::access(file, rustix::fs::Access::EXEC_OK).is_ok()
 }
 
 /// What a watched git did next.
