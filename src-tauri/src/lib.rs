@@ -39,7 +39,7 @@ use docent_forge::{
     AccountSummary, Accounts, GhCli, PullOverview, PullThreads, Section, SectionPulls,
     ThreadComment,
 };
-use docent_git::{ChangedFile, DiffOptions, FileDiff, Git, Hunk, PrMovedBlock};
+use docent_git::{ChangedFile, DiffOptions, FileDiff, Git, PrMovedBlock};
 use docent_store::{
     AccountProfile, Draft, DraftId, NewAgentProfile, OpenReview, ProfileId, ProfileUses, RepoId,
     Store, ViewedFile, WatchedRepo,
@@ -521,38 +521,21 @@ async fn pull_profile(
     pull_profile::pull_profile(&store, &pr).await
 }
 
-/// Asks the PR's agent about `hunk` of one changed file, named as for
-/// `file_diff`, and streams the answer to `on_text`. Trusted PRs only.
-/// Replaces the PR's last Explain.
+/// Asks the PR's agent about one hunk, and streams the answer to `on_text`.
+/// Trusted PRs only. Replaces the PR's last Explain.
 #[tauri::command]
-#[allow(clippy::too_many_arguments)]
 async fn explain_hunk(
-    range: changed_files::PullRange,
-    path: String,
-    blobs: changed_files::FileBlobs,
-    hunk: Hunk,
+    request: explain::ExplainRequest,
     on_text: Channel<String>,
     app: AppHandle,
     state: State<'_, AppState>,
     store: State<'_, Store>,
 ) -> Result<RunEnd, CommandError> {
-    let pr = viewed::PullRef {
-        host: range.host.clone(),
-        owner: range.owner.clone(),
-        repo: range.repo.clone(),
-        number: range.number,
-    };
     // Before anything waits, so a Cancel sent after this finds it.
-    let turn = state.explains.start(&pr);
+    let turn = state.explains.start(&request.range.pr());
     let accounts = state.accounts(&store).await;
     let worktrees = worktrees(&app, &state, &store).await?;
     let agents = state.agents().await;
-    let request = explain::ExplainRequest {
-        range,
-        path,
-        blobs,
-        hunk,
-    };
     explain::explain(accounts, &worktrees, &agents, &request, turn, |text| {
         // The window may have gone.
         let _ = on_text.send(text);

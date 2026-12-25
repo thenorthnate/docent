@@ -62,9 +62,8 @@ impl Lens {
     }
 
     /// The built-in Explain lens.
-    pub fn explain() -> Self {
+    pub fn explain() -> Result<Self, LensError> {
         Self::parse(include_str!("../../../lenses/explain.md"))
-            .expect("the built-in lens is valid, as a test checks")
     }
 }
 
@@ -108,7 +107,7 @@ mod tests {
 
     #[test]
     fn the_built_in_explain_lens_is_valid() {
-        let lens = Lens::explain();
+        let lens = Lens::explain().expect("a lens");
 
         assert_eq!((&*lens.id, &*lens.name), ("explain", "Explain"));
         assert!(lens.prompt.starts_with("You are helping"));

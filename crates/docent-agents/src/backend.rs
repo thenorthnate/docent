@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use docent_store::NewAgentProfile;
-use tokio::sync::mpsc::Sender;
+use tokio::sync::mpsc::UnboundedSender;
 use tokio_util::sync::CancellationToken;
 
 use crate::run::{RunEnd, RunEvent};
@@ -23,8 +23,7 @@ pub trait AgentBackend {
     /// Runs the profile's agent in `worktree`, a trusted PR's, sends it
     /// `prompt`, and streams the reply to `events` until it ends its turn.
     /// Every permission request gets the fixed read-only policy's answer.
-    /// Cancelling asks the agent to stop, and kills it if it doesn't. While
-    /// `events` is full the agent waits, so keep reading it until the run ends.
+    /// Cancelling asks the agent to stop, and kills it if it doesn't.
     ///
     /// Nothing here checks trust: the caller must have.
     fn run(
@@ -32,7 +31,7 @@ pub trait AgentBackend {
         profile: &NewAgentProfile,
         worktree: &Path,
         prompt: &str,
-        events: Sender<RunEvent>,
+        events: UnboundedSender<RunEvent>,
         cancel: CancellationToken,
     ) -> impl Future<Output = Result<RunEnd, LaunchError>> + Send;
 }

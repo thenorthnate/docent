@@ -372,7 +372,7 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | The lens file format | One `key: value` per line between `---` lines, then the prompt. Not YAML, so no parser to depend on; M3 can add one if lenses need lists. Unknown keys are skipped |
 | What a lens file holds | Instructions only. Docent adds the PR's text and the hunk after them, so a lens can't leave them unmarked |
 | Marking untrusted text | Each piece goes in a tag with a random key, new for every prompt, so PR text can't close it. This lowers the risk of prompt injection but can't rule it out; the read-only lockdown is what limits the harm |
-| Limits | 32 KB each for the description and the hunk, and the prompt says when one was cut. An answer over 256 KB stops the run with an error |
+| Limits | 32 KB each for the description and the hunk, and the prompt says when one was cut. An answer over 256 KB stops the run with an error. The ACP library queues what an agent writes without a limit, so Docent reads events at once and caps the total, rather than making the agent wait |
 | Replacing a running Explain | The new one waits until the old agent has stopped, so two never run on a PR at once |
 | Leaving the PR, or opening it again | Stops its Explain. Its worktree may move to another commit, and until #145 the answer isn't kept |
 

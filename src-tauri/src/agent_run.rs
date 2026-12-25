@@ -5,7 +5,7 @@
 use docent_agents::{AgentBackend, CancellationToken, RunEnd, RunEvent, profiles};
 use docent_forge::Forge;
 use docent_store::ProfileId;
-use tokio::sync::mpsc::Sender;
+use tokio::sync::mpsc::UnboundedSender;
 
 use crate::command_error::CommandError;
 use crate::trust;
@@ -21,13 +21,13 @@ pub struct RunRequest {
 
 /// Runs the requested agent on the PR, in its open worktree, streaming what
 /// happens to `events`. Refused unless the PR is trusted now. The worktree
-/// stays where it is until the run ends. Keep reading `events` until then too.
+/// stays where it is until the run ends.
 pub async fn run_agent(
     forge: &impl Forge,
     worktrees: &Worktrees,
     backend: &impl AgentBackend,
     request: &RunRequest,
-    events: Sender<RunEvent>,
+    events: UnboundedSender<RunEvent>,
     cancel: CancellationToken,
 ) -> Result<RunEnd, CommandError> {
     let RunRequest {
@@ -86,7 +86,7 @@ mod tests {
             _: &NewAgentProfile,
             worktree: &Path,
             _: &str,
-            events: Sender<RunEvent>,
+            events: UnboundedSender<RunEvent>,
             cancel: CancellationToken,
         ) -> Result<RunEnd, LaunchError> {
             self.ran_in.lock().unwrap().push(worktree.to_path_buf());
@@ -97,8 +97,9 @@ mod tests {
                     .status();
                 assert!(status.unwrap().success(), "{command}");
             }
-            let text = "Done.".into();
-            let _ = events.send(RunEvent::Text { text }).await;
+            let _ = events.send(RunEvent::Text {
+                text: "Done.".into(),
+            });
             cancel.cancelled().await;
             Ok(RunEnd::Cancelled)
         }
@@ -216,7 +217,7 @@ mod tests {
                 repo_id: "R_hello".into(),
                 head_repo,
             });
-            let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
             let cancel = CancellationToken::new();
             let request = self.request();
             let running = run_agent(
@@ -294,7 +295,7 @@ mod tests {
     async fn no_agent_starts_when_the_forge_cannot_say() {
         let h = Hostile::new().await;
         h.f.store.trust_repo(h.f.repo, "R_hello").await.unwrap();
-        let (tx, _rx) = tokio::sync::mpsc::channel(8);
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
 
         let ended = run_agent(
             &FakeForge::default(),
@@ -318,7 +319,7 @@ mod tests {
             repo_id: "R_hello".into(),
             head_repo: HeadRepo::Same,
         });
-        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let cancel = CancellationToken::new();
         let request = h.request();
         let running = run_agent(&forge, &h.worktrees, &h.agent, &request, tx, cancel.clone());
@@ -352,7 +353,7 @@ mod tests {
             repo_id: "R_hello".into(),
             head_repo: HeadRepo::Same,
         });
-        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let cancel = CancellationToken::new();
         let request = h.request();
         let opening = h.worktrees.in_use.read().await;

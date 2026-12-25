@@ -8,7 +8,8 @@ use std::time::Duration;
 use docent_agents::{AgentBackend, CancellationToken, Lens, RunEnd, RunEvent};
 use docent_forge::Forge;
 use docent_git::{DiffOptions, FileDiff, Hunk};
-use tokio::sync::mpsc::{Receiver, channel};
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+use tokio::time::{MissedTickBehavior, interval};
 
 use crate::agent_run::{RunRequest, run_agent};
 use crate::changed_files::{FileBlobs, PullRange};
@@ -19,9 +20,6 @@ use crate::review;
 use crate::viewed::PullRef;
 use crate::worktrees::Worktrees;
 
-/// How many events wait to be read before the agent is held back.
-const EVENT_BUFFER: usize = 64;
-
 /// How often the webview gets what the agent has said since.
 const BATCH_EVERY: Duration = Duration::from_millis(50);
 
@@ -29,6 +27,7 @@ const BATCH_EVERY: Duration = Duration::from_millis(50);
 const MAX_ANSWER_BYTES: usize = 256 * 1024;
 
 /// The hunk to explain, as the diff viewer names it.
+#[derive(serde::Deserialize)]
 pub struct ExplainRequest {
     pub range: PullRange,
     /// The file, as `changed_files` listed it.
@@ -41,11 +40,11 @@ pub struct ExplainRequest {
 #[derive(Default)]
 pub struct Explains(Mutex<HashMap<(String, u64), Turn>>);
 
-/// One Explain's place among its PR's.
+/// One Explain's go at running, after the PR's others.
 #[derive(Clone, Default)]
 pub struct Turn {
     cancel: CancellationToken,
-    /// Locked while one of the PR's Explains runs.
+    /// Shared by the PR's Explains, and locked by the one that is running.
     running: Arc<tokio::sync::Mutex<()>>,
 }
 
@@ -102,21 +101,29 @@ pub async fn explain(
         return Ok(RunEnd::Cancelled);
     }
     let run = prepare(forge, worktrees, request).await?;
-    let (tx, rx) = channel(EVENT_BUFFER);
+    let (tx, rx) = unbounded_channel();
     let (ended, answer) = tokio::join!(
         run_agent(forge, worktrees, backend, &run, tx, cancel.clone()),
         stream(rx, on_text, &cancel),
     );
-    match (answer, ended?) {
-        (Answer::TooLong, _) => Err(CommandError {
-            kind: "answer_too_long",
-            message: "The agent's answer was too long to show, so it was stopped.".to_string(),
-        }),
-        (Answer::Blank, RunEnd::Finished) => Err(CommandError {
-            kind: "no_answer",
-            message: "The agent finished without an answer.".to_string(),
-        }),
-        (_, ended) => Ok(ended),
+    let failed = |kind, message: &str| {
+        let message = message.to_string();
+        Err(CommandError { kind, message })
+    };
+    // However the run ended, this is why.
+    if let Answer::TooLong = answer {
+        let message = "The agent's answer was too long to show, so it was stopped.";
+        return failed("answer_too_long", message);
+    }
+    match (ended?, answer) {
+        (RunEnd::Unfinished, _) => failed(
+            "answer_unfinished",
+            "The agent stopped before its answer was finished.",
+        ),
+        (RunEnd::Finished, Answer::Blank) => {
+            failed("no_answer", "The agent finished without an answer.")
+        }
+        (ended, _) => Ok(ended),
     }
 }
 
@@ -134,12 +141,7 @@ async fn prepare(
         hunk,
     } = request;
     let (host, owner, repo) = (&*range.host, &*range.owner, &*range.repo);
-    let pr = PullRef {
-        host: host.to_string(),
-        owner: owner.to_string(),
-        repo: repo.to_string(),
-        number: range.number,
-    };
+    let pr = range.pr();
     let profile = pull_profile(&worktrees.store, &pr).await?.profile_id;
     let profile = profile.ok_or_else(|| CommandError {
         kind: "no_profile",
@@ -175,7 +177,7 @@ async fn prepare(
         old_path: file.old_path.as_deref(),
         hunk: &hunk_text(&old, &new, hunk).ok_or_else(missing)?,
     };
-    let prompt = explain_prompt(&Lens::explain(), &subject);
+    let prompt = explain_prompt(&Lens::explain()?, &subject);
     Ok(RunRequest {
         pr,
         profile,
@@ -190,35 +192,41 @@ enum Answer {
     TooLong,
 }
 
-/// Gives `on_text` what the agent says, joining what came since the last
-/// time. Cancels the run if it says too much.
+/// Gives `on_text` what the agent says, a batch at a time. Reads each event
+/// as soon as it comes, so none pile up, and cancels the run if the agent
+/// says too much.
 async fn stream(
-    mut events: Receiver<RunEvent>,
+    mut events: UnboundedReceiver<RunEvent>,
     on_text: impl Fn(String),
     cancel: &CancellationToken,
 ) -> Answer {
     let mut answer = Answer::Blank;
     let mut length = 0;
-    let mut batch = Vec::new();
-    while events.recv_many(&mut batch, EVENT_BUFFER).await > 0 {
-        let mut said = String::new();
-        for event in batch.drain(..) {
-            if let RunEvent::Text { text } = event {
-                said.push_str(&text);
-            }
+    let mut batch = String::new();
+    let mut send = interval(BATCH_EVERY);
+    send.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            event = events.recv() => match event {
+                Some(RunEvent::Text { text }) => {
+                    length += text.len();
+                    if length > MAX_ANSWER_BYTES {
+                        cancel.cancel();
+                        return Answer::TooLong;
+                    }
+                    if !text.trim().is_empty() {
+                        answer = Answer::Text;
+                    }
+                    batch.push_str(&text);
+                }
+                Some(RunEvent::Permission { .. }) => {}
+                None => break,
+            },
+            _ = send.tick(), if !batch.is_empty() => on_text(std::mem::take(&mut batch)),
         }
-        length += said.len();
-        if length > MAX_ANSWER_BYTES {
-            cancel.cancel();
-            return Answer::TooLong;
-        }
-        if !said.trim().is_empty() {
-            answer = Answer::Text;
-        }
-        if !said.is_empty() {
-            on_text(said);
-        }
-        tokio::time::sleep(BATCH_EVERY).await;
+    }
+    if !batch.is_empty() {
+        on_text(batch);
     }
     answer
 }
@@ -341,7 +349,7 @@ mod tests {
             on_text: impl Fn(String),
         ) -> Result<RunEnd, CommandError> {
             let agents = AcpBackend::new("/usr/bin:/bin".into(), RunningAgents::default());
-            let turn = self.explains.start(&pr());
+            let turn = self.explains.start(&pull_ref());
             let (forge, worktrees) = (&self.forge, &self.worktrees);
             soon(explain(forge, worktrees, &agents, &request, turn, on_text)).await
         }
@@ -378,7 +386,7 @@ mod tests {
         waited.expect("took over 20 seconds")
     }
 
-    fn pr() -> PullRef {
+    fn pull_ref() -> PullRef {
         PullRef {
             host: "github.com".into(),
             owner: "octocat".into(),
@@ -412,7 +420,10 @@ mod tests {
         assert_eq!(ended, Ok(RunEnd::Finished));
         assert_eq!(said, "It **counts** in digits.");
         let prompt = pr.prompt();
-        assert!(prompt.starts_with(&Lens::explain().prompt), "{prompt}");
+        assert!(
+            prompt.starts_with(&Lens::explain().unwrap().prompt),
+            "{prompt}"
+        );
         for part in [
             ">\nUse digits\n</untrusted-",
             ">\nWords are slow to read.\n</untrusted-",
@@ -429,7 +440,7 @@ mod tests {
         let pr = Pr::new([says("So far"), json!("read"), end_turn("cancelled")]).await;
 
         // The agent only ends once cancelled, which only its text brings on.
-        let on_text = |_| pr.explains.cancel(&self::pr());
+        let on_text = |_| pr.explains.cancel(&pull_ref());
         let ended = pr.ask(pr.request(), on_text).await;
 
         assert_eq!(ended, Ok(RunEnd::Cancelled));
@@ -476,7 +487,7 @@ mod tests {
         });
         let second = async {
             soon(spoken).await.unwrap();
-            pr.ask(pr.request(), |_| pr.explains.cancel(&self::pr()))
+            pr.ask(pr.request(), |_| pr.explains.cancel(&pull_ref()))
                 .await
         };
         let (first, second) = tokio::join!(first, second);
@@ -490,13 +501,16 @@ mod tests {
     #[tokio::test]
     async fn only_the_same_prs_explain_is_cancelled() {
         let explains = Explains::default();
-        let turn = explains.start(&pr());
+        let turn = explains.start(&pull_ref());
 
-        explains.cancel(&PullRef { number: 8, ..pr() });
+        explains.cancel(&PullRef {
+            number: 8,
+            ..pull_ref()
+        });
         assert!(!turn.cancel.is_cancelled());
         explains.cancel(&PullRef {
             repo: "hello-world".into(),
-            ..pr()
+            ..pull_ref()
         });
         assert!(turn.cancel.is_cancelled());
     }
@@ -511,7 +525,7 @@ mod tests {
         });
         let opening = async {
             soon(spoken).await.unwrap();
-            pr.explains.stop(&self::pr()).await;
+            pr.explains.stop(&pull_ref()).await;
             let (opened, _) = pr
                 .worktrees
                 .open("github.com", "octocat", "Hello-World", 7)
