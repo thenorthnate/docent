@@ -42,3 +42,11 @@ setup:
 # Run the app with hot reload
 dev:
     pnpm tauri dev
+
+# Install the headless browser that demos use (once)
+demo-setup:
+    pnpm --filter docent-ui demo-setup
+
+# Save screenshots of a demo from ui/demos/ to target/demos/<name>/
+demo name:
+    pnpm --filter docent-ui demo {{quote(name)}}

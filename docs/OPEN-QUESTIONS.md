@@ -176,7 +176,7 @@ From the M1 breakdown ([#10](https://github.com/thenorthnate/docent/issues/10)) 
 | Hunk fidelity | The M1 viewer stops CodeMirror's `makePresentable` from sliding or merging git's hunks |
 | Content Security Policy | A real CSP replaces `csp: null` with the first M1 slice that renders forge or agent content |
 | Linux CI | Switches from `cargo check` to the full `just check` once platform-specific Rust lands |
-| Playwright smoke flows | Set up once M1 has an inbox → PR → diff flow |
+| Playwright smoke flows | Set up once M1 has an inbox → PR → diff flow. #175 set up Playwright for demos; the flows are still to write |
 | `release-please` and the app icon | At M8, before the first release |
 
 ### Added while connecting GitHub hosts (#12)
@@ -373,3 +373,13 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | Deleting a profile in use | The database clears its assignments with it, so a new profile that gets the same id inherits nothing. The warning also names unwatched repos, which lose theirs too |
 | Unwatching a repo | Keeps its own profile, like its binding, but it uses none until it's watched again |
 | Connecting an account again, even as another login | Keeps its profile: there is one account per host |
+
+### Added while replacing screen recordings in PRs (#175)
+
+| Topic | Decision |
+|---|---|
+| How a PR shows a UI change | Screenshots from a headless browser. Recording the screen needs a macOS permission and someone at the Mac, and `gh` can't attach a video to a PR |
+| Where the screenshots go | A private Claude artifact, readable on a phone. Not the repo, which is public and would grow with every PR |
+| Demo data | Made up, in each demo's `mocks.ts`. A command without a mock fails the demo, even if the UI handles the error |
+| What demos can't show | The Rust core, real IPC and WKWebView: demos run in Chromium. PRs that depend on those still run `just dev` |
+| Installing the browser | `just demo-setup`, once. Not in `just setup`, which CI runs without needing a browser |

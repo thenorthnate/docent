@@ -94,7 +94,8 @@ docent/
 ├─ ui/                   # Vue 3 + TS + Vite + Tailwind
 │  ├─ src/views/         # Inbox, PullRequest, Explore, Settings
 │  ├─ src/components/    # DiffViewer, FileTree, AgentPanel, FindingCard, CommentBox…
-│  └─ src/stores/        # Pinia stores
+│  ├─ src/stores/        # Pinia stores
+│  └─ demos/             # demo scripts and their mocks, not in the release build
 ├─ lenses/               # built-in agent definitions (markdown + frontmatter)
 ├─ docs/
 └─ .github/workflows/    # CI + release builds (tauri-action)
@@ -537,7 +538,8 @@ Each milestone is a set of short-lived branches off `main`.
 - **Hostile-repo fixtures**: repos with malicious `.kiro/`, `.claude/`, `.mcp.json`, `.docent/lenses/` and linter configs, proving nothing runs before trust, and no build or test runs without **allow verification** or on a fork PR.
 - **Moved-code fixtures**: `docent-git` tests for moves within a file, across files, and moved-with-changes.
 - **Mock agent** also scripts out-of-allowlist shell requests and write requests outside the verify worktree, which must be denied.
-- **Frontend**: Vitest + Vue Test Utils for components and stores. Playwright for a few smoke flows against the Vite dev build with mocked `invoke`, set up once M1 has a flow worth smoking (inbox → open PR → diff). Not set up yet.
+- **Frontend**: Vitest + Vue Test Utils for components and stores. Playwright for a few smoke flows against the Vite dev build with mocked `invoke`. The flows aren't written yet, but demos (below) set up what they need.
+- **Demos**: `just demo <name>` drives the real UI in headless Chromium with Playwright, against the Vite dev server with Tauri commands mocked and made-up data, and saves captioned screenshots for the PR. They show a change to the reviewer; they aren't tests, and CI doesn't run them. They don't cover the Rust core, real IPC or WKWebView.
 - **CI**: GitHub Actions on macOS arm64 (`just check` and `tauri build`), plus a cheap Linux `cargo check`. The Linux job switches to the full `just check` once platform-specific Rust lands (`docent-git`, process spawning). The full OS matrix arrives at M8.
 
 ## 9. Open-source hygiene

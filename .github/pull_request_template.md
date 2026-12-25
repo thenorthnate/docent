@@ -16,7 +16,7 @@ Closes #
 
 ## Demo
 
-<!-- Required. UI change: attach a screen recording of the feature running in the app (`just dev`), used as intended. Backend only: "No UI changes", plus what running the app showed (log lines, store query output, command output). Docs only: "Docs only, nothing to run". See CONTRIBUTING.md "Demos". -->
+<!-- Required. UI change: link the private artifact with the screenshots from `just demo <name>`, and describe what they show so the text makes sense without it. If the change depends on the Rust core, real IPC or WKWebView, add output from `just dev` and what to try by hand. Backend only: "No UI changes", plus what running the app showed (log lines, store query output, command output). Docs only: "Docs only, nothing to run". See CONTRIBUTING.md "Demos". -->
 
 ## Size
 
@@ -30,7 +30,7 @@ Closes #
 
 - [ ] One concern; size explained above if over the 400-line target
 - [ ] Tests cover the behaviour change; `just check` passes
-- [ ] Demo above: a recording for UI changes, or output from running the app
+- [ ] Demo above: screenshots from `just demo` for UI changes, or output from running the app
 - [ ] Agent code review done; findings fixed or answered above
 - [ ] **Security-sensitive:** touches a path listed in `AGENTS.md`; includes denial tests and nothing unrelated
 - [ ] **Plan changes:** `docs/PLAN.md` and `docs/OPEN-QUESTIONS.md` updated to match
