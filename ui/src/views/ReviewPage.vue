@@ -21,13 +21,10 @@ const review = useReviewStore();
 const shell = useShellStore();
 const trust = useTrustStore();
 
-// Starting a comment shows the panel its box is in.
-watch(
-  () => review.target,
-  (target) => {
-    if (target) shell.setReviewPanelOpen(true);
-  },
-);
+// Starting a comment shows the panel tab its box is in, and an error with your comments the one that says so.
+watch([() => review.target, () => review.draftsError], ([target, failed], [lastTarget, lastFailed]) => {
+  if ((target && target !== lastTarget) || (failed && failed !== lastFailed)) shell.showPanelTab("findings");
+});
 
 /** The opened PR, from the `review-pr` route; `null` on plain `/review`. */
 const pr = computed(() => {

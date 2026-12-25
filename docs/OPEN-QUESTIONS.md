@@ -355,6 +355,15 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | Modes the adapter doesn't report | It only logs a change to a mode the session doesn't offer, such as `dontAsk`, so Docent can't see it. The `tools` list still holds in every mode |
 | Repeating the hostile-repo check | An ignored test against the real adapter, with a control that has no lockdown. Not in CI, which has no Claude login |
 
+### Added while adding the Explain tab (#143)
+
+| Topic | Decision |
+|---|---|
+| The `?` from the keyboard | One tab stop, moved between hunks with the up and down arrows. A button per hunk couldn't all be reached, as CodeMirror only draws what is near the screen |
+| How the `?` is drawn | One button laid over the diff. A CodeMirror widget can't go on the unified view's deleted lines |
+| `?` where repo trust wouldn't help (a fork PR, or trust that can't be checked) | No dialog: the Explain tab shows the trust card, which says why |
+| Choosing a profile from Explain | Saves it as the repo's own, not its account's, so other repos don't change |
+
 ### Added while assigning agent profiles (#137)
 
 | Topic | Decision |

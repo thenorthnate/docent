@@ -248,7 +248,7 @@ Settings' drawer lists its sections as tabs, each with its own route: **Accounts
 - Your pending comments have their own gutter marker, and the file tree counts them beside agent findings.
 - Findings appear only in the agent panel (plus gutter dots and tree counts), **grouped by lens**. Each group shows its steering count (`Style · 4 rules`), its finding count, and an on/off switch for this PR (a switched-off lens offers **Run anyway** and "apply to repo"). Groups start expanded and can be collapsed; a collapsed group shows how many findings it hides. Switching a lens off also hides its gutter dots.
 - Your pending comments are listed above the lens groups as **Your review**. On an untrusted PR they stay visible, and the trust card takes the place of the lens groups.
-- You can click and move the cursor anywhere freely. Agents are only triggered by the `?`.
+- You can click and move the cursor anywhere freely. Agents are only triggered by the `?`. From the keyboard, the `?` is one tab stop in the diff, and the up and down arrows move it between hunks.
 
 ### 5.5 Agents ("lenses") (M2–M3)
 
@@ -265,7 +265,7 @@ All lenses run through agent sessions with `cwd` set to the PR's worktree, so th
 
 Each review lens also receives its steering rules and the General rules (see 5.13). Moved, unchanged lines are left out of lens prompts (see 5.14).
 
-**Explain behaviour**: a `?` appears at the far right of the hovered line, and clicking it triggers Explain. Explain runs per **hunk or enclosing symbol**, and line-specific questions are answered from that cached result. One Explain runs at a time per PR, and clicking elsewhere cancels the older request.
+**Explain behaviour**: a `?` appears at the far right of the hovered line, and clicking it triggers Explain. If the PR isn't trusted, or its repo has no agent profile, it asks for that first. Explain runs per **hunk or enclosing symbol**, and line-specific questions are answered from that cached result. One Explain runs at a time per PR, and clicking elsewhere cancels the older request.
 
 **"Why" context**: agents have no forge access, so Docent looks up the PR behind each blamed commit (with its linked issues) and includes it in the prompt, cached.
 

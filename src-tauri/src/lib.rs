@@ -11,6 +11,7 @@ mod inbox;
 mod moves;
 #[cfg(all(test, unix))]
 mod pr_fixture;
+mod pull_profile;
 mod reanchor;
 mod remember;
 mod review;
@@ -497,6 +498,15 @@ async fn set_repo_profile(
     Ok(store.set_repo_profile(id, profile).await?)
 }
 
+/// The agent profile that `pr`'s repo uses, and the repo to choose one for.
+#[tauri::command]
+async fn pull_profile(
+    pr: viewed::PullRef,
+    store: State<'_, Store>,
+) -> Result<pull_profile::PullProfile, CommandError> {
+    pull_profile::pull_profile(&store, &pr).await
+}
+
 /// Deletes an agent profile, and clears it from whatever uses it. The UI
 /// warns the user first.
 #[tauri::command]
@@ -747,6 +757,7 @@ pub fn run() {
             set_account_profile,
             set_file_viewed,
             set_repo_profile,
+            pull_profile,
             submit_review,
             test_agent_profile,
             trust_repo,

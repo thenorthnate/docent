@@ -21,6 +21,9 @@ function savedDrawerWidth() {
   return Number.isFinite(width) ? width : DRAWER_WIDTH.initial;
 }
 
+/** The review page's right-hand panel's tabs. */
+export type PanelTab = "findings" | "explain";
+
 export const useShellStore = defineStore("shell", () => {
   const router = useRouter();
   const drawerOpen = ref(true);
@@ -34,6 +37,8 @@ export const useShellStore = defineStore("shell", () => {
   const drawerWidth = computed(() => clampDrawerWidth(chosenDrawerWidth.value));
   /** The review page's right-hand panel, open unless it was collapsed. */
   const reviewPanelOpen = ref(stored(REVIEW_PANEL_KEY) !== "false");
+  /** The panel's tab being shown. */
+  const panelTab = ref<PanelTab>("findings");
   const activeArea = computed(() => router.currentRoute.value.meta.area);
 
   /** Rail click: the active area toggles its drawer; another area opens with its drawer. */
@@ -63,6 +68,12 @@ export const useShellStore = defineStore("shell", () => {
     save(REVIEW_PANEL_KEY, String(open));
   }
 
+  /** Shows `tab` of the review page's panel, opening the panel if it was collapsed. */
+  function showPanelTab(tab: PanelTab) {
+    panelTab.value = tab;
+    setReviewPanelOpen(true);
+  }
+
   return {
     drawerOpen,
     drawerWidth,
@@ -72,5 +83,7 @@ export const useShellStore = defineStore("shell", () => {
     selectArea,
     reviewPanelOpen,
     setReviewPanelOpen,
+    panelTab,
+    showPanelTab,
   };
 });
