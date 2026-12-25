@@ -7,6 +7,7 @@ mod command_error;
 mod data_folder;
 mod drafts;
 mod evict;
+mod explain_prompt;
 mod inbox;
 mod links;
 mod moves;

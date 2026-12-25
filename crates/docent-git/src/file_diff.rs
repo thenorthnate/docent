@@ -43,7 +43,7 @@ pub struct DiffOptions {
 /// A hunk as git's `@@ -old_start,old_lines +new_start,new_lines @@` header
 /// gives it. Lines count from 1. A side with no lines starts at the line
 /// before the change, as in git.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Hunk {
     pub old_start: u64,
     pub old_lines: u64,
