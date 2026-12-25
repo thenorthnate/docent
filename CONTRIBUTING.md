@@ -52,9 +52,21 @@ PRs are opened **ready for review**, not as drafts, once the work is complete: b
 
 The reviewer should be able to see what a PR does without running the app. The template's **Demo** section holds the evidence:
 
-- **UI changes:** run the app (`just dev`), screen-record the feature being used as intended, and attach the video to the PR. Show the main path and any states the PR adds (empty, error, loading). On macOS, `screencapture -v <file>.mov` records the screen; keep the clip short and under GitHub's upload limit (10 MB on free plans), converting to `.mp4` with `ffmpeg` if needed. Upload it through a browser signed in to GitHub: edit the PR description on github.com and attach the file there (drag it into the editor, or use the editor's attach control), so it plays inline. `gh` and the GitHub API can't upload attachments, so this is the only way. If no signed-in browser is available, say so in the Demo section and give the recording's local path.
+- **UI changes:** screenshots of the feature used as intended, from `just demo <name>` (see [below](#writing-a-demo)). Show the main path and any states the PR adds (empty, error, loading), in light and dark themes. Look at every screenshot yourself, then publish the output folder as one private Claude artifact, and put its link in the Demo section with a short text description of what it shows. Only the maintainer can open the artifact, so the text has to make sense without it. If your harness can't publish artifacts, say so in the Demo section and give the screenshots' local path.
+- **Changes that need the real app:** a demo runs the real Vue UI, but not the Rust core, real IPC or macOS's WKWebView. If the PR depends on one of those, also run `just dev`, paste the relevant output, and list anything the maintainer should try by hand.
 - **Backend-only changes:** write "No UI changes". Still run the app and show what you can of the change working: log lines, store query output (`sqlite3`), command output. Paste it as text in the section.
 - **Documentation-only changes:** write "Docs only, nothing to run".
+
+### Writing a demo
+
+Run `just demo-setup` once to install the headless browser (a download of about 100 MB, kept outside the repo). Demos need no macOS permissions and can run beside `just dev`.
+
+Each demo is a folder in `ui/demos/`; copy [`inbox-to-diff`](ui/demos/inbox-to-diff/script.ts) to start one:
+
+- `mocks.ts` answers each Tauri command the UI calls. **Make all of it up**: nothing from your own store, accounts or private repos.
+- `script.ts` drives the page with [Playwright](https://playwright.dev/docs/api/class-page) and calls `shot` with a caption at each state worth seeing. Set `video: true` for changes such as dragging that stills don't show.
+
+`just demo <name>` saves the numbered screenshots to `target/demos/<name>/`, with an `index.html` that shows them with their captions, ready to publish. It fails if a step fails, the page throws, or the UI calls a command the demo doesn't mock.
 
 ## Tests
 
@@ -78,7 +90,7 @@ just check
 
 It runs `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, and the UI's lint (ESLint, no warnings allowed), typecheck (`vue-tsc`) and tests (Vitest). It must pass before a PR is opened. CI runs it on macOS arm64, along with a release build and a Linux `cargo check`.
 
-You need Rust (stable), Node 24 or later, pnpm (the version is pinned in `package.json`) and `just` (`brew install just`). Run `just setup` once to install dependencies, and `just dev` to run the app.
+You need Rust (stable), Node 24 or later, pnpm (the version is pinned in `package.json`) and `just` (`brew install just`). Run `just setup` once to install dependencies, and `just dev` to run the app. Demos also need `just demo-setup` once.
 
 ## Review
 
