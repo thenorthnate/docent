@@ -20,6 +20,10 @@ const LOADING_MINUTES = 15;
 `,
 ];
 
+/** The start of the answer about the second hunk asked about. */
+const SHORT = `**What it does.** \`formatEstimate\` returns early for estimates under an hour, so customers see "45 min" instead of "0 h 45 min".
+`;
+
 /** Waits for the script to say the agent goes on, so each state holds still for its screenshot. */
 const goOn = () => new Promise((resolve) => addEventListener("demo:go-on", resolve, { once: true }));
 
@@ -35,7 +39,7 @@ export const mocks: Mocks = {
   explain_hunk: async ({ onText }: { onText: Channel<string> }) => {
     asked++;
     await goOn();
-    onText.onmessage(ANSWER[0]);
+    onText.onmessage(asked === 1 ? ANSWER[0] : SHORT);
     await goOn();
     if (asked === 2) throw { kind: "agent_exited", message: "The agent stopped before it answered (exit status: 1). It printed: credit balance is too low" };
     onText.onmessage(ANSWER[1]);
