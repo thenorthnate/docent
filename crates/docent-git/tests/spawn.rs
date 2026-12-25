@@ -91,14 +91,18 @@ async fn a_git_in_the_folder_it_runs_in_is_never_used() {
 
 #[tokio::test]
 async fn the_first_git_on_the_path_that_can_run_is_used() {
-    let [folder, unrunnable, first, second] =
+    let [folder, unrunnable, not_ours, first, second] =
         std::array::from_fn(|_| tempfile::tempdir().expect("temp dir"));
     std::fs::create_dir(folder.path().join("git")).unwrap();
     fake_git(unrunnable.path(), 0o644);
+    // Others may run it, but not its owner.
+    fake_git(not_ours.path(), 0o655);
     fake_git(first.path(), 0o755);
     fake_git(second.path(), 0o755);
-    let path = std::env::join_paths([&folder, &unrunnable, &first, &second].map(|dir| dir.path()))
-        .expect("join PATH");
+    let path = std::env::join_paths(
+        [&folder, &unrunnable, &not_ours, &first, &second].map(|dir| dir.path()),
+    )
+    .expect("join PATH");
 
     let result = run_git(path, first.path()).await;
 
