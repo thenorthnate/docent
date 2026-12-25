@@ -1,16 +1,25 @@
 <script setup lang="ts">
 import { storeToRefs } from "pinia";
+import ExplainTab from "@/components/ExplainTab.vue";
 import ReviewThreadCard from "@/components/ReviewThreadCard.vue";
 import TrustCard from "@/components/TrustCard.vue";
+import TrustDialog from "@/components/TrustDialog.vue";
 import YourReview from "@/components/YourReview.vue";
 import type { ReviewThread } from "@/lib/review";
 import { useReviewStore } from "@/stores/review";
+import { type PanelTab, useShellStore } from "@/stores/shell";
 
 /**
- * The right-hand panel of the review page (PLAN §5.4): Your review, the trust
- * card while the PR is untrusted, then the threads the diff can't show. The
- * agents' tabs join it later.
+ * The right-hand panel of the review page (PLAN §5.4). Findings has Your
+ * review, the trust card while the PR is untrusted, then the threads the diff
+ * can't show. Explain is about the hunk whose `?` was clicked.
  */
+const shell = useShellStore();
+const TABS: { id: PanelTab; label: string }[] = [
+  { id: "findings", label: "Findings" },
+  { id: "explain", label: "Explain" },
+];
+
 const review = useReviewStore();
 const { outdated, threads, threadsError, threadsTruncated } = storeToRefs(review);
 const { replyToThread } = review;
@@ -36,62 +45,100 @@ function codeOf(thread: ReviewThread): string {
     data-testid="review-panel"
     class="space-y-3 text-sm"
   >
-    <YourReview />
-    <TrustCard />
-    <p
-      v-if="threadsError"
-      role="alert"
-      class="break-words text-destructive"
+    <div
+      role="tablist"
+      aria-label="Review panel"
+      class="flex gap-4 border-b"
     >
-      {{ threadsError }}
-    </p>
-    <p
-      v-if="threadsTruncated"
-      class="text-muted-foreground"
+      <button
+        v-for="{ id, label } in TABS"
+        :id="`panel-tab-${id}`"
+        :key="id"
+        type="button"
+        role="tab"
+        :data-testid="`panel-tab-${id}`"
+        :aria-selected="shell.panelTab === id"
+        :aria-controls="`panel-${id}`"
+        class="-mb-px border-b-2 border-transparent pb-2 text-muted-foreground aria-selected:border-foreground aria-selected:font-medium aria-selected:text-foreground"
+        @click="shell.showPanelTab(id)"
+      >
+        {{ label }}
+      </button>
+    </div>
+    <!-- Hidden, not removed, so a comment being written is still there on return. -->
+    <div
+      v-show="shell.panelTab === 'findings'"
+      id="panel-findings"
+      role="tabpanel"
+      aria-labelledby="panel-tab-findings"
+      data-testid="findings-tab"
+      class="space-y-3"
     >
-      This PR has more review threads than Docent shows.
-    </p>
-    <section
-      v-if="threads"
-      data-testid="outdated"
-      class="space-y-2"
-    >
-      <h2 class="font-medium">
-        Outdated
-      </h2>
+      <YourReview />
+      <TrustCard />
       <p
-        v-if="outdated.length === 0"
+        v-if="threadsError"
+        role="alert"
+        class="break-words text-destructive"
+      >
+        {{ threadsError }}
+      </p>
+      <p
+        v-if="threadsTruncated"
         class="text-muted-foreground"
       >
-        No outdated threads.
+        This PR has more review threads than Docent shows.
       </p>
-      <ol
-        v-else
-        class="space-y-3"
+      <section
+        v-if="threads"
+        data-testid="outdated"
+        class="space-y-2"
       >
-        <li
-          v-for="(thread, i) in outdated"
-          :key="i"
-          data-testid="outdated-thread"
-          class="space-y-1"
+        <h2 class="font-medium">
+          Outdated
+        </h2>
+        <p
+          v-if="outdated.length === 0"
+          class="text-muted-foreground"
         >
-          <p
-            data-testid="outdated-place"
-            class="truncate font-mono text-xs text-muted-foreground"
-            :title="placeOf(thread)"
+          No outdated threads.
+        </p>
+        <ol
+          v-else
+          class="space-y-3"
+        >
+          <li
+            v-for="(thread, i) in outdated"
+            :key="i"
+            data-testid="outdated-thread"
+            class="space-y-1"
           >
-            {{ placeOf(thread) }}
-          </p>
-          <pre
-            v-if="codeOf(thread)"
-            class="overflow-x-auto rounded-md border bg-muted/40 px-2 py-1 font-mono text-xs"
-          >{{ codeOf(thread) }}</pre>
-          <ReviewThreadCard
-            :thread="thread"
-            :reply="replyToThread"
-          />
-        </li>
-      </ol>
-    </section>
+            <p
+              data-testid="outdated-place"
+              class="truncate font-mono text-xs text-muted-foreground"
+              :title="placeOf(thread)"
+            >
+              {{ placeOf(thread) }}
+            </p>
+            <pre
+              v-if="codeOf(thread)"
+              class="overflow-x-auto rounded-md border bg-muted/40 px-2 py-1 font-mono text-xs"
+            >{{ codeOf(thread) }}</pre>
+            <ReviewThreadCard
+              :thread="thread"
+              :reply="replyToThread"
+            />
+          </li>
+        </ol>
+      </section>
+    </div>
+    <ExplainTab
+      v-show="shell.panelTab === 'explain'"
+      id="panel-explain"
+      role="tabpanel"
+      aria-labelledby="panel-tab-explain"
+      data-testid="explain-tab"
+    />
+    <TrustDialog />
   </aside>
 </template>

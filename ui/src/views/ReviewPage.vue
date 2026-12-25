@@ -21,11 +21,11 @@ const review = useReviewStore();
 const shell = useShellStore();
 const trust = useTrustStore();
 
-// Starting a comment shows the panel its box is in.
+// Starting a comment shows the panel tab its box is in.
 watch(
   () => review.target,
   (target) => {
-    if (target) shell.setReviewPanelOpen(true);
+    if (target) shell.showPanelTab("findings");
   },
 );
 
