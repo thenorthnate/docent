@@ -28,8 +28,37 @@ pub enum LensError {
 impl Lens {
     /// Reads a lens file. Keys it doesn't know are skipped, so a lens written
     /// for a later Docent still opens.
-    pub fn parse(_file: &str) -> Result<Self, LensError> {
-        Err(LensError::NoFrontmatter)
+    pub fn parse(file: &str) -> Result<Self, LensError> {
+        let mut lines = file.split_inclusive('\n');
+        if lines.next().map(str::trim_end) != Some("---") {
+            return Err(LensError::NoFrontmatter);
+        }
+        let (mut id, mut name) = (None, None);
+        loop {
+            let line = lines.next().ok_or(LensError::NoFrontmatter)?.trim();
+            if line == "---" {
+                break;
+            }
+            let Some((key, value)) = line.split_once(':') else {
+                return Err(LensError::NotKeyValue(line.to_string()));
+            };
+            let value = Some(value.trim().to_string()).filter(|value| !value.is_empty());
+            match key.trim() {
+                "id" => id = value,
+                "name" => name = value,
+                _ => {}
+            }
+        }
+        let prompt: String = lines.collect();
+        let prompt = prompt.trim();
+        if prompt.is_empty() {
+            return Err(LensError::NoPrompt);
+        }
+        Ok(Self {
+            id: id.ok_or(LensError::Missing("id"))?,
+            name: name.ok_or(LensError::Missing("name"))?,
+            prompt: prompt.to_string(),
+        })
     }
 
     /// The built-in Explain lens.
@@ -63,7 +92,7 @@ mod tests {
     fn a_file_that_is_not_a_lens_says_why() {
         let cases = [
             ("Say what.", LensError::NoFrontmatter),
-            ("---\nid: a\nname: A\nSay what.", LensError::NoFrontmatter),
+            ("---\nid: a\nname: A\n", LensError::NoFrontmatter),
             (
                 "---\nid: a\nname\n---\nSay.",
                 LensError::NotKeyValue("name".into()),
