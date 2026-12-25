@@ -54,6 +54,7 @@ These are already decided. Add a convention here in the PR that first settles it
 
 - Rust library crates define typed errors with `thiserror`. Use `unwrap`/`expect` only in tests and in startup code where failure should abort, and give `expect` a message saying why.
 - All `git` invocations go through `docent-git`. All agent processes go through `docent-agents`. All `gh` invocations go through `docent-forge`'s `gh` module. One module owns each kind of child process, so environment scrubbing and logging live in one place.
+- Start a child process by its full path, found in the absolute folders of the `PATH` it is given. A bare name with a `PATH` of its own makes Rust fork instead of using `posix_spawn`, and macOS sometimes kills the forked child before it starts.
 - Treat agent output as untrusted input: validate it against its schema and check every reported line against the real file.
 - UI tests use Vitest and Vue Test Utils on happy-dom, next to the code as `*.test.ts`. Mock Tauri commands with `mockIPC` from `@tauri-apps/api/mocks`, never a hand-rolled `invoke` stub.
 - Prefer the standard library and existing dependencies. A new dependency needs the justification described in [CONTRIBUTING.md](CONTRIBUTING.md#dependencies).
