@@ -142,11 +142,12 @@ function dialog(): HTMLElement | null {
   return document.querySelector("[role=dialog]");
 }
 
-enableAutoUnmount(afterEach);
 afterEach(() => {
   clearMocks();
   localStorage.clear();
 });
+// Registered last so it runs first: unmounting cancels a running Explain, over the mocks.
+enableAutoUnmount(afterEach);
 
 describe("The ? on hovered lines", () => {
   it.each([
@@ -446,7 +447,7 @@ describe("Explain with no profile", () => {
 describe("Explaining a hunk", () => {
   /** An agent whose answers the test gives by hand, one per question asked. */
   function agentByHand() {
-    const runs: { say: (text: string) => Promise<void>; end: (how: "finished" | "cancelled") => Promise<void>; fail: (message: string) => Promise<void> }[] = [];
+    const runs: { say: (text: string) => Promise<unknown>; end: (how: "finished" | "cancelled") => Promise<unknown>; fail: (message: string) => Promise<unknown> }[] = [];
     const agent: Agent = (say) =>
       new Promise((resolve, reject) => {
         runs.push({
