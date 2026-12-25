@@ -581,7 +581,8 @@ fn reveal_data_folder(app: AppHandle) -> Result<(), CommandError> {
 
 /// Opens a link from rendered Markdown in the user's default browser. The
 /// link comes from the webview, so `web_url` decides whether it may open.
-#[tauri::command]
+/// Off the main thread, because the opener waits for the system's launcher.
+#[tauri::command(async)]
 fn open_link(link: String) -> Result<(), CommandError> {
     let url = links::web_url(&link)?;
     tauri_plugin_opener::open_url(url.as_str(), None::<&str>).map_err(|err| CommandError {
