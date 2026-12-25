@@ -57,7 +57,7 @@ export const useExplainStore = defineStore("explain", () => {
     });
     const blobs = { old_blob: file.old_blob, new_blob: file.new_blob };
     try {
-      const ended = await invoke<"finished" | "cancelled">("explain_hunk", { range, path: file.path, blobs, hunk, onText });
+      const ended = await invoke<"finished" | "cancelled">("explain_hunk", { request: { range, path: file.path, blobs, hunk }, onText });
       if (now.state === "running") now.state = ended;
     } catch (err) {
       if (now.state !== "running") return;

@@ -73,7 +73,7 @@ impl Mock {
     ) -> (Result<RunEnd, LaunchError>, Vec<RunEvent>) {
         let path: OsString = self.folder("bin").into();
         let backend = AcpBackend::with_env(path, self.running.clone(), []);
-        let (tx, mut rx) = mpsc::channel(64);
+        let (tx, mut rx) = mpsc::unbounded_channel();
         let profile = self.profile(command, &script);
         let ended = backend
             .run(&profile, &self.worktree(), "Explain this.", tx, cancel)
@@ -199,36 +199,6 @@ async fn the_reply_streams_in_and_the_run_finishes() {
         "no MCP servers"
     );
     assert_eq!(received[2]["params"]["prompt"][0]["text"], "Explain this.");
-}
-
-/// An agent that writes faster than Docent reads waits, so its reply can't
-/// pile up in memory.
-#[tokio::test]
-async fn an_unread_reply_holds_the_agent_back() {
-    let mock = Mock::new();
-    let backend = AcpBackend::with_env(mock.folder("bin").into(), mock.running.clone(), []);
-    let steps = script([says("a"), says("b"), says("c"), end_turn("end_turn")]);
-    let profile = mock.profile("mock-acp-agent", &steps);
-    let (tx, mut rx) = mpsc::channel(1);
-    let worktree = mock.worktree();
-    let run = backend.run(&profile, &worktree, "Hi", tx, CancellationToken::new());
-    let mut run = std::pin::pin!(run);
-
-    let unread = tokio::time::timeout(Duration::from_secs(1), &mut run).await;
-    assert!(unread.is_err(), "it ended with its reply unread");
-    let reading = async {
-        let mut text = String::new();
-        while let Some(event) = rx.recv().await {
-            if let RunEvent::Text { text: next } = event {
-                text.push_str(&next);
-            }
-        }
-        text
-    };
-    let (ended, text) = tokio::join!(run, reading);
-
-    assert_eq!(ended.expect("runs"), RunEnd::Finished);
-    assert_eq!(text, "abc");
 }
 
 #[tokio::test]
@@ -637,7 +607,7 @@ async fn claude_code_is_not_started_as_a_plain_cli() {
     profile.args.push("--cli".into());
     let path: OsString = mock.folder("bin").into();
     let backend = AcpBackend::with_env(path, mock.running.clone(), []);
-    let (tx, _rx) = mpsc::channel(64);
+    let (tx, _rx) = mpsc::unbounded_channel();
 
     let ended = backend
         .run(

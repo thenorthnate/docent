@@ -471,10 +471,12 @@ describe("Explaining a hunk", () => {
     const file = FILES[0];
     expect(app.argsOf("explain_hunk")).toEqual([
       expect.objectContaining({
-        range: { ...PR, base_sha: BASE, head_sha: HEAD },
-        path: file.path,
-        blobs: { old_blob: file.old_blob, new_blob: file.new_blob },
-        hunk: { old_start: 2, old_lines: 1, new_start: 2, new_lines: 1 },
+        request: {
+          range: { ...PR, base_sha: BASE, head_sha: HEAD },
+          path: file.path,
+          blobs: { old_blob: file.old_blob, new_blob: file.new_blob },
+          hunk: { old_start: 2, old_lines: 1, new_start: 2, new_lines: 1 },
+        },
       }),
     ]);
     expect(app.explain().get("[role=status]").text()).toContain("Asking Claude Code");

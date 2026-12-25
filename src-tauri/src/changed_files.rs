@@ -11,6 +11,7 @@ use docent_store::Store;
 
 use crate::command_error::CommandError;
 use crate::moves::MovesCache;
+use crate::viewed::PullRef;
 
 /// The PR whose files are wanted, and the commits to compare: the forge's
 /// base for it, and the head its worktree was opened at.
@@ -22,6 +23,17 @@ pub struct PullRange {
     pub(crate) number: u64,
     pub(crate) base_sha: String,
     pub(crate) head_sha: String,
+}
+
+impl PullRange {
+    pub fn pr(&self) -> PullRef {
+        PullRef {
+            host: self.host.clone(),
+            owner: self.owner.clone(),
+            repo: self.repo.clone(),
+            number: self.number,
+        }
+    }
 }
 
 /// A changed file's blobs, as `changed_files` listed them.

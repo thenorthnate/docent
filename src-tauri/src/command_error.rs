@@ -1,6 +1,6 @@
 //! The error type Tauri commands send to the UI.
 
-use docent_agents::{LaunchError, ProfileError};
+use docent_agents::{LaunchError, LensError, ProfileError};
 use docent_forge::{ConnectError, RepoError};
 use docent_git::GitError;
 use docent_store::StoreError;
@@ -44,6 +44,15 @@ impl From<LaunchError> for CommandError {
     fn from(err: LaunchError) -> Self {
         Self {
             kind: err.kind(),
+            message: err.to_string(),
+        }
+    }
+}
+
+impl From<LensError> for CommandError {
+    fn from(err: LensError) -> Self {
+        Self {
+            kind: "invalid_lens",
             message: err.to_string(),
         }
     }

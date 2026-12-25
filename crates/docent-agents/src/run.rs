@@ -16,7 +16,7 @@ use agent_client_protocol::{Builder, Client, Lines, TransportFrame};
 use docent_store::NewAgentProfile;
 use futures_util::{SinkExt, StreamExt};
 use tokio::process::{ChildStdin, ChildStdout};
-use tokio::sync::mpsc::{Sender, UnboundedReceiver, unbounded_channel};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio_util::codec::{FramedRead, FramedWrite, LinesCodec};
 use tokio_util::sync::CancellationToken;
 
@@ -50,6 +50,8 @@ pub enum RunEvent {
 #[serde(rename_all = "snake_case")]
 pub enum RunEnd {
     Finished,
+    /// It stopped before its answer was done, such as at a length limit.
+    Unfinished,
     Cancelled,
 }
 
@@ -59,7 +61,7 @@ impl AcpBackend {
         profile: &NewAgentProfile,
         worktree: &Path,
         prompt: &str,
-        events: Sender<RunEvent>,
+        events: UnboundedSender<RunEvent>,
         cancel: CancellationToken,
     ) -> Result<RunEnd, LaunchError> {
         let lockdown = lockdown(&profile.command).ok_or(LaunchError::Unsupported)?;
@@ -99,7 +101,7 @@ async fn session(
     lockdown: Lockdown,
     worktree: &Path,
     prompt: &str,
-    events: Sender<RunEvent>,
+    events: UnboundedSender<RunEvent>,
     cancel: CancellationToken,
 ) -> Result<RunEnd, Failure> {
     let (malformed_tx, mut malformed) = tokio::sync::oneshot::channel();
@@ -141,7 +143,7 @@ async fn session(
                 let fields = &request.tool_call.fields;
                 let tool = fields.title.as_ref().or(fields.name.as_ref());
                 let tool = tool.map_or_else(|| "a tool".to_string(), |tool| shown(tool));
-                let _ = told.send(RunEvent::Permission { tool, allowed }).await;
+                let _ = told.send(RunEvent::Permission { tool, allowed });
                 responder.respond(response)
             },
             agent_client_protocol::on_receive_request!(),
@@ -151,7 +153,7 @@ async fn session(
                 match notification.update {
                     SessionUpdate::AgentMessageChunk(chunk) => {
                         if let ContentBlock::Text(TextContent { text, .. }) = chunk.content {
-                            let _ = events.send(RunEvent::Text { text }).await;
+                            let _ = events.send(RunEvent::Text { text });
                         }
                     }
                     SessionUpdate::CurrentModeUpdate(update) => {
@@ -229,7 +231,8 @@ async fn session(
             };
             Ok(Ok(match reply.stop_reason {
                 StopReason::Cancelled => RunEnd::Cancelled,
-                _ => RunEnd::Finished,
+                StopReason::EndTurn => RunEnd::Finished,
+                _ => RunEnd::Unfinished,
             }))
         });
 
