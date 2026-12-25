@@ -88,7 +88,7 @@ async function mountApp({ trust = () => TRUSTED, profiles = [CLAUDE], profile = 
   await router.isReady();
   const wrapper = mount(App, { global: { plugins: [createPinia(), router] }, attachTo: document.body });
   await flushPromises();
-  await wrapper.get("[data-testid=drawer]").get("button[title='src/greet.rs']").trigger("click");
+  await wrapper.get("[data-testid=drawer]").get("button[title]").trigger("click");
   await flushPromises();
   const viewer = () => wrapper.get("[data-testid=diff-viewer]");
   const button = () => viewer().get("[data-testid=explain]");
@@ -305,6 +305,20 @@ describe("Explain on an untrusted PR", () => {
     expect(explain().get("[data-testid=trust-card]").text()).toContain("Agents are off for this PR");
     expect(explain().find("select").exists()).toBe(false);
     expect(argsOf("trust_repo")).toEqual([]);
+  });
+
+  it("gives the keyboard back to the ?, on the same hunk, when the dialog closes", async () => {
+    const { button } = await mountApp({ trust: () => UNTRUSTED });
+    (button().element as HTMLElement).focus();
+    await button().trigger("keydown", { key: "ArrowDown" });
+    await button().trigger("click");
+    await flushPromises();
+    expect(dialog()?.contains(document.activeElement)).toBe(true);
+
+    [...dialog()!.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Cancel")!.click();
+
+    await vi.waitFor(() => expect(document.activeElement).toBe(button().element));
+    expect(button().attributes("aria-label")).toBe("Explain old line 4");
   });
 
   it.each([
