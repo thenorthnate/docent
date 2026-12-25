@@ -72,14 +72,18 @@ async fn gh_is_started_without_forking_this_process() {
 
 #[tokio::test]
 async fn the_first_gh_on_the_path_that_can_run_is_used() {
-    let [folder, unrunnable, first, second] =
+    let [folder, unrunnable, not_ours, first, second] =
         std::array::from_fn(|_| tempfile::tempdir().expect("temp dir"));
     std::fs::create_dir(folder.path().join("gh")).unwrap();
     fake_gh(unrunnable.path(), 0o644);
+    // Others may run it, but its owner, this user, may not.
+    fake_gh(not_ours.path(), 0o611);
     fake_gh(first.path(), 0o755);
     fake_gh(second.path(), 0o755);
-    let path = std::env::join_paths([&folder, &unrunnable, &first, &second].map(|dir| dir.path()))
-        .expect("join PATH");
+    let path = std::env::join_paths(
+        [&folder, &unrunnable, &not_ours, &first, &second].map(|dir| dir.path()),
+    )
+    .expect("join PATH");
 
     let err = run_gh(path).await;
 
