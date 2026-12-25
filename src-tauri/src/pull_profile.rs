@@ -17,7 +17,13 @@ pub struct PullProfile {
 
 /// The profile for `pr`, in a watched repo.
 pub async fn pull_profile(store: &Store, pr: &PullRef) -> Result<PullProfile, CommandError> {
-    todo!()
+    let repo = store
+        .watched_repo_named(&pr.host, &pr.owner, &pr.repo)
+        .await?;
+    Ok(PullProfile {
+        repo_id: repo.id,
+        profile_id: store.repo_profile(repo.id).await?,
+    })
 }
 
 #[cfg(test)]

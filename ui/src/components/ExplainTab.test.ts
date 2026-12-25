@@ -1,0 +1,369 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { type DOMWrapper, enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { createPinia } from "pinia";
+import { createMemoryHistory } from "vue-router";
+import App from "@/App.vue";
+import { createAppRouter } from "@/router";
+import type { ChangedFile, FileDiff } from "@/lib/review";
+import { DIFF_LAYOUT_KEY } from "@/stores/diffView";
+import { REVIEW_PANEL_KEY } from "@/stores/shell";
+import type { PullTrust } from "@/stores/trust";
+
+type Root = Omit<DOMWrapper<Element>, "exists">;
+
+const BASE = "b".repeat(40);
+const HEAD = "a".repeat(40);
+const PR = { host: "github.com", owner: "octocat", repo: "Hello-World", number: 1347 };
+
+const FILES: ChangedFile[] = [
+  { path: "src/greet.rs", old_path: null, status: "modified", lines: { added: 3, deleted: 2 }, old_blob: "1".repeat(40), new_blob: "2".repeat(40) },
+];
+
+// Line 2 changed, old line 4 was deleted, and new lines 5 and 6 were added.
+const DIFF: FileDiff = {
+  kind: "text",
+  old: "keep\nold line\nmiddle\ngone\nend\n",
+  new: "keep\nnew line\nmiddle\nend\nadded one\nadded two\n",
+  hunks: [
+    { old_start: 2, old_lines: 1, new_start: 2, new_lines: 1 },
+    { old_start: 4, old_lines: 1, new_start: 3, new_lines: 0 },
+    { old_start: 5, old_lines: 0, new_start: 5, new_lines: 2 },
+  ],
+};
+
+type Core = {
+  trust?: () => PullTrust;
+  /** The saved profiles, and the one the repo uses. */
+  profiles?: { id: number; name: string }[];
+  profile?: number | null;
+  setProfile?: () => unknown;
+};
+
+const TRUSTED: PullTrust = { trusted: true, head_repo: "same" };
+const UNTRUSTED: PullTrust = { trusted: false, head_repo: "same" };
+const CLAUDE = { id: 4, name: "Claude Code" };
+
+/** The app at the PR with its file open, over a fake core. By default the PR is trusted and its repo uses Claude Code. */
+async function mountApp({ trust = () => TRUSTED, profiles = [CLAUDE], profile = CLAUDE.id, setProfile = () => null }: Core = {}) {
+  const sent: { cmd: string; args: unknown }[] = [];
+  let used = profile;
+  mockIPC((cmd, args) => {
+    sent.push({ cmd, args });
+    switch (cmd) {
+      case "list_watched_repos":
+      case "list_open_reviews":
+      case "viewed_files":
+      case "moved_blocks":
+      case "reanchor_drafts":
+        return [];
+      case "open_pr_worktree":
+        return { status: "ready", path: "/w", head_sha: HEAD };
+      case "pull_overview":
+        return { title: "Fix", author: "mona", body: null, base_sha: BASE, ci: "passing", checks: [], timeline: [], timeline_truncated: false };
+      case "changed_files":
+        return FILES.map((f) => ({ ...f }));
+      case "file_diff":
+        return DIFF;
+      case "review_threads":
+        return { threads: [], truncated: false };
+      case "pull_trust":
+        return trust();
+      case "trust_repo":
+        return null;
+      case "pull_profile":
+        return { repo_id: 3, profile_id: used };
+      case "list_agent_profiles":
+        return profiles;
+      case "set_repo_profile": {
+        const answer = setProfile();
+        used = (args as { profile: number }).profile;
+        return answer;
+      }
+    }
+    throw new Error(`unexpected command: ${cmd}`);
+  });
+  const router = createAppRouter(createMemoryHistory());
+  await router.push("/review/github.com/octocat/Hello-World/1347");
+  await router.isReady();
+  const wrapper = mount(App, { global: { plugins: [createPinia(), router] }, attachTo: document.body });
+  await flushPromises();
+  await wrapper.get("[data-testid=drawer]").get("button[title='src/greet.rs']").trigger("click");
+  await flushPromises();
+  const viewer = () => wrapper.get("[data-testid=diff-viewer]");
+  const button = () => viewer().get("[data-testid=explain]");
+  const line = (text: string, root: Root = viewer()) => {
+    const found = root.findAll(".cm-line, .cm-deletedLine").find((el) => el.text() === text);
+    if (!found) throw new Error(`no line ${text}`);
+    return found;
+  };
+  const hover = (text: string, root?: Root) => line(text, root).trigger("mousemove");
+  return {
+    router,
+    argsOf: (cmd: string) => sent.filter((s) => s.cmd === cmd).map((s) => s.args),
+    viewer,
+    button,
+    line,
+    hover,
+    /** Hovers the line reading `text` and clicks its `?`. */
+    ask: async (text: string) => {
+      await hover(text);
+      await button().trigger("click");
+      await flushPromises();
+    },
+    /** Whether the `?` is showing. */
+    showing: () => button().attributes("data-shown") === "true",
+    panel: () => wrapper.get("[data-testid=review-panel]"),
+    tab: (name: string) => wrapper.get(`[data-testid=panel-tab-${name}]`),
+    explain: () => wrapper.get("[data-testid=explain-tab]"),
+    findings: () => wrapper.get("[data-testid=findings-tab]"),
+  };
+}
+
+function dialog(): HTMLElement | null {
+  return document.querySelector("[role=dialog]");
+}
+
+enableAutoUnmount(afterEach);
+afterEach(() => {
+  clearMocks();
+  localStorage.clear();
+});
+
+describe("The ? on hovered lines", () => {
+  it.each([
+    ["new line", "line 2"],
+    ["old line", "line 2"],
+    ["gone", "old line 4"],
+    ["added two", "lines 5–6"],
+  ])("shows on '%s' in unified view and names its hunk", async (text, place) => {
+    const { hover, showing, button } = await mountApp();
+    expect(showing()).toBe(false);
+
+    await hover(text);
+
+    expect(showing()).toBe(true);
+    expect(button().attributes("aria-label")).toBe(`Explain ${place}`);
+  });
+
+  it("shows on changed lines of both sides in split view", async () => {
+    localStorage.setItem(DIFF_LAYOUT_KEY, "split");
+    const { viewer, hover, showing, button } = await mountApp();
+
+    await hover("gone", viewer().get(".cm-merge-a"));
+    expect(showing()).toBe(true);
+    expect(button().attributes("aria-label")).toBe("Explain old line 4");
+
+    await hover("middle", viewer().get(".cm-merge-a"));
+    expect(showing()).toBe(false);
+
+    await hover("added one", viewer().get(".cm-merge-b"));
+    expect(button().attributes("aria-label")).toBe("Explain lines 5–6");
+  });
+
+  it("isn't shown on unchanged lines, or once the pointer leaves the diff", async () => {
+    const { hover, showing, button } = await mountApp();
+
+    await hover("new line");
+    await hover("middle");
+    expect(showing()).toBe(false);
+
+    await hover("new line");
+    // Reaching the button itself keeps it.
+    await button().trigger("mousemove");
+    expect(showing()).toBe(true);
+    await button().element.parentElement!.dispatchEvent(new MouseEvent("mouseleave"));
+    await flushPromises();
+    expect(showing()).toBe(false);
+  });
+
+  it("is one tab stop that the arrow keys move between hunks", async () => {
+    const { button, showing, explain } = await mountApp();
+    const label = () => button().attributes("aria-label");
+    expect(button().attributes("tabindex")).toBe("0");
+
+    (button().element as HTMLElement).focus();
+    await flushPromises();
+    expect(showing()).toBe(true);
+    expect(label()).toBe("Explain line 2");
+
+    await button().trigger("keydown", { key: "ArrowDown" });
+    expect(label()).toBe("Explain old line 4");
+    await button().trigger("keydown", { key: "ArrowDown" });
+    await button().trigger("keydown", { key: "ArrowDown" });
+    expect(label()).toBe("Explain lines 5–6");
+    await button().trigger("keydown", { key: "ArrowUp" });
+    expect(label()).toBe("Explain old line 4");
+
+    await button().trigger("click");
+    await flushPromises();
+    expect(explain().text()).toContain("src/greet.rs, old line 4");
+
+    (button().element as HTMLElement).blur();
+    await flushPromises();
+    expect(showing()).toBe(false);
+  });
+
+  it("is the only thing in the diff that opens Explain", async () => {
+    const { line, hover, tab, argsOf } = await mountApp({ trust: () => UNTRUSTED });
+
+    await hover("new line");
+    for (const event of ["mousedown", "mouseup", "click"]) await line("new line").trigger(event);
+    await flushPromises();
+
+    expect(tab("explain").attributes("aria-selected")).toBe("false");
+    expect(dialog()).toBeNull();
+    expect(argsOf("pull_profile")).toEqual([]);
+  });
+});
+
+describe("Explain tab", () => {
+  it("opens for the hunk whose ? is clicked, showing the panel if it was collapsed", async () => {
+    localStorage.setItem(REVIEW_PANEL_KEY, "false");
+    const { ask, panel, tab, explain, findings } = await mountApp();
+
+    await ask("added one");
+
+    expect(panel().isVisible()).toBe(true);
+    expect(tab("explain").attributes("aria-selected")).toBe("true");
+    expect(findings().isVisible()).toBe(false);
+    expect(explain().text()).toContain("src/greet.rs, lines 5–6");
+    expect(explain().text()).toContain("Claude Code");
+  });
+
+  it("says how to use it before anything is asked", async () => {
+    const { tab, explain } = await mountApp();
+
+    await tab("explain").trigger("click");
+
+    expect(explain().text()).toContain("Hover a changed line and click ?");
+  });
+
+  it("keeps a comment being written when switching tabs, and a new comment shows Findings", async () => {
+    const { ask, viewer, tab, findings } = await mountApp();
+    const clickNumber = async (n: string) => {
+      const number = viewer().findAll(".cm-lineNumbers .cm-gutterElement").find((el) => el.text() === n)!;
+      await number.trigger("mousedown");
+      await flushPromises();
+    };
+    await clickNumber("2");
+    await findings().get("[data-testid=comment-box] textarea").setValue("Half a thought");
+
+    await ask("new line");
+    expect(findings().isVisible()).toBe(false);
+    await tab("findings").trigger("click");
+
+    const text = () => findings().get<HTMLTextAreaElement>("[data-testid=comment-box] textarea").element.value;
+    expect(findings().isVisible()).toBe(true);
+    expect(text()).toBe("Half a thought");
+
+    await tab("explain").trigger("click");
+    await clickNumber("1");
+    expect(findings().isVisible()).toBe(true);
+    expect(text()).toBe("Half a thought");
+  });
+
+  it("forgets the hunk when another PR opens", async () => {
+    const { ask, router, explain } = await mountApp();
+    await ask("new line");
+
+    await router.push("/review/github.com/octocat/Hello-World/9");
+    await flushPromises();
+
+    expect(explain().text()).not.toContain("src/greet.rs");
+  });
+});
+
+describe("Explain on an untrusted PR", () => {
+  it("opens the trust dialog, trusting nothing until it's confirmed, then goes on to the profile", async () => {
+    let trusted = false;
+    const { ask, argsOf, explain } = await mountApp({ trust: () => (trusted ? TRUSTED : UNTRUSTED) });
+
+    await ask("new line");
+
+    expect(dialog()?.textContent).toContain("octocat/Hello-World on github.com");
+    expect(argsOf("trust_repo")).toEqual([]);
+    expect(argsOf("pull_profile")).toEqual([]);
+
+    trusted = true;
+    [...dialog()!.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Trust repo and all future branches")!.click();
+    await flushPromises();
+
+    expect(argsOf("trust_repo")).toEqual([{ pr: PR }]);
+    expect(dialog()).toBeNull();
+    expect(explain().find("[data-testid=trust-card]").exists()).toBe(false);
+    expect(explain().text()).toContain("Claude Code");
+  });
+
+  it("shows the trust card, and no profile, when the dialog is cancelled", async () => {
+    const { ask, argsOf, explain } = await mountApp({ trust: () => UNTRUSTED, profile: null });
+    await ask("new line");
+
+    [...dialog()!.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Cancel")!.click();
+    await flushPromises();
+
+    expect(explain().get("[data-testid=trust-card]").text()).toContain("Agents are off for this PR");
+    expect(explain().find("select").exists()).toBe(false);
+    expect(argsOf("trust_repo")).toEqual([]);
+  });
+
+  it.each([
+    ["a fork PR", (): PullTrust => ({ trusted: false, head_repo: "fork" }), "comes from a fork"],
+    [
+      "a PR whose trust can't be checked",
+      (): PullTrust => {
+        throw { kind: "unreachable", message: "github.com could not be reached." };
+      },
+      "github.com could not be reached.",
+    ],
+  ])("offers no dialog on %s, and says why", async (_, trust, reason) => {
+    const { ask, explain, argsOf } = await mountApp({ trust });
+
+    await ask("new line");
+
+    expect(dialog()).toBeNull();
+    expect(explain().text()).toContain(reason);
+    expect(argsOf("pull_profile")).toEqual([]);
+  });
+});
+
+describe("Explain with no profile", () => {
+  it("offers the saved profiles and saves the choice for the repo", async () => {
+    const { ask, explain, argsOf } = await mountApp({ profile: null, profiles: [CLAUDE, { id: 7, name: "Kiro" }] });
+    await ask("new line");
+    expect(explain().findAll("option").map((o) => o.text())).toEqual(["Choose a profile", "Claude Code", "Kiro"]);
+    expect(argsOf("set_repo_profile")).toEqual([]);
+
+    await explain().get("select").setValue("7");
+    await flushPromises();
+
+    expect(argsOf("set_repo_profile")).toEqual([{ id: 3, profile: 7 }]);
+    expect(explain().find("select").exists()).toBe(false);
+    expect(explain().text()).toContain("Kiro");
+  });
+
+  it("leads to Settings when no profiles are saved", async () => {
+    const { ask, explain, router } = await mountApp({ profile: null, profiles: [] });
+    await ask("new line");
+
+    expect(explain().find("select").exists()).toBe(false);
+    await explain().get("a").trigger("click");
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe("settings-agents"));
+  });
+
+  it("says why when the choice can't be saved, and still offers it", async () => {
+    const { ask, explain } = await mountApp({
+      profile: null,
+      setProfile: () => {
+        throw { kind: "database", message: "disk full" };
+      },
+    });
+    await ask("new line");
+
+    await explain().get("select").setValue("4");
+    await flushPromises();
+
+    expect(explain().get("[role=alert]").text()).toContain("disk full");
+    expect(explain().find("select").exists()).toBe(true);
+  });
+});
