@@ -383,3 +383,11 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | Demo data | Made up, in each demo's `mocks.ts`. A command without a mock fails the demo, even if the UI handles the error |
 | What demos can't show | The Rust core, real IPC and WKWebView: demos run in Chromium. PRs that depend on those still run `just dev` |
 | Installing the browser | `just demo-setup`, once. Not in `just setup`, which CI runs without needing a browser |
+
+### Added while opening Markdown links (#54)
+
+| Topic | Decision |
+|---|---|
+| Who opens a link | The core's `open_link` command, called from Rust like the data folder's reveal. The issue first asked for an `opener` capability limited to http(s), but with one a page could call the plugin directly and skip the core's check |
+| Links that aren't `http:` or `https:` | Refused, with a message under the text. That includes `mailto:` and relative links, which GitHub would resolve against the repo |
+| Where links open | Wherever forge Markdown is shown, not only the Overview tab: the inbox preview, review threads and comment previews share one component |
