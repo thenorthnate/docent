@@ -23,6 +23,13 @@ describe("galleryHtml", () => {
     ]);
   });
 
+  it("enlarges a screenshot in place, since a link would leave the page with no way back", () => {
+    const page = parse(galleryHtml("Inbox", [{ file: "01-light.png", caption: "The inbox", theme: "light" }]));
+
+    expect(page.querySelector("a")).toBeNull();
+    expect(page.querySelector("img")?.closest("label")?.querySelector("input[type=checkbox]")).not.toBeNull();
+  });
+
   it("plays a recording instead of showing it as an image", () => {
     const page = parse(galleryHtml("Drag", [{ file: "video-light.webm", caption: "Recording", theme: "light" }]));
 
