@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type DOMWrapper, enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
+import type { Channel } from "@tauri-apps/api/core";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { createPinia } from "pinia";
 import { createMemoryHistory } from "vue-router";
@@ -33,6 +34,8 @@ const DIFF: FileDiff = {
   ],
 };
 
+type Agent = (say: (text: string) => void) => "finished" | "cancelled" | Promise<"finished" | "cancelled">;
+
 type Core = {
   pullProfile?: () => void;
   trust?: () => PullTrust;
@@ -40,6 +43,8 @@ type Core = {
   profiles?: { id: number; name: string }[];
   profile?: number | null;
   setProfile?: () => unknown;
+  /** The agent: says things with `say`, and resolves with how it ended or throws. */
+  agent?: Agent;
 };
 
 const TRUSTED: PullTrust = { trusted: true, head_repo: "same" };
@@ -47,7 +52,7 @@ const UNTRUSTED: PullTrust = { trusted: false, head_repo: "same" };
 const CLAUDE = { id: 4, name: "Claude Code" };
 
 /** The app at the PR with its file open, over a fake core. By default the PR is trusted and its repo uses Claude Code. */
-async function mountApp({ pullProfile = () => {}, trust = () => TRUSTED, profiles = [CLAUDE], profile = CLAUDE.id, setProfile = () => null }: Core = {}) {
+async function mountApp({ pullProfile = () => {}, trust = () => TRUSTED, profiles = [CLAUDE], profile = CLAUDE.id, setProfile = () => null, agent = () => "finished" }: Core = {}) {
   const sent: { cmd: string; args: unknown }[] = [];
   let used = profile;
   mockIPC((cmd, args) => {
@@ -82,6 +87,12 @@ async function mountApp({ pullProfile = () => {}, trust = () => TRUSTED, profile
         return { repo_id: 3, profile_id: used };
       case "list_agent_profiles":
         return profiles;
+      case "explain_hunk": {
+        const { onText } = args as { onText: Channel<string> };
+        return agent((text) => onText.onmessage(text));
+      }
+      case "cancel_explain":
+        return null;
       case "set_repo_profile": {
         const answer = setProfile();
         used = (args as { profile: number }).profile;
@@ -429,5 +440,163 @@ describe("Explain with no profile", () => {
 
     expect(explain().get("[role=alert]").text()).toContain("disk full");
     expect(explain().find("select").exists()).toBe(true);
+  });
+});
+
+describe("Explaining a hunk", () => {
+  /** An agent whose answers the test gives by hand, one per question asked. */
+  function agentByHand() {
+    const runs: { say: (text: string) => Promise<void>; end: (how: "finished" | "cancelled") => Promise<void>; fail: (message: string) => Promise<void> }[] = [];
+    const agent: Agent = (say) =>
+      new Promise((resolve, reject) => {
+        runs.push({
+          say: (text) => (say(text), flushPromises()),
+          end: (how) => (resolve(how), flushPromises()),
+          fail: (message) => (reject({ kind: "agent_exited", message }), flushPromises()),
+        });
+      });
+    return { agent, runs };
+  }
+
+  type App = Awaited<ReturnType<typeof mountApp>>;
+  const buttonIn = ({ explain }: App, name: string) => explain().findAll("button").find((b) => b.text() === name);
+
+  it("asks about the hunk and shows the answer as it streams in", async () => {
+    const { agent, runs } = agentByHand();
+    const app = await mountApp({ agent });
+
+    await app.ask("new line");
+
+    const file = FILES[0];
+    expect(app.argsOf("explain_hunk")).toEqual([
+      expect.objectContaining({
+        range: { ...PR, base_sha: BASE, head_sha: HEAD },
+        path: file.path,
+        blobs: { old_blob: file.old_blob, new_blob: file.new_blob },
+        hunk: { old_start: 2, old_lines: 1, new_start: 2, new_lines: 1 },
+      }),
+    ]);
+    expect(app.explain().get("[role=status]").text()).toContain("Asking Claude Code");
+
+    await runs[0].say("It **gre");
+    expect(app.explain().text()).toContain("gre");
+    await runs[0].say("ets** you.");
+    expect(app.explain().get("strong").text()).toBe("greets");
+    expect(buttonIn(app, "Cancel")).toBeDefined();
+
+    await runs[0].end("finished");
+    expect(app.explain().text()).toContain("greets you.");
+    expect(buttonIn(app, "Cancel")).toBeUndefined();
+  });
+
+  it("escapes HTML in the answer, as in forge content", async () => {
+    const { agent, runs } = agentByHand();
+    const app = await mountApp({ agent });
+    await app.ask("new line");
+
+    await runs[0].say("<img src=x onerror=alert(1)>");
+
+    expect(app.explain().find("img").exists()).toBe(false);
+    expect(app.explain().text()).toContain("<img src=x");
+  });
+
+  it("starts once a profile is chosen", async () => {
+    const app = await mountApp({ profile: null });
+    await app.ask("new line");
+    expect(app.argsOf("explain_hunk")).toEqual([]);
+
+    await app.explain().get("select").setValue(String(CLAUDE.id));
+    await flushPromises();
+
+    expect(app.argsOf("explain_hunk")).toHaveLength(1);
+  });
+
+  it("never asks an agent about an untrusted PR", async () => {
+    const app = await mountApp({ trust: () => UNTRUSTED });
+
+    await app.ask("new line");
+
+    expect(app.argsOf("explain_hunk")).toEqual([]);
+  });
+
+  it("cancels the last question when another hunk is asked about, and drops its answer", async () => {
+    const { agent, runs } = agentByHand();
+    const app = await mountApp({ agent });
+    await app.ask("new line");
+    await runs[0].say("The first.");
+
+    await app.ask("gone");
+    expect(app.argsOf("cancel_explain")).toEqual([{ pr: PR }]);
+    await runs[0].say(" More of the first.");
+    await runs[0].end("cancelled");
+    await runs[1].say("The second.");
+
+    expect(app.explain().text()).toContain("old line 4");
+    expect(app.explain().text()).toContain("The second.");
+    expect(app.explain().text()).not.toContain("first");
+    expect(buttonIn(app, "Cancel")).toBeDefined();
+  });
+
+  it("goes on when the ? of the hunk being explained is clicked again", async () => {
+    const { agent, runs } = agentByHand();
+    const app = await mountApp({ agent });
+    await app.ask("new line");
+    await runs[0].say("Half");
+    await app.tab("findings").trigger("click");
+
+    await app.ask("new line");
+
+    expect(app.explain().isVisible()).toBe(true);
+    expect(app.explain().text()).toContain("Half");
+    expect(app.argsOf("explain_hunk")).toHaveLength(1);
+    expect(app.argsOf("cancel_explain")).toEqual([]);
+  });
+
+  it("stops at Cancel, keeping what was said, and can ask again", async () => {
+    const { agent, runs } = agentByHand();
+    const app = await mountApp({ agent });
+    await app.ask("new line");
+    await runs[0].say("Half");
+
+    await buttonIn(app, "Cancel")!.trigger("click");
+    await flushPromises();
+
+    expect(app.argsOf("cancel_explain")).toEqual([{ pr: PR }]);
+    expect(app.explain().text()).toContain("Half");
+    expect(app.explain().text()).toContain("Cancelled");
+    await runs[0].end("cancelled");
+
+    await buttonIn(app, "Ask again")!.trigger("click");
+    await flushPromises();
+    await runs[1].say("Whole");
+    expect(app.explain().text()).toContain("Whole");
+    expect(app.explain().text()).not.toContain("Half");
+  });
+
+  it("says why it failed, after what was said, and retries", async () => {
+    const { agent, runs } = agentByHand();
+    const app = await mountApp({ agent });
+    await app.ask("new line");
+    await runs[0].say("Half");
+
+    await runs[0].fail("The agent stopped: out of credits");
+
+    expect(app.explain().get("[role=alert]").text()).toContain("out of credits");
+    expect(app.explain().text()).toContain("Half");
+    await buttonIn(app, "Retry")!.trigger("click");
+    await flushPromises();
+    expect(app.argsOf("explain_hunk")).toHaveLength(2);
+    expect(app.explain().find("[role=alert]").exists()).toBe(false);
+  });
+
+  it("is cancelled when the PR is left", async () => {
+    const { agent } = agentByHand();
+    const app = await mountApp({ agent });
+    await app.ask("new line");
+
+    await app.router.push("/inbox");
+    await flushPromises();
+
+    expect(app.argsOf("cancel_explain")).toEqual([{ pr: PR }]);
   });
 });
