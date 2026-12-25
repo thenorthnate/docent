@@ -7,9 +7,9 @@ import { loadCodeLanguages, renderMarkdown } from "@/lib/markdown";
 const props = defineProps<{ source: string }>();
 
 const html = ref("");
-const linkError = ref("");
+const linkError = ref<string | null>(null);
 /** Counts clicks and new sources, so a slow failure never shows after either. */
-let linkAttempt = 0;
+let latest = 0;
 
 /**
  * Renders at once, with code blocks plain until their grammars load, then
@@ -20,8 +20,8 @@ watch(
   () => props.source,
   (source) => {
     html.value = renderMarkdown(source);
-    linkError.value = "";
-    linkAttempt++;
+    linkError.value = null;
+    latest++;
     void loadCodeLanguages(source).then((loaded) => {
       if (loaded) html.value = renderMarkdown(props.source);
     });
@@ -38,13 +38,13 @@ async function openLink(event: MouseEvent) {
   const link = (event.target as Element | null)?.closest("a");
   if (!link) return;
   event.preventDefault();
-  linkError.value = "";
-  const attempt = ++linkAttempt;
+  linkError.value = null;
+  const current = ++latest;
   try {
     // The attribute, not `link.href`, which resolves a relative link against the app's own address.
     await invoke("open_link", { link: link.getAttribute("href") ?? "" });
   } catch (err) {
-    if (attempt === linkAttempt) linkError.value = messageOf(err);
+    if (current === latest) linkError.value = messageOf(err);
   }
 }
 
