@@ -81,10 +81,13 @@ pub fn hunk_text(old: &str, new: &str, hunk: &Hunk) -> Option<String> {
     let before = added.start.saturating_sub(CONTEXT_LINES)..added.start;
     let after = added.end..new.len().min(added.end + CONTEXT_LINES);
 
-    let mut text = format!(
-        "@@ -{},{} +{},{} @@\n",
-        hunk.old_start, hunk.old_lines, hunk.new_start, hunk.new_lines
-    );
+    // Counts the lines around it, as in any diff that shows them.
+    let side = |changed: &Range<usize>| {
+        let lines = before.len() + changed.len() + after.len();
+        let first = changed.start.saturating_sub(before.len());
+        format!("{},{lines}", if lines == 0 { first } else { first + 1 })
+    };
+    let mut text = format!("@@ -{} +{} @@\n", side(&deleted), side(&added));
     let marked = [
         (' ', &new[before]),
         ('-', &old[deleted]),
@@ -153,7 +156,7 @@ mod tests {
     fn a_hunk_reads_as_a_diff_with_the_lines_around_it() {
         assert_eq!(
             hunk_text(OLD, NEW, &hunk(5, 2, 5, 1)).as_deref(),
-            Some("@@ -5,2 +5,1 @@\n 2\n 3\n 4\n-old a\n-old b\n+new\n 7\n 8\n 9\n")
+            Some("@@ -2,8 +2,7 @@\n 2\n 3\n 4\n-old a\n-old b\n+new\n 7\n 8\n 9\n")
         );
     }
 
@@ -162,11 +165,11 @@ mod tests {
     fn hunks_that_only_add_or_delete_are_placed_after_their_line() {
         assert_eq!(
             hunk_text("a\nb\n", "a\nx\nb", &hunk(1, 0, 2, 1)).as_deref(),
-            Some("@@ -1,0 +2,1 @@\n a\n+x\n b\n")
+            Some("@@ -1,2 +1,3 @@\n a\n+x\n b\n")
         );
         assert_eq!(
             hunk_text("a\nx\nb\n", "a\nb\n", &hunk(2, 1, 1, 0)).as_deref(),
-            Some("@@ -2,1 +1,0 @@\n a\n-x\n b\n")
+            Some("@@ -1,3 +1,2 @@\n a\n-x\n b\n")
         );
         assert_eq!(
             hunk_text("", "a\nb\n", &hunk(0, 0, 1, 2)).as_deref(),
