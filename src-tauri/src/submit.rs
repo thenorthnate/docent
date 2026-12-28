@@ -1,10 +1,14 @@
-//! Submitting a PR's pending comments as one review (PLAN §5.8). The drafts
-//! stay in the store until the forge accepts the review.
+//! Submitting a PR's pending comments as one review (PLAN §5.8), or posting
+//! one comment on its own. The drafts stay in the store until the forge
+//! accepts the review.
 
-use docent_forge::{CommentPlace, DiffSide, Forge, NewReview, NewReviewComment, ReviewEvent};
+use docent_forge::{
+    CommentPlace, DiffSide, Forge, NewReview, NewReviewComment, ReviewEvent, ReviewThread,
+};
 use docent_store::{Anchor, Draft, Side, Store, StoreError};
 
 use crate::command_error::CommandError;
+use crate::drafts::{DraftInput, non_empty};
 use crate::review::watched_repo;
 use crate::viewed::PullRef;
 
@@ -89,6 +93,27 @@ pub async fn submit_review(
         .submit_review(&pr.host, &name, pr.number, &new)
         .await?;
     clear(store, &drafts).await
+}
+
+/// Posts `comment` on `pr` right away, leaving the pending comments alone, and
+/// returns the thread it starts. Its lines were read at `head_sha`.
+pub async fn post_comment(
+    forge: &impl Forge,
+    store: &Store,
+    pr: &PullRef,
+    head_sha: &str,
+    comment: DraftInput,
+) -> Result<ReviewThread, CommandError> {
+    let (name, _) = watched_repo(store, &pr.host, &pr.owner, &pr.repo).await?;
+    non_empty(&comment.body)?;
+    let comment = NewReviewComment {
+        path: comment.path,
+        body: comment.body,
+        place: place(comment.anchor),
+    };
+    Ok(forge
+        .post_comment(&pr.host, &name, pr.number, head_sha, &comment)
+        .await?)
 }
 
 /// Drops the comments that went out. One already dropped is fine; any other
@@ -316,5 +341,78 @@ mod tests {
 
         assert_eq!(err.kind, "not_watched");
         assert_eq!(forge.submitted(), vec![]);
+    }
+
+    fn comment(body: &str) -> DraftInput {
+        DraftInput {
+            path: "src/greet.rs".into(),
+            anchor: lines(Side::Right, 2, 3),
+            body: body.into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_comment_posted_on_its_own_leaves_the_drafts_alone() {
+        let (store, repo) = watching_hello_world().await;
+        let kept = draft(&store, repo, Anchor::File, "Split this file.").await;
+        let forge = FakeForge::default();
+
+        let thread = post_comment(
+            &forge,
+            &store,
+            &pr("hello-world"),
+            HEAD,
+            comment("Rename this."),
+        )
+        .await
+        .expect("posts");
+
+        assert_eq!(thread.comments[0].body, "Rename this.");
+        assert_eq!(
+            forge.posted(),
+            vec![(
+                "github.com/octocat/hello-world#7".to_string(),
+                HEAD.to_string(),
+                NewReviewComment {
+                    path: "src/greet.rs".into(),
+                    body: "Rename this.".into(),
+                    place: CommentPlace::Lines {
+                        side: DiffSide::Right,
+                        start: 2,
+                        end: 3
+                    },
+                }
+            )]
+        );
+        assert_eq!(forge.submitted(), vec![]);
+        assert_eq!(store.drafts(repo, 7).await.unwrap(), vec![kept]);
+    }
+
+    #[tokio::test]
+    async fn a_blank_comment_is_refused_without_asking_the_forge() {
+        let (store, _) = watching_hello_world().await;
+        let forge = FakeForge::default();
+
+        let err = post_comment(&forge, &store, &pr("Hello-World"), HEAD, comment(" \n\t"))
+            .await
+            .unwrap_err();
+
+        assert_eq!(err.kind, "empty_comment");
+        assert_eq!(forge.posted(), vec![]);
+    }
+
+    #[tokio::test]
+    async fn a_comment_on_an_unwatched_repo_is_refused_without_asking_the_forge() {
+        let (store, _) = watching_hello_world().await;
+        let forge = FakeForge::default();
+
+        for (repo, kind) in [("Spoon-Knife", "not_watched"), ("..", "invalid_name")] {
+            let err = post_comment(&forge, &store, &pr(repo), HEAD, comment("Hi."))
+                .await
+                .unwrap_err();
+            assert_eq!(err.kind, kind);
+        }
+
+        assert_eq!(forge.posted(), vec![]);
     }
 }

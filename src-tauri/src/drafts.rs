@@ -10,7 +10,8 @@ use crate::changed_files::{PullRange, pr_worktree};
 use crate::command_error::CommandError;
 use crate::viewed::PullRef;
 
-/// A comment to add to a PR's pending review, as the comment box sends it.
+/// A comment as the comment box sends it, to add to a PR's pending review or
+/// post on its own.
 #[derive(Debug, serde::Deserialize)]
 pub struct DraftInput {
     pub(crate) path: String,
@@ -18,12 +19,12 @@ pub struct DraftInput {
     pub(crate) body: String,
 }
 
-/// Refuses a comment with nothing to say, which GitHub would reject on submit.
-fn non_empty(body: &str) -> Result<(), CommandError> {
+/// Refuses a comment with nothing to say, which GitHub would reject.
+pub(crate) fn non_empty(body: &str) -> Result<(), CommandError> {
     if body.trim().is_empty() {
         return Err(CommandError {
             kind: "empty_comment",
-            message: "Write something before saving the comment.".to_string(),
+            message: "Write something in the comment first.".to_string(),
         });
     }
     Ok(())
