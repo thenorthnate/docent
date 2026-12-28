@@ -56,7 +56,9 @@ const demo: Demo = {
     await page.locator(".cm-changedLine").filter({ visible: true }).nth(6).hover();
     await page.getByTestId("explain").click();
     await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
-    check((await placeOf(explain)) === 0, "Explain to start at its top");
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    await explain.waitFor();
+    check((await placeOf(explain)) === 0 && (await lineAt()) === line, "Explain to start at its top, and the diff to stay put");
     await shot("Clicking ? on a hunk shows Explain beside the same place in the diff");
 
     const number = viewer.locator(".cm-lineNumbers .cm-gutterElement", { hasText: /^40$/ });

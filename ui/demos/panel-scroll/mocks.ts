@@ -34,12 +34,15 @@ function zone(name: string, i: number, minutes: string): string[] {
   ];
 }
 
+/** The new line that changes in zone `i`: the fifth of the seven `zone` returns. */
+const changedLine = (i: number) => i * 7 + 5;
+
 // One line changes in each zone, and `fallbackZone` moves from the top to the bottom.
 const old = [...MOVED, ...ZONES.flatMap((name, i) => zone(name, i, "parcels"))];
 const now = [...ZONES.flatMap((name, i) => zone(name, i, "busy ? parcels * 2 : parcels")), ...MOVED];
 const hunks: Hunk[] = [
   { old_start: 1, old_lines: MOVED.length, new_start: 0, new_lines: 0 },
-  ...ZONES.map((_, i) => ({ old_start: MOVED.length + i * 7 + 5, old_lines: 1, new_start: i * 7 + 5, new_lines: 1 })),
+  ...ZONES.map((_, i) => ({ old_start: MOVED.length + changedLine(i), old_lines: 1, new_start: changedLine(i), new_lines: 1 })),
   { old_start: old.length, old_lines: 0, new_start: now.length - MOVED.length + 1, new_lines: MOVED.length },
 ];
 const DIFF: FileDiff = { kind: "text", old: `${old.join("\n")}\n`, new: `${now.join("\n")}\n`, hunks };
@@ -53,7 +56,7 @@ const MOVE: MovedBlock = {
 const DRAFTS: Draft[] = ZONES.slice(0, 10).map((name, i) => ({
   id: i + 1,
   path: PATH,
-  anchor: { kind: "lines", side: "RIGHT", start: i * 7 + 5, end: i * 7 + 5 },
+  anchor: { kind: "lines", side: "RIGHT", start: changedLine(i), end: changedLine(i) },
   body: `Does doubling hold for ${name}? The drivers' notes give it its own figure.`,
   head_sha: "4f1c9ae".padEnd(40, "0"),
   stale: false,
