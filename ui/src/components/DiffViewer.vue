@@ -445,7 +445,7 @@ function isSubmodule(file: ChangedFile): boolean {
       <ExplainOverlay
         :hunks="diff.hunks"
         :editors="() => shownViews"
-        @explain="explain.ask(currentFile, $event)"
+        @explain="(hunk, at) => currentFile && explain.pick(currentFile, hunk, at)"
       >
         <div
           ref="host"

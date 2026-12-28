@@ -1,24 +1,25 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { RouterLink } from "vue-router";
 import { storeToRefs } from "pinia";
 import { invoke } from "@tauri-apps/api/core";
 import MarkdownView from "@/components/MarkdownView.vue";
 import TrustCard from "@/components/TrustCard.vue";
 import { Button } from "@/components/ui/button";
-import { hunkPlace } from "@/lib/hunkAt";
+import { placeIn } from "@/lib/hunkAt";
 import { messageOf } from "@/lib/ipc";
 import type { ProfileChoice } from "@/lib/profileChoices";
 import { useExplainStore } from "@/stores/explain";
 import { useTrustStore } from "@/stores/trust";
 
 /**
- * The review panel's Explain tab (PLAN §5.5): the hunk whose `?` was clicked,
- * and the agent's answer. Before that, what is still missing for an agent to
- * explain it: trust in the PR, then a profile for its repo.
+ * The review panel's Explain tab (PLAN §5.5): the line whose `?` was clicked,
+ * a box for a question about it, and the agent's answer. Before that, what is
+ * still missing for an agent to be asked: trust in the PR, then a profile for
+ * its repo.
  */
 const explain = useExplainStore();
-const { subject, run } = storeToRefs(explain);
+const { subject, draft, run } = storeToRefs(explain);
 const { pr, trust, error: trustError } = storeToRefs(useTrustStore());
 const trusted = computed(() => trust.value?.trusted === true);
 
@@ -26,6 +27,8 @@ const trusted = computed(() => trust.value?.trusted === true);
 type Setup = { repo_id: number; profile_id: number | null; profiles: ProfileChoice[] };
 /** `null` until read. */
 const setup = shallowRef<Setup | null>(null);
+const place = computed(() => (subject.value ? `${subject.value.file.path}, ${placeIn(subject.value.hunk, subject.value.at)}` : ""));
+const box = useTemplateRef<HTMLTextAreaElement>("box");
 const error = ref<string | null>(null);
 const saving = ref(false);
 const profile = computed(() => setup.value?.profiles.find((p) => p.id === setup.value?.profile_id));
@@ -33,10 +36,10 @@ const profile = computed(() => setup.value?.profiles.find((p) => p.id === setup.
 /** How the answer is going. */
 const status = computed(() => {
   const name = profile.value?.name;
-  if (run.value?.state === "finished") return `Explained by ${name}`;
+  if (run.value?.state === "finished") return `Answered by ${name}`;
   if (run.value?.state === "failed") return `${name} didn't finish`;
   if (run.value?.state === "cancelled") return "Cancelled";
-  return run.value?.text ? `${name} is explaining…` : `Asking ${name}…`;
+  return run.value?.text ? `${name} is answering…` : `Asking ${name}…`;
 });
 
 /** Counts loads, so only the latest one started may write its answer. */
@@ -56,7 +59,8 @@ async function load() {
     ]);
     if (id !== latest) return;
     setup.value = { ...used, profiles };
-    if (profile.value && !run.value) void explain.start();
+    await nextTick();
+    box.value?.focus();
   } catch (err) {
     if (id !== latest) return;
     setup.value = null;
@@ -65,6 +69,15 @@ async function load() {
 }
 // Asked again for each `?`, as the profile may have changed in Settings.
 watch([subject, trusted], load, { immediate: true });
+
+/** Enter sends the question, and Shift+Enter starts a new line. */
+function onEnter(event: KeyboardEvent) {
+  // This one ends an input method's word. WebKit only says so in `keyCode`.
+  if (event.shiftKey || event.isComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  // A held key, such as the Enter that pressed the `?`.
+  if (!event.repeat) void explain.ask();
+}
 
 // Leaving the review page. Coming back opens the PR afresh, with no hunk asked about.
 onBeforeUnmount(explain.forget);
@@ -95,15 +108,15 @@ async function choose(event: Event) {
       v-if="subject"
       data-testid="explain-place"
       class="truncate font-mono text-xs text-muted-foreground"
-      :title="`${subject.file.path}, ${hunkPlace(subject.hunk)}`"
+      :title="place"
     >
-      {{ subject.file.path }}, {{ hunkPlace(subject.hunk) }}
+      {{ place }}
     </p>
     <p
       v-else
       class="text-muted-foreground"
     >
-      Hover a changed line and click ? to have an agent explain it.
+      Hover a changed line and click ? to ask an agent about it.
     </p>
     <TrustCard />
     <template v-if="subject">
@@ -131,6 +144,34 @@ async function choose(event: Event) {
       </template>
       <template v-if="setup">
         <template v-if="profile">
+          <form
+            class="space-y-1.5"
+            @submit.prevent="explain.ask"
+          >
+            <textarea
+              ref="box"
+              v-model="draft"
+              aria-label="Question"
+              rows="3"
+              class="w-full rounded-md border bg-background px-2 py-1 font-sans text-sm"
+              placeholder="Ask a question, or leave empty to have this change explained"
+              @keydown.enter="onEnter"
+            />
+            <Button
+              type="submit"
+              size="xs"
+              class="max-w-full"
+            >
+              <span class="truncate">Ask {{ profile.name }}</span>
+            </Button>
+          </form>
+          <p
+            v-if="run?.question"
+            data-testid="explain-question"
+            class="border-l-2 pl-2 font-medium break-words whitespace-pre-wrap"
+          >
+            {{ run.question }}
+          </p>
           <MarkdownView
             v-if="run?.text"
             data-testid="explain-answer"
@@ -143,7 +184,10 @@ async function choose(event: Event) {
           >
             {{ run.error }}
           </p>
-          <div class="flex items-center justify-between gap-2">
+          <div
+            v-if="run"
+            class="flex items-center justify-between gap-2"
+          >
             <p
               role="status"
               class="min-w-0 truncate text-xs text-muted-foreground"
@@ -151,7 +195,7 @@ async function choose(event: Event) {
               {{ status }}
             </p>
             <Button
-              v-if="run?.state === 'running'"
+              v-if="run.state === 'running'"
               variant="outline"
               size="xs"
               @click="explain.cancel"
@@ -159,10 +203,10 @@ async function choose(event: Event) {
               Cancel
             </Button>
             <Button
-              v-else-if="run && run.state !== 'finished'"
+              v-else-if="run.state !== 'finished'"
               variant="outline"
               size="xs"
-              @click="explain.start"
+              @click="explain.again"
             >
               {{ run.state === "failed" ? "Retry" : "Ask again" }}
             </Button>

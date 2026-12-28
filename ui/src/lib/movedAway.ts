@@ -21,6 +21,8 @@ const MAX_HIGHLIGHTED = 3000;
 class DeletedLines extends WidgetType {
   constructor(
     readonly text: string,
+    /** Which old line it starts at, for the `?` beside it. */
+    readonly first: number,
     readonly changed: readonly Stretch[],
     readonly moved: boolean,
   ) {
@@ -28,7 +30,7 @@ class DeletedLines extends WidgetType {
   }
 
   eq(other: DeletedLines): boolean {
-    return other.text === this.text && other.moved === this.moved && other.changed.join() === this.changed.join();
+    return other.text === this.text && other.first === this.first && other.moved === this.moved && other.changed.join() === this.changed.join();
   }
 
   toDOM(view: EditorView): HTMLElement {
@@ -41,6 +43,7 @@ class DeletedLines extends WidgetType {
     for (const [from, to] of this.changed) for (let i = from; i < to; i++) classes[i] += " cm-deletedText";
     const dom = document.createElement("div");
     dom.className = "cm-deletedChunk";
+    dom.dataset.firstLine = String(this.first);
     let at = 0;
     for (const text of this.text.split("\n")) {
       const line = dom.appendChild(document.createElement("div"));
@@ -113,14 +116,14 @@ export function movedAway(moves: readonly MovedBlock[], old: Text, doc: Text, hu
         const [from, to] = [Math.max(fromA, keptAt) - keptAt, Math.min(toA, keptAt + text.length) - keptAt];
         return from < to ? [[from, to]] : [];
       });
-      place(new DeletedLines(text, changed, false));
+      place(new DeletedLines(text, line, changed, false));
       keptAt += text.length + 1;
       line = end;
     };
     for (const { end, first, last } of pieces) {
       keepUpTo(first);
       if (first === end.move.old.start) place(moveHeader(end, "old", "", actions));
-      if (!actions.isCollapsed(end.move, "old")) place(new DeletedLines(old.sliceString(old.line(first).from, old.line(last).to), [], true));
+      if (!actions.isCollapsed(end.move, "old")) place(new DeletedLines(old.sliceString(old.line(first).from, old.line(last).to), first, [], true));
       line = last + 1;
     }
     keepUpTo(hunk.old_start + hunk.old_lines);
