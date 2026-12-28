@@ -46,8 +46,6 @@ type Core = {
   agent?: Agent;
   diff?: FileDiff;
   moves?: MovedBlock[];
-  /** Resolves when the PR's threads arrive. */
-  threads?: Promise<unknown>;
   /** The answers kept from before, or why they can't be read. */
   kept?: () => KeptAnswer[];
 };
@@ -62,7 +60,7 @@ const UNTRUSTED: PullTrust = { trusted: false, head_repo: "same" };
 const CLAUDE = { id: 4, name: "Claude Code" };
 
 /** The app at the PR with its file open, over a fake core. By default the PR is trusted and its repo uses Claude Code. */
-async function mountApp({ pullProfile = () => {}, trust = () => TRUSTED, profiles = [CLAUDE], profile = CLAUDE.id, setProfile = () => null, agent = () => "finished", diff = DIFF, moves = [], threads, kept = () => [] }: Core = {}) {
+async function mountApp({ pullProfile = () => {}, trust = () => TRUSTED, profiles = [CLAUDE], profile = CLAUDE.id, setProfile = () => null, agent = () => "finished", diff = DIFF, moves = [], kept = () => [] }: Core = {}) {
   const sent: { cmd: string; args: unknown }[] = [];
   let used = profile;
   mockIPC(async (cmd, args) => {
@@ -84,7 +82,6 @@ async function mountApp({ pullProfile = () => {}, trust = () => TRUSTED, profile
       case "file_diff":
         return diff;
       case "review_threads":
-        await threads;
         return { threads: [], truncated: false };
       case "pull_trust":
         return trust();
@@ -378,14 +375,13 @@ describe("The box under a line", () => {
     expect(boxes()).toEqual([]);
   });
 
-  it("keeps the keyboard in its field when the threads arrive and remake the diff", async () => {
-    let arrive = () => {};
-    const app = await mountApp({ threads: new Promise<void>((resolve) => (arrive = resolve)) });
+  it("keeps the keyboard in its field when the diff is remade", async () => {
+    const app = await mountApp();
     await app.pick("new line");
     await app.box().setValue("Why this");
     const before = app.box().element;
 
-    arrive();
+    await app.wrapper.get("[name=diff-layout][value=split]").setValue();
     await flushPromises();
 
     expect(app.box().element).not.toBe(before);
@@ -394,12 +390,11 @@ describe("The box under a line", () => {
   });
 
   it("doesn't take the keyboard when the diff is remade and it didn't have it", async () => {
-    let arrive = () => {};
-    const app = await mountApp({ threads: new Promise<void>((resolve) => (arrive = resolve)) });
+    const app = await mountApp();
     await app.pick("new line");
     app.box().element.blur();
 
-    arrive();
+    await app.wrapper.get("[name=diff-layout][value=split]").setValue();
     await flushPromises();
 
     expect(document.activeElement).not.toBe(app.box().element);

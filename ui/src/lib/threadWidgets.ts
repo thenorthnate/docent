@@ -6,7 +6,7 @@
  * deleted line sits under its whole deleted chunk, and one on an unchanged
  * old line sits under the same line on the new side.
  */
-import { type Extension, Text } from "@codemirror/state";
+import { Compartment, type Extension, Text } from "@codemirror/state";
 import { Decoration, EditorView } from "@codemirror/view";
 import ReviewThreadCard from "@/components/ReviewThreadCard.vue";
 import { span } from "@/lib/gitChunks";
@@ -78,6 +78,9 @@ export function unchangedNewLine(line: number, hunks: readonly Hunk[]): number {
 const threadTheme = EditorView.theme({
   ".cm-review-thread": { whiteSpace: "normal", padding: "4px 8px", maxWidth: "48rem" },
 });
+
+/** Holds an editor's thread widgets, so threads can arrive without remaking it. */
+export const threadBlocks = new Compartment();
 
 /** Shows `placed` threads as block widgets, replied to with `reply`. The document never changes, so the set is fixed. */
 export function threadWidgets(placed: readonly Placed<ReviewThread>[], reply?: ReplyToThread): Extension {

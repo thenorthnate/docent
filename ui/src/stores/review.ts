@@ -229,6 +229,8 @@ export const useReviewStore = defineStore("review", () => {
 
   /** The PR's review threads; `null` until they've loaded. */
   const threads = shallowRef<ReviewThread[] | null>(null);
+  /** The threads started by comments posted from here, which threads read before then lack. */
+  let posted: ReviewThread[] = [];
   /** The forge has more threads than were fetched. */
   const threadsTruncated = ref(false);
   /** Why the threads could not be read. */
@@ -334,6 +336,7 @@ export const useReviewStore = defineStore("review", () => {
     jump.value = null;
     oldTexts.clear();
     threads.value = null;
+    posted = [];
     threadsTruncated.value = false;
     threadsError.value = null;
     drafts.value = null;
@@ -373,11 +376,17 @@ export const useReviewStore = defineStore("review", () => {
     }
   }
 
+  /** `found`, then any threads posted from here that it lacks. */
+  function withPosted(found: ReviewThread[]): ReviewThread[] {
+    const ids = new Set(found.map((thread) => thread.reply_to));
+    return [...found, ...posted.filter((thread) => !ids.has(thread.reply_to))];
+  }
+
   async function loadThreads(id: number, at: PullRange) {
     try {
       const found = await invoke<PullThreads>("review_threads", prOf(at));
       if (id !== latest) return;
-      threads.value = found.threads;
+      threads.value = withPosted(found.threads);
       threadsTruncated.value = found.truncated;
     } catch (err) {
       if (id === latest) threadsError.value = messageOf(err);
@@ -450,6 +459,34 @@ export const useReviewStore = defineStore("review", () => {
     drafts.value = [...(drafts.value ?? []), saved];
     // It may have been cancelled meanwhile, and another started.
     if (comment.value === text) cancelComment();
+  }
+
+  /**
+   * Posts the comment being written right away, on its own, and shows it as a
+   * thread in place of its box. If it can't be posted, the box says why. What
+   * the box holds has gone out once it's posted, so it closes even if it was
+   * moved to another line meanwhile.
+   */
+  async function postComment() {
+    const at = range.value;
+    const writing = target.value;
+    const text = comment.value;
+    if (!at || !writing || !text || writing.refusal) return;
+    const input = { path: writing.path, anchor: writing.anchor, body: text.body };
+    const thread = await saveText(text, async () => {
+      try {
+        return await invoke<ReviewThread>("post_comment", { pr: prOf(at), headSha: at.head_sha, comment: input });
+      } finally {
+        // As in `submitReview`: the PR now waits on its author, and a failed one may have gone out.
+        useInboxStore().markStale();
+      }
+    });
+    if (!thread || range.value !== at) return;
+    if (comment.value === text) cancelComment();
+    // A jump still waiting for the threads would scroll away from it.
+    jumpDone();
+    posted.push(thread);
+    threads.value = withPosted(threads.value ?? []);
   }
 
   /** Opens `draft`'s text for editing in its place. */
@@ -609,6 +646,7 @@ export const useReviewStore = defineStore("review", () => {
     commentOnFile,
     cancelComment,
     saveComment,
+    postComment,
     startEdit,
     cancelEdit,
     saveEdit,

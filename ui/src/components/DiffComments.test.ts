@@ -232,12 +232,11 @@ describe("Unsaved text", () => {
     ["the layout changes", ({ choose }) => choose("Split")],
     ["unchanged lines are shown", ({ choose }) => choose("Full file")],
     ["whitespace is ignored", ({ choose }) => choose("Ignore whitespace")],
-    ["the threads arrive", ({ threadsArrive }) => threadsArrive()],
     ["another file is shown and this one again", async ({ open }) => (await open("src/other.rs"), await open(PATH))],
   ];
 
   it.each(changes)("stays in the box when %s", async (_, change) => {
-    const app = await mountApp([], { waitForThreads: true });
+    const app = await mountApp();
     await app.open(PATH);
     await app.clickLine(2);
     await app.box().get("textarea").setValue("Half written");
@@ -251,7 +250,7 @@ describe("Unsaved text", () => {
   });
 
   it.each(changes)("stays in an edit when %s", async (_, change) => {
-    const app = await mountApp([draft()], { waitForThreads: true });
+    const app = await mountApp([draft()]);
     await app.open(PATH);
     await app.cards()[0].get("[data-testid=edit-draft]").trigger("click");
     await app.cards()[0].get("textarea").setValue("Half edited");
@@ -261,7 +260,7 @@ describe("Unsaved text", () => {
     expect(app.text(app.cards()[0]).value).toBe("Half edited");
   });
 
-  it("keeps the keyboard and the cursor when the threads arrive", async () => {
+  it("stays, with the keyboard and the cursor, when the threads arrive", async () => {
     const { open, clickLine, box, text, threadsArrive } = await mountApp([], { waitForThreads: true });
     await open(PATH);
     await clickLine(2);
@@ -270,6 +269,7 @@ describe("Unsaved text", () => {
 
     await threadsArrive();
 
+    expect(text(box()).value).toBe("Half written");
     expect(document.activeElement).toBe(text(box()));
     expect(text(box()).selectionStart).toBe(4);
   });
@@ -366,6 +366,18 @@ describe("Your review's list", () => {
     await settle();
     expect(reached(box())).toBe(true);
     expect(reached(cards()[0])).toBe(false);
+  });
+
+  it("goes to a comment again once the threads arrive, as they can push it away", async () => {
+    const { open, entries, cards, threadsArrive } = await mountApp([draft()], { waitForThreads: true });
+    await open(PATH);
+    await entries()[0].get("button").trigger("click");
+    await settle();
+
+    const reached = scrolledTo();
+    await threadsArrive();
+    await settle();
+    expect(reached(cards()[0])).toBe(true);
   });
 
   it("goes to a file comment", async () => {

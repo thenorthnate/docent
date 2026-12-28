@@ -351,7 +351,8 @@ ACP gives Docent no way to read an agent's settings; Inherit mode works by not o
 - Pending comments show in the diff too, with Edit and Delete: line comments under their last line, or in unified view under the deleted chunk that holds it; file comments, and line comments whose line can't be shown, at the top of the file. Stale ones are edited and deleted in **Your review**, as their old line may now be unrelated code.
 - Pending comments are local drafts in the store until you submit, so they survive restarts and stay private. Each records the head SHA it was written on and the merge base its diff was read from, since the base can take in some of the PR's commits, or the PR be retargeted, while the head stays. When either moves, opening the PR re-anchors drafts whose lines are unchanged and marks the rest **stale**, as it does a draft whose file left the PR or whose old head is gone; submit is blocked until each is fixed or dropped. If you already have a pending review on github.com, submitting fails with a clear error and the drafts are kept.
 - Comments collect into a **pending review**, then go out together with **Comment / Approve / Request changes**.
-- Reply to, resolve and unresolve existing threads. Single comments can also post immediately.
+- Reply to, resolve and unresolve existing threads.
+- **Comment now**, beside **Add to review** in the box, posts that one comment right away and shows it as a thread in the box's place. The pending comments stay as they are. If it can't be posted, the box says why and keeps the text.
 
 **Later**, once agents and steering exist:
 
