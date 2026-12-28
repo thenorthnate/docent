@@ -8,7 +8,7 @@
  * wrap, one that is taller on one side pushes the rest of its hunk out of
  * line with the other. So the shorter line of each pair gets a spacer.
  */
-import { mergeViewSiblings } from "@codemirror/merge";
+import { getChunks, mergeViewSiblings } from "@codemirror/merge";
 import { Compartment, type Extension, StateEffect, StateField, type Text } from "@codemirror/state";
 import { BlockType, Decoration, EditorView, GutterMarker, gutterWidgetClass, WidgetType } from "@codemirror/view";
 import { LINES } from "@/lib/hunkAt";
@@ -164,8 +164,10 @@ function levelOnce(pairs: readonly LinePair[], a: EditorView, b: EditorView): bo
 /** The most times rows are levelled at once. Moving some can draw others, whose heights were guesses. */
 const MAX_PASSES = 5;
 
-/** Keeps `pairs` level on both sides of a split view, as lines are measured and the window changes size. */
-function levelRows(pairs: readonly LinePair[]): Extension {
+/** Keeps the lines `pair` finds level on both sides of a split view, as they're measured and the window changes size. */
+function levelRows(pair: () => readonly LinePair[]): Extension {
+  // Found once they're needed, as most diffs are never wrapped.
+  let pairs: readonly LinePair[] | undefined;
   let levelling = false;
   const level = EditorView.updateListener.of(({ view, heightChanged, viewportChanged }) => {
     if (!heightChanged && !viewportChanged) return;
@@ -179,6 +181,7 @@ function levelRows(pairs: readonly LinePair[]): Extension {
     measureBoth();
     if (levelling) return;
     levelling = true;
+    pairs ??= pair();
     try {
       for (let pass = 0; pass < MAX_PASSES && levelOnce(pairs, a, b); pass++) measureBoth();
     } finally {
@@ -192,6 +195,12 @@ function levelRows(pairs: readonly LinePair[]): Extension {
 const spacerGutter = new (class extends GutterMarker {
   elementClass = "cm-rowSpacerGutter";
 })();
+
+/** Whether position `at` of one side of a split view is in a changed line. An unchanged one can have a spacer too, where ignored whitespace makes it wrap differently. */
+function isChanged(view: EditorView, at: number): boolean {
+  const { chunks, side } = getChunks(view.state) ?? { chunks: [], side: null };
+  return chunks.some((chunk) => (side === "a" ? chunk.fromA <= at && at < chunk.toA : chunk.fromB <= at && at < chunk.toB));
+}
 
 const wrapTheme = EditorView.theme({
   // Room for the `?`, which would cover the end of a wrapped row.
@@ -219,8 +228,8 @@ export function wrapSplit(old: Text, now: Text, hunks: readonly Hunk[]): Extensi
     wrapUnified,
     splitTheme,
     EditorView.editorAttributes.of({ style: `--line-digits: ${digits}` }),
-    gutterWidgetClass.of((_, widget) => (widget instanceof RowSpacer ? spacerGutter : null)),
-    levelRows(levelLines(old, now, hunks)),
+    gutterWidgetClass.of((view, widget, { from }) => (widget instanceof RowSpacer && isChanged(view, from) ? spacerGutter : null)),
+    levelRows(() => levelLines(old, now, hunks)),
   ];
 }
 
@@ -261,13 +270,14 @@ export function keepPlace(views: readonly EditorView[], change: () => void) {
   const { view, element } = line;
   const at = view.posAtDOM(element);
   const wanted = Math.max(line.top, page.top);
-  /** Puts the line back, and returns whether it had moved. */
+  /** Puts the line back, and returns whether that scrolled the page, which it can't past its end. */
   const putBack = () => {
     const drawn = element.isConnected && view.posAtDOM(element) === at;
     const moved = (drawn ? element.getBoundingClientRect().top : view.documentTop + view.lineBlockAt(at).top) - wanted;
     if (Math.abs(moved) < 1) return false;
+    const before = scroller.scrollTop;
     scroller.scrollTop += moved;
-    return true;
+    return scroller.scrollTop !== before;
   };
 
   change();

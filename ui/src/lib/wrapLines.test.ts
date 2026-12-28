@@ -112,6 +112,22 @@ describe("keepPlace", () => {
     expect(topOf(2)).toBe(0);
   });
 
+  it("lets go once the page can't scroll any further", async () => {
+    const { rows, scroller, view, topOf } = page(20, 110);
+    let top = 0;
+    // The page got too short for the line to go back.
+    Object.defineProperty(scroller, "scrollTop", { get: () => top, set: (to: number) => (top = Math.min(to, 40)) });
+    const frames = vi.spyOn(window, "requestAnimationFrame");
+    scroller.scrollTop = 40;
+    expect(topOf(3)).toBe(0);
+
+    keepPlace([view], () => (rows.height = 60));
+    await vi.waitFor(() => expect(frames.mock.results.length).toBeGreaterThanOrEqual(3));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    expect(frames.mock.calls.length).toBeLessThan(6);
+  });
+
   it("still makes the change when nothing scrolls", () => {
     const { scroller, view } = page(3, 0);
     scroller.style.overflowY = "visible";
