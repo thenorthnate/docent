@@ -1,11 +1,13 @@
 //! A PR's review threads: one GraphQL query, and REST calls to start one and
-//! to reply to one. Sides and subjects are matched as strings, and a thread Docent can't read is skipped, so a value GitHub
-//! adds later can't fail the whole response.
+//! to reply to one. Sides and subjects are matched as strings, and a thread
+//! Docent can't read is skipped, so a value GitHub adds later can't fail the
+//! whole response.
 
 use octocrab::service::middleware::retry::RetryConfig;
 use serde::Deserialize;
 
 use super::overview::{Actor, Lenient, login, query_pull};
+use super::submit::{names_pending_review, side_name};
 use super::{ApiError, RepoName, api_error, client_retrying, post};
 use crate::{
     CommentPlace, DiffSide, Host, NewReviewComment, PullThreads, ReviewThread, ThreadComment,
@@ -204,10 +206,7 @@ impl From<CommentPlace> for PlaceBody {
                 subject_type: "file",
             };
         };
-        let side = match side {
-            DiffSide::Left => "LEFT",
-            DiffSide::Right => "RIGHT",
-        };
+        let side = side_name(side);
         if start == end {
             Self::Line { side, line: end }
         } else {
@@ -273,7 +272,7 @@ fn is_pending_review(err: &octocrab::Error) -> bool {
     source.status_code.as_u16() == 422
         && details
             .chain([source.message.clone()])
-            .any(|text| text.to_ascii_lowercase().contains("pending review"))
+            .any(|text| names_pending_review(&text))
 }
 
 /// Posts `comment` on PR `number` in `repo`, written at the head

@@ -278,18 +278,21 @@ impl Forge for FakeForge {
         if let Some(err) = &self.submit_error {
             return Err(err.clone());
         }
-        let (side, line, subject) = match comment.place {
-            CommentPlace::File => (DiffSide::Right, None, ThreadSubject::File),
-            CommentPlace::Lines { side, end, .. } => {
-                (side, u32::try_from(end).ok(), ThreadSubject::Line)
-            }
+        let (side, start_line, line, subject) = match comment.place {
+            CommentPlace::File => (DiffSide::Right, None, None, ThreadSubject::File),
+            CommentPlace::Lines { side, start, end } => (
+                side,
+                u32::try_from(start).ok().filter(|_| start != end),
+                u32::try_from(end).ok(),
+                ThreadSubject::Line,
+            ),
         };
         Ok(ReviewThread {
             reply_to: Some(1),
             path: comment.path.clone(),
             side,
             line,
-            start_line: None,
+            start_line,
             original_line: line,
             subject,
             resolved: false,
