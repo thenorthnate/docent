@@ -100,11 +100,11 @@ onMounted(async () => {
           v-for="(row, i) in rows"
           :key="i"
           data-testid="move-diff-line"
-          class="flex w-max min-w-full gap-2 px-2 whitespace-pre"
+          class="flex w-max min-w-full gap-2 px-2 whitespace-pre in-[.cm-lineWrapping]:w-auto in-[.cm-lineWrapping]:whitespace-break-spaces"
           :class="row.tone"
         >
-          <span class="min-w-8 text-right text-muted-foreground tabular-nums">{{ row.number }}</span>
-          <span>{{ row.sign }}</span>
+          <span class="min-w-8 shrink-0 text-right text-muted-foreground tabular-nums">{{ row.number }}</span>
+          <span class="shrink-0">{{ row.sign }}</span>
           <span>{{ row.text }}</span>
         </div>
       </div>

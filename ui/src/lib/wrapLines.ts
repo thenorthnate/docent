@@ -1,6 +1,7 @@
 /**
  * Wraps the diff's long lines onto the next row instead of scrolling them
- * sideways (PLAN §5.4), and keeps the split view's rows level when it does.
+ * sideways (PLAN §5.4), keeping the split view's rows level and your place in
+ * the file.
  *
  * `@codemirror/merge` lines its sides up only where each unchanged stretch
  * starts. That is enough while every line is one row high, but once lines
@@ -8,19 +9,22 @@
  * line with the other. So the shorter line of each pair gets a spacer.
  */
 import { mergeViewSiblings } from "@codemirror/merge";
-import { Compartment, type Extension, type Range, StateEffect, StateField, type Text } from "@codemirror/state";
-import { BlockType, Decoration, type DecorationSet, EditorView, GutterMarker, gutterWidgetClass, WidgetType } from "@codemirror/view";
-import type { Stretch } from "@/lib/gitChunks";
+import { Compartment, type Extension, StateEffect, StateField, type Text } from "@codemirror/state";
+import { BlockType, Decoration, EditorView, GutterMarker, gutterWidgetClass, WidgetType } from "@codemirror/view";
+import { LINES } from "@/lib/hunkAt";
 import type { Hunk } from "@/lib/review";
 
 /** Holds the wrapping while it's on, so turning it on and off doesn't remake the editor. */
 export const lineWrapping = new Compartment();
 
-/** An old line and the new line level with it, counted from 1, and whether they read the same. */
-export type LinePair = { old: number; new: number; same: boolean };
+/**
+ * An old line and the new line level with it, counted from 1. `synced` marks
+ * the start of an unchanged stretch, where CodeMirror lines the sides up.
+ */
+export type LinePair = { old: number; new: number; synced: boolean };
 
-/** A line, and the height to add under it. */
-type Gap = readonly [number, number];
+/** The heights added under lines, by line. */
+type Spacers = ReadonlyMap<number, number>;
 
 /** The lines that are level when nothing wraps: unchanged ones, and each hunk's old and new lines in order. */
 export function levelLines(old: Text, now: Text, hunks: readonly Hunk[]): LinePair[] {
@@ -28,11 +32,7 @@ export function levelLines(old: Text, now: Text, hunks: readonly Hunk[]): LinePa
   let next = { old: 1, new: 1 };
   /** Pairs the next `count` lines. */
   const pair = (count: number, unchanged: boolean) => {
-    for (let i = 0; i < count; i++) {
-      const at = { old: next.old + i, new: next.new + i };
-      // Unchanged lines differ where the whitespace between them is ignored.
-      pairs.push({ ...at, same: unchanged && old.line(at.old).text === now.line(at.new).text });
-    }
+    for (let i = 0; i < count; i++) pairs.push({ old: next.old + i, new: next.new + i, synced: unchanged && i === 0 });
   };
   for (const hunk of hunks) {
     // A side with no lines is the point after line `start`.
@@ -50,14 +50,40 @@ export function levelLines(old: Text, now: Text, hunks: readonly Hunk[]): LinePa
  * What to add under the shorter line of each pair to make their rows equally
  * high, from each side's line heights; `null` is a hidden line, which has no
  * row to match.
+ *
+ * Only the drawn pairs, from index `first` to `last`, are levelled one by
+ * one. The heights of the others are guesses, which change when a spacer
+ * goes beside them, so levelling those too would never settle. They keep the
+ * spacers in `kept`, and what they still put the sides out by is made up just
+ * above the drawn ones.
  */
-export function rowSpacers(pairs: readonly LinePair[], oldHeight: (line: number) => number | null, newHeight: (line: number) => number | null) {
-  const spacers: { old: Gap[]; new: Gap[] } = { old: [], new: [] };
-  for (const pair of pairs) {
+export function rowSpacers(
+  pairs: readonly LinePair[],
+  { first, last }: { first: number; last: number },
+  oldHeight: (line: number) => number | null,
+  newHeight: (line: number) => number | null,
+  kept: { old: Spacers; new: Spacers },
+) {
+  const spacers = { old: new Map(kept.old), new: new Map(kept.new) };
+  let from = first;
+  while (from > 0 && !pairs[from].synced) from--;
+  // How far the old side is ahead. Under a pixel is left for a later line to make up.
+  let ahead = 0;
+  for (let i = from; i <= last; i++) {
+    const pair = pairs[i];
+    if (pair.synced) ahead = 0;
     const [a, b] = [oldHeight(pair.old), newHeight(pair.new)];
-    if (a === null || b === null) continue;
-    if (b - a > 1) spacers.old.push([pair.old, b - a]);
-    if (a - b > 1) spacers.new.push([pair.new, a - b]);
+    if (a !== null && b !== null) ahead += a - b;
+    if (i < first - 1) {
+      ahead += (kept.old.get(pair.old) ?? 0) - (kept.new.get(pair.new) ?? 0);
+      continue;
+    }
+    spacers.old.delete(pair.old);
+    spacers.new.delete(pair.new);
+    if (a === null || b === null || Math.abs(ahead) <= 1) continue;
+    if (ahead < 0) spacers.old.set(pair.old, -ahead);
+    else spacers.new.set(pair.new, ahead);
+    ahead = 0;
   }
   return spacers;
 }
@@ -90,29 +116,23 @@ class RowSpacer extends WidgetType {
   }
 }
 
-const setSpacers = StateEffect.define<DecorationSet>();
+const setSpacers = StateEffect.define<Spacers>();
 
-const spacerField = StateField.define<DecorationSet>({
-  create: () => Decoration.none,
+const spacerField = StateField.define<Spacers>({
+  create: () => new Map(),
   update: (shown, { effects }) => effects.find((effect) => effect.is(setSpacers))?.value ?? shown,
-  provide: (field) => EditorView.decorations.from(field),
+  provide: (field) =>
+    EditorView.decorations.compute([field], (state) => {
+      // Straight under the line, before any thread there.
+      const widget = (height: number) => Decoration.widget({ widget: new RowSpacer(height), block: true, side: 0.5 });
+      return Decoration.set([...state.field(field)].map(([line, height]) => widget(height).range(state.doc.line(line).to)), true);
+    }),
 });
 
-/** Whether two sets of spacers look the same. */
-function sameSpacers(a: DecorationSet, b: DecorationSet): boolean {
-  if (a.size !== b.size) return false;
-  for (const [x, y] = [a.iter(), b.iter()]; x.value; x.next(), y.next()) {
-    if (x.from !== y.from || Math.abs(x.value.spec.widget.height - y.value?.spec.widget.height) > 1) return false;
-  }
-  return true;
-}
-
-/** Shows a spacer for each of `gaps`, in place of the last ones. Returns whether that changed anything. */
-function showSpacers(view: EditorView, gaps: readonly Gap[]): boolean {
-  // Straight under the line, before any thread there.
-  const ranges = gaps.map(([line, height]): Range<Decoration> => Decoration.widget({ widget: new RowSpacer(height), block: true, side: 0.5 }).range(view.state.doc.line(line).to));
-  const spacers = Decoration.set(ranges);
-  if (sameSpacers(spacers, view.state.field(spacerField))) return false;
+/** Shows `spacers` in place of the last ones. Returns whether that changed anything. */
+function showSpacers(view: EditorView, spacers: Spacers): boolean {
+  const shown = view.state.field(spacerField);
+  if (shown.size === spacers.size && [...spacers].every(([line, height]) => Math.abs((shown.get(line) ?? 0) - height) < 0.1)) return false;
   view.dispatch({ effects: setSpacers.of(spacers) });
   return true;
 }
@@ -122,18 +142,21 @@ function measureNow(view: EditorView) {
   view.elementAtHeight(0);
 }
 
-/** The first and last line `view` has drawn, or is about to. */
-function drawnLines({ viewport, state }: EditorView): Stretch {
-  return [state.doc.lineAt(viewport.from).number, state.doc.lineAt(viewport.to).number];
+/** The indexes of the first and last of `pairs` with a line that's drawn, or is about to be. */
+function drawnPairs(pairs: readonly LinePair[], a: EditorView, b: EditorView) {
+  const lines = ({ viewport, state }: EditorView) => [state.doc.lineAt(viewport.from).number, state.doc.lineAt(viewport.to).number];
+  const [[oldFirst, oldLast], [newFirst, newLast]] = [lines(a), lines(b)];
+  const first = pairs.findIndex((pair) => pair.old >= oldFirst || pair.new >= newFirst);
+  const after = pairs.findIndex((pair) => pair.old > oldLast && pair.new > newLast);
+  return { first, last: (after === -1 ? pairs.length : after) - 1 };
 }
 
 /** Levels `pairs` from the heights now known. Returns whether anything moved. */
 function levelOnce(pairs: readonly LinePair[], a: EditorView, b: EditorView): boolean {
-  // Lines that read the same wrap the same, but not while only one of them is drawn and the other's height is a guess.
-  const [oldDrawn, newDrawn] = [drawnLines(a), drawnLines(b)];
-  const within = (line: number, [first, last]: Stretch) => first <= line && line <= last;
-  const uneven = pairs.filter((pair) => !pair.same || within(pair.old, oldDrawn) || within(pair.new, newDrawn));
-  const spacers = rowSpacers(uneven, (line) => textHeight(a, line), (line) => textHeight(b, line));
+  const drawn = drawnPairs(pairs, a, b);
+  if (drawn.first === -1) return false;
+  const kept = { old: a.state.field(spacerField), new: b.state.field(spacerField) };
+  const spacers = rowSpacers(pairs, drawn, (line) => textHeight(a, line), (line) => textHeight(b, line), kept);
   const moved = [showSpacers(a, spacers.old), showSpacers(b, spacers.new)];
   return moved.includes(true);
 }
@@ -199,4 +222,62 @@ export function wrapSplit(old: Text, now: Text, hunks: readonly Hunk[]): Extensi
     gutterWidgetClass.of((_, widget) => (widget instanceof RowSpacer ? spacerGutter : null)),
     levelRows(levelLines(old, now, hunks)),
   ];
+}
+
+/** What scrolls `element`: here the page, not the editor. */
+function scrollerOf(element: HTMLElement): HTMLElement | null {
+  for (let at = element.parentElement; at; at = at.parentElement) {
+    if (/auto|scroll/.test(getComputedStyle(at).overflowY) && at.scrollHeight > at.clientHeight) return at;
+  }
+  return null;
+}
+
+/** The first line in `views` that starts between `top` and `bottom`, or the last above them when one line fills the page. */
+function lineAtTop(views: readonly EditorView[], { top, bottom }: DOMRect) {
+  const lines = views
+    .flatMap((view) => [...view.contentDOM.querySelectorAll(LINES)].map((element) => ({ view, element, top: element.getBoundingClientRect().top })))
+    .sort((a, b) => a.top - b.top);
+  const above = lines.filter((line) => line.top < top);
+  return lines.find((line) => line.top >= top && line.top < bottom) ?? above[above.length - 1];
+}
+
+/** The most frames a place is kept for, and how many it must stay put to be done. */
+const MAX_FRAMES = 30;
+const STILL_FRAMES = 3;
+
+/**
+ * Makes `change`, which changes the height of lines in `views`, with the
+ * first line in view staying where it is on the screen. The page scrolls
+ * rather than the editor, so CodeMirror doesn't correct for it. Lines are
+ * measured over the next few frames as they're drawn, so it's corrected
+ * until they settle.
+ */
+export function keepPlace(views: readonly EditorView[], change: () => void) {
+  const scroller = views.length ? scrollerOf(views[0].dom) : null;
+  if (!scroller) return change();
+  const page = scroller.getBoundingClientRect();
+  const line = lineAtTop(views, page);
+  if (!line) return change();
+  const { view, element } = line;
+  const at = view.posAtDOM(element);
+  const wanted = Math.max(line.top, page.top);
+  /** Puts the line back, and returns whether it had moved. */
+  const putBack = () => {
+    const drawn = element.isConnected && view.posAtDOM(element) === at;
+    const moved = (drawn ? element.getBoundingClientRect().top : view.documentTop + view.lineBlockAt(at).top) - wanted;
+    if (Math.abs(moved) < 1) return false;
+    scroller.scrollTop += moved;
+    return true;
+  };
+
+  change();
+  views.forEach(measureNow);
+  putBack();
+  const follow = (frames: number, still: number) => {
+    if (frames === 0 || still === STILL_FRAMES) return;
+    requestAnimationFrame(() => {
+      if (view.dom.isConnected) follow(frames - 1, putBack() ? 0 : still + 1);
+    });
+  };
+  follow(MAX_FRAMES, 0);
 }

@@ -19,6 +19,11 @@ const demo: Demo = {
     await page.locator(".cm-merge-b.cm-editor").waitFor();
     await page.locator(".cm-merge-b .cm-line", { hasText: "const name" }).hover();
     await shot("In split view, matching lines stay level when one side wraps");
+
+    // CodeMirror only draws what's near the screen.
+    await page.mouse.wheel(0, 5000);
+    await page.getByTestId("move-diff").hover();
+    await shot("The small diff on a block that moved with changes wraps too");
   },
 };
 

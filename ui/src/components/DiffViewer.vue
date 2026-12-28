@@ -16,7 +16,7 @@ import { messageOf } from "@/lib/ipc";
 import { jumpLine, landOnLine, type MoveActions, movedBlocks, moveHeaders } from "@/lib/moveHeaders";
 import { drawnOld, landUnified, movedAway } from "@/lib/movedAway";
 import { hasLine, placeOnSide, placeUnified, sideText, threadWidgets } from "@/lib/threadWidgets";
-import { lineWrapping, wrapSplit, wrapUnified } from "@/lib/wrapLines";
+import { keepPlace, lineWrapping, wrapSplit, wrapUnified } from "@/lib/wrapLines";
 import type { ChangedFile, CommentSide, Draft, FileDiff, MovedBlock, MoveSide } from "@/lib/review";
 import { type DiffLayout, useDiffViewStore } from "@/stores/diffView";
 import { useExplainStore } from "@/stores/explain";
@@ -188,7 +188,9 @@ watch([fileMoves, collapsedEnds], ([shownMoves]) => {
 
 // Wrapping doesn't remake the editor either, so what's expanded stays expanded.
 watch(wrapLines, (on) => {
-  for (const { view, wrap } of shownViews) view.dispatch({ effects: lineWrapping.reconfigure(on ? wrap : []) });
+  keepPlace(shownViews.map(({ view }) => view), () => {
+    for (const { view, wrap } of shownViews) view.dispatch({ effects: lineWrapping.reconfigure(on ? wrap : []) });
+  });
 });
 
 /** Goes to the end of a move that was asked for, if its file is the one shown. Otherwise the editor made for that file does. */
@@ -280,7 +282,7 @@ function isSubmodule(file: ChangedFile): boolean {
   >
     <div
       v-if="currentFile"
-      class="mb-2 flex items-center gap-4"
+      class="mb-2 flex flex-wrap items-center gap-x-4 gap-y-2 whitespace-nowrap"
     >
       <template v-if="!isSubmodule(currentFile)">
         <fieldset class="flex w-fit rounded-lg border p-0.5 text-xs">

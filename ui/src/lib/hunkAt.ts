@@ -7,7 +7,7 @@ import type { Hunk, MoveSide } from "@/lib/review";
 export type DiffEditor = { view: EditorView; side?: MoveSide };
 
 /** The split view marks its deleted lines `cm-deletedLine` too, but inside a `cm-line`. */
-const LINES = ".cm-line, .cm-deletedChunk > .cm-deletedLine";
+export const LINES = ".cm-line, .cm-deletedChunk > .cm-deletedLine";
 
 /** The changed line that `element` is in or is, with its hunk; `null` for anything else. */
 export function changedLineAt(element: Element, { view, side }: DiffEditor, hunks: readonly Hunk[]): { line: HTMLElement; hunk: Hunk } | null {

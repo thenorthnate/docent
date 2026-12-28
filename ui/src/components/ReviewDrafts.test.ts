@@ -190,6 +190,21 @@ describe("Your review", () => {
     expect(created.draft.anchor).toEqual({ kind: "lines", side: "LEFT", start: 2, end: 2 });
   });
 
+  it("keeps draft markers and line numbers on their lines when wrapping is turned on", async () => {
+    localStorage.setItem(DIFF_LAYOUT_KEY, "split");
+    const { viewer, panel, select, clickLine } = await mountApp([draft({ id: 7, anchor: { kind: "lines", side: "RIGHT", start: 2, end: 2 } })]);
+    await select(0);
+    const numbers = () => viewer().findAll(".cm-merge-b .cm-lineNumbers .cm-gutterElement").map((el) => el.text());
+    const before = numbers();
+
+    await viewer().get("[data-testid=diff-wrap-lines]").setValue(true);
+
+    expect(numbers()).toEqual(before);
+    expect(marked(viewer().get(".cm-merge-b"))).toEqual(["2"]);
+    await clickLine(3, viewer().get(".cm-merge-b"));
+    expect(panel().get("[data-testid=comment-box]").text()).toContain("src/greet.rs, line 3");
+  });
+
   it("drafts a file comment from the file tree", async () => {
     const { sent, drawer, panel, writeAndSave } = await mountApp();
 
