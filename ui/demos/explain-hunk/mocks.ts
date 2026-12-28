@@ -3,25 +3,21 @@ import type { PullTrust } from "@/stores/trust";
 import type { Mocks } from "../core";
 import { mocks as opened } from "../inbox-to-diff/mocks";
 
+/** The answer to the first question, about the `isLast` line. */
 const ANSWER = [
-  `**What it does.** \`estimateMinutes\` now adds \`LOADING_MINUTES\` (15) after every leg except the last, so a route with two stops on the way is estimated 30 minutes longer than before.
+  `Yes. The loop only needs to know whether a stop comes after this one, so the test can go straight into the condition:
 `,
   `
-**Why it's there.** The description says estimates "only counted driving". The constant was already in the file but nothing used it:
-
 \`\`\`ts
-const LOADING_MINUTES = 15;
+if (i < stops.length - 1) total += LOADING_MINUTES;
 \`\`\`
 
-**What it relates to.**
-
-- \`formatEstimate\`, below, shows this number to customers
-- \`src/delivery/estimate.test.ts\` covers a route with one stop on the way
+It would cost a little clarity: \`isLast\` says why the last stop is skipped, which the comment above \`estimateMinutes\` only hints at. Nothing else in \`src/delivery/estimate.ts\` uses it.
 `,
 ];
 
-/** The start of the answer about the second hunk asked about. */
-const SHORT = `**What it does.** \`formatEstimate\` returns early for estimates under an hour, so customers see "45 min" instead of "0 h 45 min".
+/** The start of the answer to the second. */
+const SHORT = `Customers see this text, and the pull request's description asks for \`45 min\` rather than \`0 h 45 min\`.
 `;
 
 /** Waits for the script to say the agent goes on, so each state holds still for its screenshot. */

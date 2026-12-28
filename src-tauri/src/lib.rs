@@ -521,7 +521,7 @@ async fn pull_profile(
     pull_profile::pull_profile(&store, &pr).await
 }
 
-/// Asks the PR's agent about one hunk, and streams the answer to `on_text`.
+/// Asks the PR's agent a question about one hunk, and streams the answer to `on_text`.
 /// Trusted PRs only. Replaces the PR's last Explain.
 #[tauri::command]
 async fn explain_hunk(
