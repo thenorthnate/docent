@@ -331,9 +331,10 @@ describe("DiffViewer", () => {
   });
 
   describe("wrapping long lines", () => {
+    type Viewer = Pick<DOMWrapper<Element>, "get" | "findAll">;
     /** Whether each editor shown wraps its lines. */
-    const wrapping = (viewer: DOMWrapper<Element>) => viewer.findAll(".cm-content").map((content) => content.classes("cm-lineWrapping"));
-    const box = (viewer: DOMWrapper<Element>) => viewer.get<HTMLInputElement>("[data-testid=diff-wrap-lines]");
+    const wrapping = (viewer: Viewer) => viewer.findAll(".cm-content").map((content) => content.classes("cm-lineWrapping"));
+    const box = (viewer: Viewer) => viewer.get<HTMLInputElement>("[data-testid=diff-wrap-lines]");
 
     it("is off until asked for, then kept across files, layouts and restarts", async () => {
       const first = await mountApp(() => TEXT);

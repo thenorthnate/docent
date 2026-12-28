@@ -6,6 +6,8 @@ import { WidgetType } from "@codemirror/view";
 const mounted = new WeakMap<HTMLElement, App>();
 /** The element last drawn for each thing a widget shows. */
 const elements = new WeakMap<object, HTMLElement>();
+/** The last known height of each thing a widget shows. */
+const heights = new WeakMap<object, number>();
 
 /** The element showing `shows`, while one is in the page. */
 export function widgetElement(shows: object): HTMLElement | undefined {
@@ -40,6 +42,18 @@ export class VueWidget extends WidgetType {
     mounted.set(dom, app);
     elements.set(this.shows, dom);
     return dom;
+  }
+
+  /**
+   * Its height when it was last in the page, or -1 if it hasn't been.
+   * CodeMirror asks again when anything beside the widget changes, and taking
+   * it for one line high until it's next measured would shift the split
+   * view's sides.
+   */
+  get estimatedHeight(): number {
+    const height = elements.get(this.shows)?.getBoundingClientRect().height;
+    if (height) heights.set(this.shows, height);
+    return heights.get(this.shows) ?? -1;
   }
 
   destroy(dom: HTMLElement): void {

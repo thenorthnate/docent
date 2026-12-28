@@ -16,7 +16,7 @@ import { messageOf } from "@/lib/ipc";
 import { jumpLine, landOnLine, type MoveActions, movedBlocks, moveHeaders } from "@/lib/moveHeaders";
 import { drawnOld, landUnified, movedAway } from "@/lib/movedAway";
 import { hasLine, placeOnSide, placeUnified, sideText, threadWidgets } from "@/lib/threadWidgets";
-import { lineWrapping, wrapLongLines } from "@/lib/wrapLines";
+import { lineWrapping, wrapSplit, wrapUnified } from "@/lib/wrapLines";
 import type { ChangedFile, CommentSide, Draft, FileDiff, MovedBlock, MoveSide } from "@/lib/review";
 import { type DiffLayout, useDiffViewStore } from "@/stores/diffView";
 import { useExplainStore } from "@/stores/explain";
@@ -69,9 +69,9 @@ type FileMoves = { old: readonly MovedBlock[]; new: readonly MovedBlock[] };
 
 /**
  * Each editor showing the diff, how its draft markers and moved blocks are
- * drawn, and in the split view the side it shows.
+ * drawn and its lines wrapped, and in the split view the side it shows.
  */
-let shownViews: { view: EditorView; markers: (drafts: readonly Draft[]) => Extension; moves: (moves: FileMoves) => Extension; side?: MoveSide }[] = [];
+let shownViews: { view: EditorView; markers: (drafts: readonly Draft[]) => Extension; moves: (moves: FileMoves) => Extension; wrap: Extension; side?: MoveSide }[] = [];
 
 const fileMoves = computed((): FileMoves => (currentFile.value ? review.movesIn(currentFile.value) : { old: [], new: [] }));
 
@@ -132,7 +132,8 @@ watch(
     shownViews = [];
     rangeStart = null;
     if (shown?.kind !== "text" || !parent) return;
-    const basics = [lineNumbers(), EditorView.editable.of(false), highlighting.value.extension, lineWrapping.of(wrapLines.value ? wrapLongLines : [])];
+    const basics = [lineNumbers(), EditorView.editable.of(false), highlighting.value.extension];
+    const wrapped = (wrap: Extension) => lineWrapping.of(wrapLines.value ? wrap : []);
     const inline = shownThreads.value.inline;
     const oldText = sideText(shown.old);
     const newText = sideText(shown.new);
@@ -142,11 +143,12 @@ watch(
       const newMarkers = (all: readonly Draft[]) => sideMarkers(all, "RIGHT", newText);
       const oldMoves = (moves: FileMoves) => moveHeaders(moves.old, "old", oldText, shown.hunks, moveActions);
       const newMoves = (moves: FileMoves) => moveHeaders(moves.new, "new", newText, shown.hunks, moveActions);
+      const wrap = wrapSplit(oldText, newText, shown.hunks);
       const split = gitSplitView({
         old: shown.old,
         new: shown.new,
         hunks: shown.hunks,
-        extensions: [basics, jumpLine],
+        extensions: [basics, jumpLine, wrapped(wrap)],
         oldExtensions: [threadWidgets(placeOnSide(onSide("left"), oldText), review.replyToThread), draftMarkers.of(oldMarkers(fileDrafts.value)), movedBlocks.of(oldMoves(fileMoves.value))],
         newExtensions: [threadWidgets(placeOnSide(onSide("right"), newText), review.replyToThread), draftMarkers.of(newMarkers(fileDrafts.value)), movedBlocks.of(newMoves(fileMoves.value))],
         parent,
@@ -154,8 +156,8 @@ watch(
       });
       editor = split;
       shownViews = [
-        { view: split.a, markers: oldMarkers, moves: oldMoves, side: "old" },
-        { view: split.b, markers: newMarkers, moves: newMoves, side: "new" },
+        { view: split.a, markers: oldMarkers, moves: oldMoves, wrap, side: "old" },
+        { view: split.b, markers: newMarkers, moves: newMoves, wrap, side: "new" },
       ];
       goToJump();
       return;
@@ -165,10 +167,10 @@ watch(
     // A header where a block arrived goes after any deleted lines and threads at the same place.
     const moves = (all: FileMoves) => [moveHeaders(all.new, "new", newText, shown.hunks, moveActions, -0.25), movedAway(all.old, oldText, newText, shown.hunks, moveActions)];
     const drawn = drawnOld(fileMoves.value.old, oldText, shown.hunks);
-    const extensions = [basics, jumpLine, gitDiffView(shown.old, shown.hunks, { collapse, drawn }), threadsShown, draftMarkers.of(markers(fileDrafts.value)), movedBlocks.of(moves(fileMoves.value))];
+    const extensions = [basics, jumpLine, wrapped(wrapUnified), gitDiffView(shown.old, shown.hunks, { collapse, drawn }), threadsShown, draftMarkers.of(markers(fileDrafts.value)), movedBlocks.of(moves(fileMoves.value))];
     const unified = new EditorView({ parent, state: EditorState.create({ doc: shown.new, extensions }) });
     editor = unified;
-    shownViews = [{ view: unified, markers, moves }];
+    shownViews = [{ view: unified, markers, moves, wrap: wrapUnified }];
     goToJump();
   },
   { flush: "post" },
@@ -185,8 +187,8 @@ watch([fileMoves, collapsedEnds], ([shownMoves]) => {
 });
 
 // Wrapping doesn't remake the editor either, so what's expanded stays expanded.
-watch(wrapLines, (wrap) => {
-  for (const { view } of shownViews) view.dispatch({ effects: lineWrapping.reconfigure(wrap ? wrapLongLines : []) });
+watch(wrapLines, (on) => {
+  for (const { view, wrap } of shownViews) view.dispatch({ effects: lineWrapping.reconfigure(on ? wrap : []) });
 });
 
 /** Goes to the end of a move that was asked for, if its file is the one shown. Otherwise the editor made for that file does. */
