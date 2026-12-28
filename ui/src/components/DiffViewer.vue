@@ -16,6 +16,7 @@ import { messageOf } from "@/lib/ipc";
 import { jumpLine, landOnLine, type MoveActions, movedBlocks, moveHeaders } from "@/lib/moveHeaders";
 import { drawnOld, landUnified, movedAway } from "@/lib/movedAway";
 import { hasLine, placeOnSide, placeUnified, sideText, threadWidgets } from "@/lib/threadWidgets";
+import { lineWrapping, wrapLongLines } from "@/lib/wrapLines";
 import type { ChangedFile, CommentSide, Draft, FileDiff, MovedBlock, MoveSide } from "@/lib/review";
 import { type DiffLayout, useDiffViewStore } from "@/stores/diffView";
 import { useExplainStore } from "@/stores/explain";
@@ -25,7 +26,7 @@ const review = useReviewStore();
 const explain = useExplainStore();
 const { range, currentFile, movesError, collapsedEnds, jump, threads, drafts } = storeToRefs(review);
 const view = useDiffViewStore();
-const { layout, ignoreWhitespace, collapseUnchanged } = storeToRefs(view);
+const { layout, ignoreWhitespace, collapseUnchanged, wrapLines } = storeToRefs(view);
 
 const layouts: { value: DiffLayout; label: string }[] = [
   { value: "unified", label: "Unified" },
@@ -131,7 +132,7 @@ watch(
     shownViews = [];
     rangeStart = null;
     if (shown?.kind !== "text" || !parent) return;
-    const basics = [lineNumbers(), EditorView.editable.of(false), highlighting.value.extension];
+    const basics = [lineNumbers(), EditorView.editable.of(false), highlighting.value.extension, lineWrapping.of(wrapLines.value ? wrapLongLines : [])];
     const inline = shownThreads.value.inline;
     const oldText = sideText(shown.old);
     const newText = sideText(shown.new);
@@ -181,6 +182,11 @@ watch(fileDrafts, (shownDrafts) => {
 // Moves found after the diff is shown add their headers to it, and collapsing one hides its lines, also without remaking the editor.
 watch([fileMoves, collapsedEnds], ([shownMoves]) => {
   for (const { view, moves } of shownViews) view.dispatch({ effects: movedBlocks.reconfigure(moves(shownMoves)) });
+});
+
+// Wrapping doesn't remake the editor either, so what's expanded stays expanded.
+watch(wrapLines, (wrap) => {
+  for (const { view } of shownViews) view.dispatch({ effects: lineWrapping.reconfigure(wrap ? wrapLongLines : []) });
 });
 
 /** Goes to the end of a move that was asked for, if its file is the one shown. Otherwise the editor made for that file does. */
@@ -322,6 +328,15 @@ function isSubmodule(file: ChangedFile): boolean {
             @change="view.setIgnoreWhitespace(($event.target as HTMLInputElement).checked)"
           >
           Ignore whitespace
+        </label>
+        <label class="flex cursor-pointer items-center gap-1.5 text-xs">
+          <input
+            type="checkbox"
+            data-testid="diff-wrap-lines"
+            :checked="wrapLines"
+            @change="view.setWrapLines(($event.target as HTMLInputElement).checked)"
+          >
+          Wrap lines
         </label>
       </template>
       <label class="ml-auto flex cursor-pointer items-center gap-1.5 text-xs">

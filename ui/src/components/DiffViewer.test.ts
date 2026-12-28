@@ -6,7 +6,7 @@ import { createMemoryHistory } from "vue-router";
 import App from "@/App.vue";
 import { createAppRouter } from "@/router";
 import type { ChangedFile, FileDiff } from "@/lib/review";
-import { COLLAPSE_UNCHANGED_KEY, DIFF_LAYOUT_KEY, IGNORE_WHITESPACE_KEY } from "@/stores/diffView";
+import { COLLAPSE_UNCHANGED_KEY, DIFF_LAYOUT_KEY, IGNORE_WHITESPACE_KEY, WRAP_LINES_KEY } from "@/stores/diffView";
 import { useReviewStore } from "@/stores/review";
 
 const BASE = "b".repeat(40);
@@ -327,6 +327,67 @@ describe("DiffViewer", () => {
       await select(0);
 
       expect(bars(viewer())).toEqual(FOLDED);
+    });
+  });
+
+  describe("wrapping long lines", () => {
+    /** Whether each editor shown wraps its lines. */
+    const wrapping = (viewer: DOMWrapper<Element>) => viewer.findAll(".cm-content").map((content) => content.classes("cm-lineWrapping"));
+    const box = (viewer: DOMWrapper<Element>) => viewer.get<HTMLInputElement>("[data-testid=diff-wrap-lines]");
+
+    it("is off until asked for, then kept across files, layouts and restarts", async () => {
+      const first = await mountApp(() => TEXT);
+      await first.select(0);
+      expect(box(first.viewer()).element.checked).toBe(false);
+      expect(wrapping(first.viewer())).toEqual([false]);
+
+      await box(first.viewer()).setValue(true);
+      expect(wrapping(first.viewer())).toEqual([true]);
+      await first.select(1);
+      expect(wrapping(first.viewer())).toEqual([true]);
+      await first.viewer().get("input[value=split]").setValue();
+      await flushPromises();
+      expect(wrapping(first.viewer())).toEqual([true, true]);
+      first.wrapper.unmount();
+
+      const again = await mountApp(() => TEXT);
+      await again.select(0);
+      expect(box(again.viewer()).element.checked).toBe(true);
+      expect(wrapping(again.viewer())).toEqual([true, true]);
+    });
+
+    it.each(["unified", "split"])("turns on and off without remaking the %s view or asking the core again", async (layout) => {
+      localStorage.setItem(DIFF_LAYOUT_KEY, layout);
+      const { asked, select, viewer } = await mountApp(() => TEXT);
+      await select(0);
+      const editors = () => viewer().findAll(".cm-editor").map((editor) => editor.element);
+      const before = editors();
+
+      await box(viewer()).setValue(true);
+      expect(wrapping(viewer())).toEqual(before.map(() => true));
+      await box(viewer()).setValue(false);
+
+      expect(wrapping(viewer())).toEqual(before.map(() => false));
+      expect(editors().every((editor, i) => editor === before[i])).toBe(true);
+      expect(asked).toHaveLength(1);
+    });
+
+    it("wraps deleted lines in the unified view, which are drawn inside its wrapping content", async () => {
+      localStorage.setItem(WRAP_LINES_KEY, "true");
+      const { select, viewer } = await mountApp(() => TEXT);
+
+      await select(0);
+
+      expect(viewer().get(".cm-lineWrapping .cm-deletedChunk").text()).toBe("old line");
+    });
+
+    it("stays off when the saved choice is unreadable", async () => {
+      localStorage.setItem(WRAP_LINES_KEY, "maybe");
+      const { select, viewer } = await mountApp(() => TEXT);
+
+      await select(0);
+
+      expect(wrapping(viewer())).toEqual([false]);
     });
   });
 
