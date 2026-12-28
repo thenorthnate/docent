@@ -114,8 +114,9 @@ watch(
     v-if="pr"
     class="flex h-full"
   >
-    <div class="min-w-0 flex-1 space-y-4 overflow-y-auto p-6">
-      <header class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+    <div class="flex min-w-0 flex-1 flex-col">
+      <!-- Stays in view, so the panel can be hidden from anywhere in the diff. On one row, its border lines up with the panel's tabs. -->
+      <header class="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b px-6 pt-4 pb-2">
         <nav
           aria-label="Breadcrumb"
           class="min-w-0"
@@ -175,52 +176,54 @@ watch(
         </div>
       </header>
 
-      <PrWorktree
-        :host="pr.host"
-        :owner="pr.owner"
-        :repo="pr.repo"
-        :number="pr.number"
-        @ready="headSha = $event"
-      />
+      <div class="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-6 pt-4 pb-6">
+        <PrWorktree
+          :host="pr.host"
+          :owner="pr.owner"
+          :repo="pr.repo"
+          :number="pr.number"
+          @ready="headSha = $event"
+        />
 
-      <div
-        role="tablist"
-        class="flex gap-4 border-b text-sm"
-      >
-        <button
-          v-for="item in TABS"
-          :key="item.id"
-          role="tab"
-          :aria-selected="tab === item.id"
-          class="-mb-px border-b-2 border-transparent pb-2 text-muted-foreground aria-selected:border-foreground aria-selected:font-medium aria-selected:text-foreground"
-          @click="tab = item.id"
+        <div
+          role="tablist"
+          class="flex gap-4 border-b text-sm"
         >
-          {{ item.label }}
-        </button>
-      </div>
+          <button
+            v-for="item in TABS"
+            :key="item.id"
+            role="tab"
+            :aria-selected="tab === item.id"
+            class="-mb-px border-b-2 border-transparent pb-2 text-muted-foreground aria-selected:border-foreground aria-selected:font-medium aria-selected:text-foreground"
+            @click="tab = item.id"
+          >
+            {{ item.label }}
+          </button>
+        </div>
 
-      <DiffViewer
-        v-if="tab === 'changes'"
-        role="tabpanel"
-      />
-      <p
-        v-else-if="error"
-        role="alert"
-        class="text-sm text-destructive"
-      >
-        {{ error }}
-      </p>
-      <p
-        v-else-if="loading"
-        class="text-sm text-muted-foreground"
-      >
-        Loading…
-      </p>
-      <PullOverview
-        v-else-if="overview"
-        role="tabpanel"
-        :overview="overview"
-      />
+        <DiffViewer
+          v-if="tab === 'changes'"
+          role="tabpanel"
+        />
+        <p
+          v-else-if="error"
+          role="alert"
+          class="text-sm text-destructive"
+        >
+          {{ error }}
+        </p>
+        <p
+          v-else-if="loading"
+          class="text-sm text-muted-foreground"
+        >
+          Loading…
+        </p>
+        <PullOverview
+          v-else-if="overview"
+          role="tabpanel"
+          :overview="overview"
+        />
+      </div>
     </div>
     <ReviewPanel
       v-show="shell.reviewPanelOpen"

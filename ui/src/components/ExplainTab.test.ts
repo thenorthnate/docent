@@ -121,8 +121,9 @@ async function mountApp({ pullProfile = () => {}, trust = () => TRUSTED, profile
     /** Whether the `?` is showing. */
     showing: () => button().attributes("data-shown") === "true",
     panel: () => wrapper.get("[data-testid=review-panel]"),
+    toggle: () => wrapper.get("[aria-controls=review-panel]"),
     tab: (name: string) => wrapper.get(`[data-testid=panel-tab-${name}]`),
-    explain: () => wrapper.get("[data-testid=explain-tab]"),
+    explain: () => wrapper.get<HTMLElement>("[data-testid=explain-tab]"),
     findings: () => wrapper.get("[data-testid=findings-tab]"),
   };
 }
@@ -309,8 +310,8 @@ describe("Scrolling beside the diff", () => {
   /** The area that scrolls `el`. */
   const scrollerOf = ({ element }: Omit<DOMWrapper<Element>, "exists">) => element.closest(".overflow-y-auto")!;
 
-  it("scrolls the diff, Findings and Explain apart, with the tabs in none of them", async () => {
-    const { viewer, tab, findings, explain } = await mountApp();
+  it("scrolls the diff, Findings and Explain apart, with the tabs and the panel's button in none of them", async () => {
+    const { viewer, tab, findings, explain, toggle } = await mountApp();
 
     const areas = [viewer(), findings(), explain()].map(scrollerOf);
 
@@ -318,7 +319,18 @@ describe("Scrolling beside the diff", () => {
     for (const area of areas) {
       expect(areas.filter((other) => area.contains(other))).toEqual([area]);
       expect(area.contains(tab("findings").element)).toBe(false);
+      // In reach from anywhere in the diff, so hiding the panel doesn't lose the place.
+      expect(area.contains(toggle().element)).toBe(false);
     }
+  });
+
+  it("lets the keyboard reach Explain to scroll it", async () => {
+    const { tab, explain } = await mountApp();
+    await tab("explain").trigger("click");
+
+    explain().element.focus();
+
+    expect(document.activeElement).toBe(explain().element);
   });
 
   it("shows another hunk's explanation from the top, leaving Findings where it was", async () => {

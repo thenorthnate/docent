@@ -86,7 +86,7 @@ function codeOf(thread: ReviewThread): string {
       role="tabpanel"
       aria-labelledby="panel-tab-findings"
       data-testid="findings-tab"
-      class="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 pt-3 pb-6"
+      class="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 pt-3 pb-6"
     >
       <YourReview />
       <TrustCard />
@@ -146,6 +146,7 @@ function codeOf(thread: ReviewThread): string {
         </ol>
       </section>
     </div>
+    <!-- `tabindex` lets the keyboard scroll a long explanation, which may hold nothing to focus. -->
     <ExplainTab
       v-show="shell.panelTab === 'explain'"
       id="panel-explain"
@@ -153,7 +154,8 @@ function codeOf(thread: ReviewThread): string {
       role="tabpanel"
       aria-labelledby="panel-tab-explain"
       data-testid="explain-tab"
-      class="min-h-0 flex-1 overflow-y-auto px-4 pt-3 pb-6"
+      tabindex="0"
+      class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-3 pb-6"
     />
     <TrustDialog />
   </aside>
