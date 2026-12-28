@@ -185,7 +185,7 @@ From the M1 breakdown ([#10](https://github.com/thenorthnate/docent/issues/10)) 
 |---|---|
 | When the `gh` token is read | When you connect a host, and again at startup for each remembered host (#13). Only the host name and login are stored, never the token. The startup reconnect runs in the background; commands that need accounts wait for it. It only reads the login shell's `PATH` when there is a host to reconnect. A host that fails stays listed with its error rather than being forgotten |
 | Login shell environment | Only `PATH` is read from the login shell, and only its absolute entries. It is passed to child processes explicitly; Docent's own environment is not changed |
-| Finding `git` | Docent looks for it in the `PATH`'s absolute folders and starts it by its full path. A bare name makes Rust fork, and macOS sometimes kills the forked child before it becomes git. A relative folder would be the PR's, since git runs in PR worktrees |
+| Finding `git` and `gh` | Docent looks for them in the `PATH`'s absolute folders and starts them by their full path. A bare name makes Rust fork, and macOS sometimes kills the forked child before it becomes the program. A relative folder could be a PR's: git runs in PR worktrees, and whoever supplies `gh` supplies the token (#63) |
 
 ### Added while building inbox rows (#17)
 
