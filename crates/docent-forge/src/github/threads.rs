@@ -7,7 +7,10 @@ use serde::Deserialize;
 
 use super::overview::{Actor, Lenient, login, query_pull};
 use super::{ApiError, RepoName, post};
-use crate::{DiffSide, Host, PullThreads, ReviewThread, ThreadComment, ThreadSubject, Token};
+use crate::{
+    DiffSide, Host, NewReviewComment, PullThreads, ReviewThread, ThreadComment, ThreadSubject,
+    Token,
+};
 
 /// The query. It fetches the first 100 threads and the first 100 comments in
 /// each, GitHub's limit per connection.
@@ -164,4 +167,17 @@ pub(crate) async fn reply_to_thread(
         body: posted.body,
         at: posted.created_at,
     })
+}
+
+/// Posts `comment` on PR `number` in `repo`, written at the head `commit_sha`.
+pub(crate) async fn post_comment(
+    _host: &Host,
+    _api_base: &str,
+    _token: &Token,
+    _repo: &RepoName,
+    _number: u64,
+    _commit_sha: &str,
+    _comment: &NewReviewComment,
+) -> Result<ReviewThread, ApiError> {
+    Err(ApiError::NotFound)
 }

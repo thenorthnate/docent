@@ -15,7 +15,7 @@ pub(crate) use overview::pull_overview;
 pub use repo_name::RepoName;
 pub(crate) use states::pull_states;
 pub(crate) use submit::{Submitted, submit_review};
-pub(crate) use threads::{reply_to_thread, review_threads};
+pub(crate) use threads::{post_comment, reply_to_thread, review_threads};
 
 use octocrab::{Octocrab, Page};
 use tokio::time::Instant;
