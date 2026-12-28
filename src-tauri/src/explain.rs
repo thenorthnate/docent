@@ -1,5 +1,5 @@
-//! Explain (PLAN §5.5): asks the repo's agent about one hunk of a PR, and
-//! streams its answer. One runs at a time per PR.
+//! Explain (PLAN §5.5): asks the repo's agent the user's question about one
+//! hunk of a PR, and streams its answer. One runs at a time per PR.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -14,7 +14,7 @@ use tokio::time::{MissedTickBehavior, interval};
 use crate::agent_run::{RunRequest, run_agent};
 use crate::changed_files::{FileBlobs, PullRange};
 use crate::command_error::CommandError;
-use crate::explain_prompt::{Subject, explain_prompt, hunk_text};
+use crate::explain_prompt::{LineAt, Subject, explain_prompt, hunk_text, line_text};
 use crate::pull_profile::pull_profile;
 use crate::review;
 use crate::viewed::PullRef;
@@ -26,7 +26,10 @@ const BATCH_EVERY: Duration = Duration::from_millis(50);
 /// The longest answer shown. A good one is a few thousand bytes.
 const MAX_ANSWER_BYTES: usize = 256 * 1024;
 
-/// The hunk to explain, as the diff viewer names it.
+/// The longest question sent: a few pages, for one with code pasted in.
+const MAX_QUESTION_BYTES: usize = 16 * 1024;
+
+/// The hunk to ask about, as the diff viewer names it, and the question.
 #[derive(serde::Deserialize)]
 pub struct ExplainRequest {
     pub range: PullRange,
@@ -34,6 +37,10 @@ pub struct ExplainRequest {
     pub path: String,
     pub blobs: FileBlobs,
     pub hunk: Hunk,
+    /// The line of the hunk that was clicked, if one was.
+    pub line: Option<LineAt>,
+    /// Blank to have the hunk explained.
+    pub question: String,
 }
 
 /// Each PR's latest Explain, running or not.
@@ -127,8 +134,9 @@ pub async fn explain(
     }
 }
 
-/// The run that asks about `request`'s hunk. The webview only names the hunk;
-/// everything the agent is told is read here.
+/// The run that asks about `request`'s hunk. The webview names the hunk and
+/// passes on the user's question; everything else the agent is told is read
+/// here.
 async fn prepare(
     forge: &impl Forge,
     worktrees: &Worktrees,
@@ -139,7 +147,15 @@ async fn prepare(
         path,
         blobs,
         hunk,
+        line,
+        question,
     } = request;
+    if question.len() > MAX_QUESTION_BYTES {
+        return Err(CommandError {
+            kind: "question_too_long",
+            message: "That question is too long to send. Shorten it, then ask again.".to_string(),
+        });
+    }
     let (host, owner, repo) = (&*range.host, &*range.owner, &*range.repo);
     let pr = range.pr();
     let profile = pull_profile(&worktrees.store, &pr).await?.profile_id;
@@ -169,6 +185,10 @@ async fn prepare(
     let FileDiff::Text { old, new, .. } = diff? else {
         return Err(missing());
     };
+    let line = match *line {
+        Some(at) => Some((at, line_text(&old, &new, hunk, at).ok_or_else(missing)?)),
+        None => None,
+    };
     let overview = overview?;
     let subject = Subject {
         title: &overview.title,
@@ -176,6 +196,8 @@ async fn prepare(
         path,
         old_path: file.old_path.as_deref(),
         hunk: &hunk_text(&old, &new, hunk).ok_or_else(missing)?,
+        line: line.as_ref().map(|(at, text)| (*at, text.as_str())),
+        question: question.trim(),
     };
     let prompt = explain_prompt(&Lens::explain()?, &subject);
     Ok(RunRequest {
@@ -234,6 +256,7 @@ async fn stream(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::explain_prompt::Side;
     use crate::pr_fixture::Fixture;
     use crate::worktrees::{Busy, InUse};
     use docent_agents::{AcpBackend, RunningAgents, profiles};
@@ -340,6 +363,11 @@ mod tests {
                     new_start: 2,
                     new_lines: 1,
                 },
+                line: Some(LineAt {
+                    side: Side::New,
+                    line: 2,
+                }),
+                question: " Why a digit?\n".into(),
             }
         }
 
@@ -429,9 +457,12 @@ mod tests {
             ">\nWords are slow to read.\n</untrusted-",
             ">\na.txt\n</untrusted-",
             ">\n@@ -1,3 +1,3 @@\n one\n-two\n+2\n three\n</untrusted-",
+            "line 2 of the new file",
+            ">\n+2\n</untrusted-",
         ] {
             assert!(prompt.contains(part), "no {part} in {prompt}");
         }
+        assert!(prompt.ends_with("\nWhy a digit?\n"), "{prompt}");
     }
 
     /// The text comes while the agent is still working, not at the end.
@@ -616,12 +647,29 @@ mod tests {
         other_blob.blobs.old_blob = None;
         let mut other_lines = pr.request();
         other_lines.hunk.new_start = 9;
+        let mut other_line = pr.request();
+        other_line.line = Some(LineAt {
+            side: Side::New,
+            line: 1,
+        });
 
-        for request in [other_file, other_blob, other_lines] {
+        for request in [other_file, other_blob, other_lines, other_line] {
             let ended = pr.ask(request, |_| {}).await;
 
             assert_eq!(ended.unwrap_err().kind, "hunk_missing");
         }
+        assert!(!pr.agent_started());
+    }
+
+    #[tokio::test]
+    async fn a_question_too_long_to_send_is_refused() {
+        let pr = Pr::new([says("Hi"), end_turn("end_turn")]).await;
+        let mut request = pr.request();
+        request.question = "x".repeat(MAX_QUESTION_BYTES + 1);
+
+        let ended = pr.ask(request, |_| {}).await;
+
+        assert_eq!(ended.unwrap_err().kind, "question_too_long");
         assert!(!pr.agent_started());
     }
 
