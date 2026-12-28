@@ -112,9 +112,9 @@ watch(
 <template>
   <div
     v-if="pr"
-    class="flex gap-6 p-6"
+    class="flex h-full"
   >
-    <div class="min-w-0 flex-1 space-y-4">
+    <div class="min-w-0 flex-1 space-y-4 overflow-y-auto p-6">
       <header class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <nav
           aria-label="Breadcrumb"
@@ -225,7 +225,7 @@ watch(
     <ReviewPanel
       v-show="shell.reviewPanelOpen"
       id="review-panel"
-      class="w-80 shrink-0"
+      class="w-88 shrink-0 border-l"
     />
   </div>
   <div

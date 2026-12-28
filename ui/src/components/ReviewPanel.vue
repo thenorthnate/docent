@@ -43,12 +43,12 @@ function codeOf(thread: ReviewThread): string {
 <template>
   <aside
     data-testid="review-panel"
-    class="space-y-3 text-sm"
+    class="flex flex-col text-sm"
   >
     <div
       role="tablist"
       aria-label="Review panel"
-      class="flex gap-4 border-b"
+      class="flex shrink-0 gap-4 border-b px-4 pt-6"
     >
       <button
         v-for="{ id, label } in TABS"
@@ -65,14 +65,14 @@ function codeOf(thread: ReviewThread): string {
         {{ label }}
       </button>
     </div>
-    <!-- Hidden, not removed, so a comment being written is still there on return. -->
+    <!-- Hidden, not removed, so a comment being written is still there on return. Each tab scrolls on its own and keeps its place. -->
     <div
       v-show="shell.panelTab === 'findings'"
       id="panel-findings"
       role="tabpanel"
       aria-labelledby="panel-tab-findings"
       data-testid="findings-tab"
-      class="space-y-3"
+      class="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 pt-3 pb-6"
     >
       <YourReview />
       <TrustCard />
@@ -138,6 +138,7 @@ function codeOf(thread: ReviewThread): string {
       role="tabpanel"
       aria-labelledby="panel-tab-explain"
       data-testid="explain-tab"
+      class="min-h-0 flex-1 overflow-y-auto px-4 pt-3 pb-6"
     />
     <TrustDialog />
   </aside>

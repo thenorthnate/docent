@@ -305,6 +305,38 @@ describe("Explain tab", () => {
   });
 });
 
+describe("Scrolling beside the diff", () => {
+  /** The area that scrolls `el`. */
+  const scrollerOf = ({ element }: Omit<DOMWrapper<Element>, "exists">) => element.closest(".overflow-y-auto")!;
+
+  it("scrolls the diff, Findings and Explain apart, with the tabs in none of them", async () => {
+    const { viewer, tab, findings, explain } = await mountApp();
+
+    const areas = [viewer(), findings(), explain()].map(scrollerOf);
+
+    expect(new Set(areas).size).toBe(3);
+    for (const area of areas) {
+      expect(areas.filter((other) => area.contains(other))).toEqual([area]);
+      expect(area.contains(tab("findings").element)).toBe(false);
+    }
+  });
+
+  it("shows another hunk's explanation from the top, leaving Findings where it was", async () => {
+    const { ask, tab, findings, explain } = await mountApp();
+    await ask("new line");
+    findings().element.scrollTop = 40;
+    explain().element.scrollTop = 300;
+
+    await tab("findings").trigger("click");
+    await tab("explain").trigger("click");
+    expect(explain().element.scrollTop).toBe(300);
+
+    await ask("added one");
+    expect(explain().element.scrollTop).toBe(0);
+    expect(findings().element.scrollTop).toBe(40);
+  });
+});
+
 describe("Explain on an untrusted PR", () => {
   it("opens the trust dialog, trusting nothing until it's confirmed, then goes on to the profile", async () => {
     let trusted = false;
