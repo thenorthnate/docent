@@ -4,6 +4,7 @@
 
 mod acp;
 mod backend;
+mod kiro;
 mod lockdown;
 mod policy;
 mod process;

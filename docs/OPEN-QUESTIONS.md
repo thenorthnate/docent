@@ -339,7 +339,7 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 |---|---|
 | An agent's environment | An allowlist, as for git, not a list of tokens to strip, which would miss some. An API key exported in a shell doesn't reach the agent, even when Docent is started from that shell; it has to be the agent's own login or in the profile |
 | Where a test runs | A new private folder in the system's temp folder, deleted afterwards. Quitting mid-test leaves it, empty unless the agent wrote to it, for the system to clear. Refused if any parent folder is a repo |
-| What a test does | The ACP handshake only. No session is opened, which is when Claude Code loads hooks and MCP servers. Kiro loads them when it starts, so it may run the user's own, but never a repo's: the folder is empty. Naming Docent's Kiro agent comes with its lockdown (#142) |
+| What a test does | The ACP handshake only. No session is opened, which is when Claude Code loads hooks and MCP servers. Kiro loads them when it starts, so it may run the user's own, but never a repo's: the folder is empty. Docent's Kiro agent is chosen once a session is open, so a test doesn't check it (#142) |
 | Which agents can be tested | Claude Code and Kiro. Others don't start at all until they have a lockdown |
 | Output that isn't ACP | Fails the launch and is quoted, rather than being skipped until the time limit |
 | ACP crate | `agent-client-protocol` for the protocol, without its `process` feature: that passes Docent's whole environment on and can't set the working folder |
@@ -391,3 +391,17 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | Who opens a link | The core's `open_link` command, called from Rust like the data folder's reveal. The issue first asked for an `opener` capability limited to http(s), but with one a page could call the plugin directly and skip the core's check |
 | Links that aren't `http:` or `https:` | Refused, with a message under the text. That includes `mailto:` and relative links, which GitHub would resolve against the repo |
 | Where links open | Wherever forge Markdown is shown, not only the Overview tab: the inbox preview, review threads and comment previews share one component |
+
+### Added while building the Kiro restricted agent (#142)
+
+| Topic | Decision |
+|---|---|
+| The agent's tools | `read`, `grep` and `glob`, all allowed without asking. No shell or MCP servers, which the spike's agent had for its experiments. Jira reads are #151 |
+| Permission requests from Kiro | All refused. The agent's own tools run without asking, so nothing it needs is lost, and this covers MCP tools without knowing how Kiro names them. #151 has to allow listed tools explicitly |
+| Reads outside the worktree | Not stopped: `read` is allowed without asking, so Docent never hears about them. The agent has no tool that could send what it read anywhere. Whether Kiro can limit `read` to a folder, or asks in a way Docent can check, is untested |
+| What still starts outside the agent | Probably the user's own MCP servers, in the PR's worktree: Kiro opens a session under the user's default agent, before Docent picks its own. A server started as `npx some-server` could then find a program the PR supplies. Not seen in a run. A `KIRO_HOME` of Docent's own might prevent it, if Kiro's sign-in survives that. To test on the work laptop |
+| The engine | `--agent-engine v3` is passed although it is the default. If a setting or another version chose v2, the repo's config would load before Docent could tell |
+| A workspace agent in the list | Fails the run even when Docent's own agent loaded: an untrusted workspace should offer none, so the trust flag didn't work |
+| The agent file | Rewritten before every run, in one step. A file of the same name is replaced; no other agent is touched |
+| Where Kiro keeps its files | `KIRO_HOME` only if the profile sets it, since Docent's own isn't passed on. A relative path is refused: it would resolve in the worktree, where the repo's agents would count as `global` |
+| Repeating the hostile-repo check | An ignored test against the real Kiro, like Claude Code's, with a control that has no lockdown |
