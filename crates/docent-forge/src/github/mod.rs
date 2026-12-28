@@ -17,6 +17,7 @@ pub(crate) use states::pull_states;
 pub(crate) use submit::{Submitted, submit_review};
 pub(crate) use threads::{post_comment, reply_to_thread, review_threads};
 
+use octocrab::service::middleware::retry::RetryConfig;
 use octocrab::{Octocrab, Page};
 use tokio::time::Instant;
 
@@ -54,6 +55,16 @@ pub(crate) enum ApiError {
 
 /// A client for `host`'s API at `api_base`, sending `token`.
 fn client(host: &Host, api_base: &str, token: &Token) -> Result<Octocrab, ConnectError> {
+    client_retrying(host, api_base, token, RetryConfig::Simple(3))
+}
+
+/// As [`client`], retrying failed requests as `retry` says.
+fn client_retrying(
+    host: &Host,
+    api_base: &str,
+    token: &Token,
+    retry: RetryConfig,
+) -> Result<Octocrab, ConnectError> {
     let unreachable = |reason: String| ConnectError::Unreachable {
         host: host.as_str().to_string(),
         reason,
@@ -62,6 +73,7 @@ fn client(host: &Host, api_base: &str, token: &Token) -> Result<Octocrab, Connec
         .base_uri(api_base)
         .map_err(|err| unreachable(err.to_string()))?
         .personal_token(token.expose().to_string())
+        .add_retry_config(retry)
         .build()
         .map_err(|err| unreachable(err.to_string()))
 }

@@ -394,7 +394,12 @@ impl Forge for Accounts {
         self.ask_about_pull(host, repo, number, |host, api_base, token| async move {
             github::post_comment(&host, &api_base, &token, repo, number, commit_sha, comment).await
         })
-        .await
+        .await?
+        .ok_or_else(|| RepoError::PendingReview {
+            host: host.to_string(),
+            repo: repo.to_string(),
+            number,
+        })
     }
 
     async fn reply_to_thread(
