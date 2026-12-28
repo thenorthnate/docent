@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { nextTick, useTemplateRef, watch } from "vue";
 import { storeToRefs } from "pinia";
 import ExplainTab from "@/components/ExplainTab.vue";
 import ReviewThreadCard from "@/components/ReviewThreadCard.vue";
@@ -6,6 +7,7 @@ import TrustCard from "@/components/TrustCard.vue";
 import TrustDialog from "@/components/TrustDialog.vue";
 import YourReview from "@/components/YourReview.vue";
 import type { ReviewThread } from "@/lib/review";
+import { useExplainStore } from "@/stores/explain";
 import { useReviewStore } from "@/stores/review";
 import { type PanelTab, useShellStore } from "@/stores/shell";
 
@@ -23,6 +25,18 @@ const TABS: { id: PanelTab; label: string }[] = [
 const review = useReviewStore();
 const { outdated, threads, threadsError, threadsTruncated } = storeToRefs(review);
 const { replyToThread } = review;
+
+const explain = useExplainStore();
+const explainTab = useTemplateRef("explainTab");
+// Each hunk asked about reads from the top.
+watch(
+  () => explain.subject,
+  async () => {
+    // Vue shows a hidden tab after its `post` watchers run, and a hidden tab can't be scrolled.
+    await nextTick();
+    if (explainTab.value) explainTab.value.$el.scrollTop = 0;
+  },
+);
 
 /** How many lines of the diff hunk show, ending at the line the thread was on. */
 const CODE_LINES = 4;
@@ -135,6 +149,7 @@ function codeOf(thread: ReviewThread): string {
     <ExplainTab
       v-show="shell.panelTab === 'explain'"
       id="panel-explain"
+      ref="explainTab"
       role="tabpanel"
       aria-labelledby="panel-tab-explain"
       data-testid="explain-tab"

@@ -331,6 +331,15 @@ describe("Scrolling beside the diff", () => {
     await tab("explain").trigger("click");
     expect(explain().element.scrollTop).toBe(300);
 
+    await tab("findings").trigger("click");
+    // As in a browser, a hidden tab can't be scrolled, and keeps the place it had.
+    let place = 300;
+    Object.defineProperty(explain().element, "scrollTop", {
+      get: () => place,
+      set: (to: number) => {
+        if (explain().isVisible()) place = to;
+      },
+    });
     await ask("added one");
     expect(explain().element.scrollTop).toBe(0);
     expect(findings().element.scrollTop).toBe(40);

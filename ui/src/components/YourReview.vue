@@ -58,6 +58,14 @@ watch(target, (next) => {
   }
 });
 
+const commentBox = useTemplateRef<HTMLElement>("commentBox");
+// The panel may be scrolled down to the comments below.
+watch(target, async () => {
+  // Vue shows a hidden tab after its `post` watchers run, and a hidden box can't be scrolled to.
+  await nextTick();
+  commentBox.value?.scrollIntoView({ block: "nearest" });
+});
+
 /** Puts a `suggestion` block holding the commented lines at the cursor, replacing any selection. */
 async function insertSuggestion() {
   const code = target.value?.suggestionLines;
@@ -123,8 +131,9 @@ async function saveEdit(id: number) {
 
     <div
       v-if="target"
+      ref="commentBox"
       data-testid="comment-box"
-      class="space-y-2 rounded-md border p-2"
+      class="scroll-my-4 space-y-2 rounded-md border p-2"
     >
       <p
         class="truncate font-mono text-xs text-muted-foreground"
