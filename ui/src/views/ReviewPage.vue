@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import { invoke } from "@tauri-apps/api/core";
 import { PanelRightClose, PanelRightOpen } from "@lucide/vue";
@@ -25,6 +25,23 @@ const trust = useTrustStore();
 watch([() => review.target, () => review.draftsError], ([target, failed], [lastTarget, lastFailed]) => {
   if ((target && target !== lastTarget) || (failed && failed !== lastFailed)) shell.showPanelTab("findings");
 });
+
+const page = useTemplateRef<HTMLElement>("page");
+// Hiding or showing the panel changes the diff's width, so what's above the code being read can take more
+// or fewer rows. WebKit doesn't correct the scroll for that.
+watch(
+  () => shell.reviewPanelOpen,
+  async () => {
+    const area = page.value;
+    if (!area?.scrollTop) return;
+    const top = area.getBoundingClientRect().top;
+    const line = [...area.querySelectorAll(".cm-line")].find((el) => el.getBoundingClientRect().top >= top);
+    if (!line) return;
+    const before = line.getBoundingClientRect().top;
+    await nextTick();
+    if (line.isConnected) area.scrollTop += line.getBoundingClientRect().top - before;
+  },
+);
 
 /** The opened PR, from the `review-pr` route; `null` on plain `/review`. */
 const pr = computed(() => {
@@ -176,7 +193,10 @@ watch(
         </div>
       </header>
 
-      <div class="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-6 pt-4 pb-6">
+      <div
+        ref="page"
+        class="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-6 pt-4 pb-6"
+      >
         <PrWorktree
           :host="pr.host"
           :owner="pr.owner"

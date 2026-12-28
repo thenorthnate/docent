@@ -308,7 +308,7 @@ describe("Explain tab", () => {
 
 describe("Scrolling beside the diff", () => {
   /** The area that scrolls `el`. */
-  const scrollerOf = ({ element }: Omit<DOMWrapper<Element>, "exists">) => element.closest(".overflow-y-auto")!;
+  const scrollerOf = ({ element }: Root) => element.closest(".overflow-y-auto")!;
 
   it("scrolls the diff, Findings and Explain apart, with the tabs and the panel's button in none of them", async () => {
     const { viewer, tab, findings, explain, toggle } = await mountApp();
@@ -321,6 +321,35 @@ describe("Scrolling beside the diff", () => {
       expect(area.contains(tab("findings").element)).toBe(false);
       // In reach from anywhere in the diff, so hiding the panel doesn't lose the place.
       expect(area.contains(toggle().element)).toBe(false);
+    }
+  });
+
+  it("keeps the code where it is on screen when the panel is hidden or shown", async () => {
+    const { viewer, panel, toggle } = await mountApp();
+    const area = scrollerOf(viewer());
+    // With the panel, what's above the code wraps onto one more row of 15px.
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      if (!this.matches(".cm-line")) return new DOMRect();
+      return new DOMRect(0, (panel().isVisible() ? 815 : 800) - area.scrollTop, 100, 16);
+    });
+    try {
+      area.scrollTop = 700;
+      await toggle().trigger("click");
+      await flushPromises();
+      expect(area.scrollTop).toBe(685);
+
+      await toggle().trigger("click");
+      await flushPromises();
+      expect(area.scrollTop).toBe(700);
+
+      // At the top, what's above the code stays in view instead.
+      area.scrollTop = 0;
+      await toggle().trigger("click");
+      await toggle().trigger("click");
+      await flushPromises();
+      expect(area.scrollTop).toBe(0);
+    } finally {
+      vi.restoreAllMocks();
     }
   });
 
