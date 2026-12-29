@@ -8,6 +8,7 @@ use std::time::Duration;
 use docent_agents::{AgentBackend, CancellationToken, Lens, RunEnd, RunEvent};
 use docent_forge::Forge;
 use docent_git::{DiffOptions, FileDiff, Hunk};
+use docent_store::Store;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::time::{MissedTickBehavior, interval};
 
@@ -41,6 +42,25 @@ pub struct ExplainRequest {
     pub line: Option<LineAt>,
     /// Blank to have the hunk explained.
     pub question: String,
+}
+
+/// An answer from an earlier Explain, as the diff shows it again.
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct KeptAnswer {
+    path: String,
+    hunk: Hunk,
+    line: Option<LineAt>,
+    question: String,
+    answer: String,
+}
+
+/// The answers kept for the commits `range` compares, from the profile the
+/// repo uses now and the current Explain lens. Starts no agent.
+pub async fn kept_answers(
+    store: &Store,
+    range: &PullRange,
+) -> Result<Vec<KeptAnswer>, CommandError> {
+    todo!()
 }
 
 /// Each PR's latest Explain, running or not.
@@ -399,6 +419,12 @@ mod tests {
             (ended, said.into_inner().unwrap())
         }
 
+        /// What the webview is given of the answers kept for the PR.
+        async fn kept(&self) -> Value {
+            let kept = kept_answers(&self.f.store, &self.request().range).await;
+            serde_json::to_value(kept.unwrap()).unwrap()
+        }
+
         fn agent_started(&self) -> bool {
             self.f.data.path().join("log").exists()
         }
@@ -689,5 +715,66 @@ mod tests {
         let (ended, _) = pr.answer().await;
 
         assert_eq!(ended.unwrap_err().kind, "no_profile");
+    }
+
+    /// Shown later by the same core after a restart, which has no agent to
+    /// start: `kept_answers` isn't given one.
+    #[tokio::test]
+    async fn a_finished_answer_is_kept() {
+        let pr = Pr::new([says("It counts"), says(" up."), end_turn("end_turn")]).await;
+        assert_eq!(pr.kept().await, json!([]));
+
+        let (ended, _) = pr.answer().await;
+
+        assert_eq!(ended, Ok(RunEnd::Finished));
+        assert_eq!(
+            pr.kept().await,
+            json!([{
+                "path": "a.txt",
+                "hunk": { "old_start": 2, "old_lines": 1, "new_start": 2, "new_lines": 1 },
+                "line": { "side": "new", "line": 2 },
+                "question": "Why a digit?",
+                "answer": "It counts up.",
+            }])
+        );
+    }
+
+    #[tokio::test]
+    async fn an_answer_is_not_kept_for_other_commits_or_another_profile() {
+        let pr = Pr::new([says("Hi"), end_turn("end_turn")]).await;
+        pr.answer().await.0.unwrap();
+        let other = |base: &str, head: &str| PullRange {
+            base_sha: base.into(),
+            head_sha: head.into(),
+            ..pr.request().range
+        };
+        let now = pr.request().range;
+
+        for range in [other(&now.base_sha, "h2"), other("b2", &now.head_sha)] {
+            let kept = kept_answers(&pr.f.store, &range).await.unwrap();
+            assert_eq!(kept, []);
+        }
+        pr.f.store.set_repo_profile(pr.f.repo, None).await.unwrap();
+        assert_eq!(pr.kept().await, json!([]));
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_did_not_finish_is_not_kept() {
+        let endings = [
+            vec![says("It"), json!({ "exit": 3 })],
+            vec![says("It"), end_turn("max_tokens")],
+            vec![says(" \n"), end_turn("end_turn")],
+        ];
+        for ending in endings {
+            let pr = Pr::new(ending).await;
+            pr.answer().await.0.unwrap_err();
+            assert_eq!(pr.kept().await, json!([]));
+        }
+
+        let pr = Pr::new([says("It"), json!("read"), end_turn("cancelled")]).await;
+        let on_text = |_| pr.explains.cancel(&pull_ref());
+        let ended = pr.ask(pr.request(), on_text).await;
+        assert_eq!(ended, Ok(RunEnd::Cancelled));
+        assert_eq!(pr.kept().await, json!([]));
     }
 }

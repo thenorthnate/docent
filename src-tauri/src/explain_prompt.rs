@@ -15,7 +15,7 @@ const CONTEXT_LINES: usize = 3;
 const MAX_PART_BYTES: usize = 32 * 1024;
 
 /// A side of a diff.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Side {
     Old,
@@ -23,7 +23,7 @@ pub enum Side {
 }
 
 /// One line of a file, counted from 1.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LineAt {
     pub side: Side,
     pub line: u64,
