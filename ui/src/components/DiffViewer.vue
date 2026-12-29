@@ -17,6 +17,7 @@ import { messageOf } from "@/lib/ipc";
 import { jumpLine, landOnLine, type MoveActions, movedBlocks, moveHeaders } from "@/lib/moveHeaders";
 import { drawnOld, landUnified, movedAway } from "@/lib/movedAway";
 import { hasLine, placeOnSide, placeUnified, sideText, threadWidgets } from "@/lib/threadWidgets";
+import { widgetElement } from "@/lib/vueWidget";
 import { keepPlace, lineWrapping, wrapSplit, wrapUnified } from "@/lib/wrapLines";
 import type { ChangedFile, CommentSide, Draft, FileDiff, MovedBlock, MoveSide } from "@/lib/review";
 import { type DiffLayout, useDiffViewStore } from "@/stores/diffView";
@@ -134,7 +135,10 @@ watch([currentFile, ignoreWhitespace], load, { immediate: true });
 watch(
   [diff, host, layout, collapseUnchanged, threads, unifiedMoves],
   ([shown, parent, shape, collapse]) => {
+    // A question being typed goes on in the new editor.
+    const typing = fileBoxes.value.find(({ box }) => widgetElement(box)?.querySelector("textarea")?.matches(":focus"));
     editor?.destroy();
+    if (typing) explain.focus(typing.box);
     editor = null;
     shownViews = [];
     rangeStart = null;

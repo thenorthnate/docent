@@ -36,7 +36,7 @@ const DIFF: FileDiff = {
 type Agent = (say: (text: string) => void) => "finished" | "cancelled" | Promise<"finished" | "cancelled">;
 
 type Core = {
-  pullProfile?: () => void;
+  pullProfile?: () => unknown;
   trust?: () => PullTrust;
   /** The saved profiles, and the one the repo uses. */
   profiles?: { id: number; name: string }[];
@@ -46,6 +46,8 @@ type Core = {
   agent?: Agent;
   diff?: FileDiff;
   moves?: MovedBlock[];
+  /** Resolves when the PR's threads arrive. */
+  threads?: Promise<unknown>;
   /** The answers kept from before, or why they can't be read. */
   kept?: () => KeptAnswer[];
 };
@@ -60,10 +62,10 @@ const UNTRUSTED: PullTrust = { trusted: false, head_repo: "same" };
 const CLAUDE = { id: 4, name: "Claude Code" };
 
 /** The app at the PR with its file open, over a fake core. By default the PR is trusted and its repo uses Claude Code. */
-async function mountApp({ pullProfile = () => {}, trust = () => TRUSTED, profiles = [CLAUDE], profile = CLAUDE.id, setProfile = () => null, agent = () => "finished", diff = DIFF, moves = [], kept = () => [] }: Core = {}) {
+async function mountApp({ pullProfile = () => {}, trust = () => TRUSTED, profiles = [CLAUDE], profile = CLAUDE.id, setProfile = () => null, agent = () => "finished", diff = DIFF, moves = [], threads, kept = () => [] }: Core = {}) {
   const sent: { cmd: string; args: unknown }[] = [];
   let used = profile;
-  mockIPC((cmd, args) => {
+  mockIPC(async (cmd, args) => {
     sent.push({ cmd, args });
     switch (cmd) {
       case "list_watched_repos":
@@ -82,6 +84,7 @@ async function mountApp({ pullProfile = () => {}, trust = () => TRUSTED, profile
       case "file_diff":
         return diff;
       case "review_threads":
+        await threads;
         return { threads: [], truncated: false };
       case "pull_trust":
         return trust();
@@ -92,7 +95,7 @@ async function mountApp({ pullProfile = () => {}, trust = () => TRUSTED, profile
       case "submit_review":
         throw { kind: "submitted_not_cleared", message: "Sent, but your comments are still here." };
       case "pull_profile":
-        pullProfile();
+        await pullProfile();
         return { repo_id: 3, profile_id: used };
       case "list_agent_profiles":
         return profiles;
@@ -373,6 +376,52 @@ describe("The box under a line", () => {
     await flushPromises();
 
     expect(boxes()).toEqual([]);
+  });
+
+  it("keeps the keyboard in its field when the threads arrive and remake the diff", async () => {
+    let arrive = () => {};
+    const app = await mountApp({ threads: new Promise<void>((resolve) => (arrive = resolve)) });
+    await app.pick("new line");
+    await app.box().setValue("Why this");
+    const before = app.box().element;
+
+    arrive();
+    await flushPromises();
+
+    expect(app.box().element).not.toBe(before);
+    expect(app.box().element.value).toBe("Why this");
+    expect(document.activeElement).toBe(app.box().element);
+  });
+
+  it("doesn't take the keyboard when the diff is remade and it didn't have it", async () => {
+    let arrive = () => {};
+    const app = await mountApp({ threads: new Promise<void>((resolve) => (arrive = resolve)) });
+    await app.pick("new line");
+    app.box().element.blur();
+
+    arrive();
+    await flushPromises();
+
+    expect(document.activeElement).not.toBe(app.box().element);
+  });
+
+  it("asks for the open PR's profile, not one still being read for the last PR", async () => {
+    const reads: (() => void)[] = [];
+    const app = await mountApp({ kept: () => [answered("Why?", "Because.")], pullProfile: () => new Promise<void>((resolve) => reads.push(resolve)) });
+    await app.pick("new line");
+    expect(reads).toHaveLength(1);
+
+    await app.router.push("/review/github.com/octocat/Other/9");
+    await flushPromises();
+    reads[0]();
+    await flushPromises();
+    await app.wrapper.get("[data-testid=drawer]").get("button[title]").trigger("click");
+    await flushPromises();
+    await app.toggleOf("line 2").trigger("click");
+    await flushPromises();
+
+    expect(app.argsOf("pull_profile")).toEqual([{ pr: PR }, { pr: { ...PR, repo: "Other", number: 9 } }]);
+    expect(app.explain().text()).not.toContain("Claude Code");
   });
 
   it("stays, with its question, when the diff is laid out again", async () => {

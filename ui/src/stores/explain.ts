@@ -152,10 +152,15 @@ export const useExplainStore = defineStore("explain", () => {
     // Ignoring whitespace can give the line another hunk.
     box.hunk = hunk;
     box.open = true;
-    focusing.value = box;
+    focus(box);
     tidy(box);
     void loadSetup();
     trust.ask();
+  }
+
+  /** Gives `box`'s question field the keyboard once it's there. An action, as setting `focusing` from outside would store the box without its reactivity, and it wouldn't be found. */
+  function focus(box: ExplainBox) {
+    focusing.value = box;
   }
 
   /** The box's own arrow. */
@@ -248,5 +253,5 @@ export const useExplainStore = defineStore("explain", () => {
     review.askedLines = [];
   }
 
-  return { boxes, keptError, focusing, trusted, setup, setupError, saving, profile, loadSetup, chooseProfile, pick, toggle, write, toggleAnswer, ask, again, cancel, forget };
+  return { boxes, keptError, focusing, trusted, setup, setupError, saving, profile, loadSetup, chooseProfile, pick, focus, toggle, write, toggleAnswer, ask, again, cancel, forget };
 });
