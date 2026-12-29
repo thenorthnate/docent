@@ -41,4 +41,5 @@ export const mocks: Mocks = {
   app_version: () => "0.1.0",
   list_accounts: () => [{ host: REPO.host, login: "you-demo", error: null }],
   list_agent_profiles: () => [],
+  list_account_profiles: () => [],
 };
