@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef, watch } from "vue";
 import { RouterLink, useRoute } from "vue-router";
+import { ChevronDown, ChevronRight } from "@lucide/vue";
 import { invoke } from "@tauri-apps/api/core";
 import { messageOf } from "@/lib/ipc";
 import { pullKey } from "@/lib/pull";
 import type { OpenReview } from "@/lib/review";
 import { useReviewStore } from "@/stores/review";
+import { useShellStore } from "@/stores/shell";
 
 const route = useRoute();
 const review = useReviewStore();
+const shell = useShellStore();
 
 /** `null` until they've loaded. */
 const reviews = shallowRef<OpenReview[] | null>(null);
@@ -65,7 +68,25 @@ function reviewRoute(item: OpenReview) {
       id="open-reviews-heading"
       class="text-xs font-semibold tracking-wide text-muted-foreground uppercase"
     >
-      Open reviews
+      <button
+        type="button"
+        :aria-expanded="shell.openReviewsExpanded"
+        class="flex w-full items-center gap-1 rounded-sm text-left uppercase hover:text-foreground"
+        @click="shell.setOpenReviewsExpanded(!shell.openReviewsExpanded)"
+      >
+        <component
+          :is="shell.openReviewsExpanded ? ChevronDown : ChevronRight"
+          class="size-3.5 shrink-0"
+          aria-hidden="true"
+        />
+        <span>
+          Open reviews
+          <span
+            v-if="reviews"
+            class="tabular-nums"
+          >{{ reviews.length }}</span>
+        </span>
+      </button>
     </h3>
     <p
       v-if="error"
@@ -74,56 +95,58 @@ function reviewRoute(item: OpenReview) {
     >
       {{ error }}
     </p>
-    <p
-      v-else-if="!reviews"
-      class="text-sm text-muted-foreground"
-    >
-      Loading…
-    </p>
-    <p
-      v-else-if="reviews.length === 0"
-      class="text-sm text-muted-foreground"
-    >
-      No open reviews.
-    </p>
-    <ul
-      v-else
-      class="space-y-0.5 text-sm"
-    >
-      <li
-        v-for="item in reviews"
-        :key="pullKey(item)"
+    <template v-else-if="shell.openReviewsExpanded">
+      <p
+        v-if="!reviews"
+        class="text-sm text-muted-foreground"
       >
-        <RouterLink
-          v-slot="{ href, navigate }"
-          :to="reviewRoute(item)"
-          custom
+        Loading…
+      </p>
+      <p
+        v-else-if="reviews.length === 0"
+        class="text-sm text-muted-foreground"
+      >
+        No open reviews.
+      </p>
+      <ul
+        v-else
+        class="space-y-0.5 text-sm"
+      >
+        <li
+          v-for="item in reviews"
+          :key="pullKey(item)"
         >
-          <a
-            :href="href"
-            :aria-current="isCurrent(item) ? 'page' : undefined"
-            :title="pullKey(item)"
-            class="block rounded-md px-2 py-1 hover:bg-accent aria-[current=page]:bg-accent"
-            @click="navigate"
+          <RouterLink
+            v-slot="{ href, navigate }"
+            :to="reviewRoute(item)"
+            custom
           >
-            <span class="flex items-center gap-2 text-xs text-muted-foreground">
+            <a
+              :href="href"
+              :aria-current="isCurrent(item) ? 'page' : undefined"
+              :title="pullKey(item)"
+              class="block rounded-md px-2 py-1 hover:bg-accent aria-[current=page]:bg-accent"
+              @click="navigate"
+            >
+              <span class="flex items-center gap-2 text-xs text-muted-foreground">
+                <span
+                  data-testid="review-repo"
+                  class="min-w-0 flex-1 truncate"
+                >{{ item.owner }}/{{ item.repo }}</span>
+                <span
+                  data-testid="review-number"
+                  class="shrink-0 tabular-nums"
+                >#{{ item.number }}</span>
+              </span>
               <span
-                data-testid="review-repo"
-                class="min-w-0 flex-1 truncate"
-              >{{ item.owner }}/{{ item.repo }}</span>
-              <span
-                data-testid="review-number"
-                class="shrink-0 tabular-nums"
-              >#{{ item.number }}</span>
-            </span>
-            <span
-              v-if="item.title !== null"
-              data-testid="review-title"
-              class="block truncate"
-            >{{ item.title }}</span>
-          </a>
-        </RouterLink>
-      </li>
-    </ul>
+                v-if="item.title !== null"
+                data-testid="review-title"
+                class="block truncate"
+              >{{ item.title }}</span>
+            </a>
+          </RouterLink>
+        </li>
+      </ul>
+    </template>
   </section>
 </template>

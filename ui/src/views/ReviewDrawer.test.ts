@@ -69,6 +69,7 @@ async function mountApp(path: string, files: Answer = () => FILES, others: Recor
     router,
     asked,
     store: useReviewStore(pinia),
+    unmount: () => wrapper.unmount(),
   };
 }
 
@@ -136,7 +137,7 @@ describe("ReviewDrawer", () => {
     expect(drawer().get("[role=alert]").text()).toBe("git failed: no merge base");
 
     failing = false;
-    await drawer().get("button").trigger("click");
+    await drawer().findAll("button").find((b) => b.text() === "Retry")!.trigger("click");
     await flushPromises();
 
     expect(drawer().findAll("[data-testid=file-name]")).toHaveLength(4);
@@ -417,6 +418,53 @@ describe("Open reviews", () => {
       await toggle(openReviews).trigger("click");
       expect(toggle(openReviews).attributes("aria-expanded")).toBe("true");
       expect(openReviews().findAll("li")).toHaveLength(2);
+    });
+
+    it("counts the open reviews, expanded or collapsed", async () => {
+      const { openReviews } = await mountApp("/review", undefined, { list_open_reviews: () => REVIEWS });
+      expect(toggle(openReviews).text()).toBe("Open reviews 2");
+
+      await toggle(openReviews).trigger("click");
+
+      expect(toggle(openReviews).text()).toBe("Open reviews 2");
+    });
+
+    it("shows no count until the reviews have loaded", async () => {
+      const { openReviews } = await mountApp("/review", undefined, { list_open_reviews: () => new Promise(() => {}) });
+
+      expect(toggle(openReviews).text()).toBe("Open reviews");
+    });
+
+    it.each([
+      { clicks: 1, expanded: "false" },
+      { clicks: 2, expanded: "true" },
+    ])("remembers the choice for the next launch after $clicks click(s)", async ({ clicks, expanded }) => {
+      const others = { list_open_reviews: () => REVIEWS };
+      const first = await mountApp("/review", undefined, others);
+      for (let i = 0; i < clicks; i++) await toggle(first.openReviews).trigger("click");
+      first.unmount();
+
+      const next = await mountApp("/review", undefined, others);
+
+      expect(toggle(next.openReviews).attributes("aria-expanded")).toBe(expanded);
+    });
+
+    it("still shows a load error when collapsed", async () => {
+      const { openReviews } = await mountApp("/review", undefined, {
+        list_open_reviews: () => {
+          throw { kind: "database", message: "Docent's database failed: locked" };
+        },
+      });
+
+      await toggle(openReviews).trigger("click");
+
+      expect(openReviews().get("[role=alert]").text()).toBe("Docent's database failed: locked");
+    });
+
+    it("toggles with a native button, so Enter and Space work too", async () => {
+      const { openReviews } = await mountApp("/review");
+
+      expect(toggle(openReviews).element).toBeInstanceOf(HTMLButtonElement);
     });
   });
 });
