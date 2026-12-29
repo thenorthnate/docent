@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import { invoke } from "@tauri-apps/api/core";
 import { PanelRightClose, PanelRightOpen } from "@lucide/vue";
@@ -25,6 +25,23 @@ const trust = useTrustStore();
 watch([() => review.target, () => review.draftsError], ([target, failed], [lastTarget, lastFailed]) => {
   if ((target && target !== lastTarget) || (failed && failed !== lastFailed)) shell.showPanelTab("findings");
 });
+
+const page = useTemplateRef<HTMLElement>("page");
+// Hiding or showing the panel changes the diff's width, so what's above the code being read can take more
+// or fewer rows. WebKit doesn't correct the scroll for that.
+watch(
+  () => shell.reviewPanelOpen,
+  async () => {
+    const area = page.value;
+    if (!area?.scrollTop) return;
+    const top = area.getBoundingClientRect().top;
+    const line = [...area.querySelectorAll(".cm-line")].find((el) => el.getBoundingClientRect().top >= top);
+    if (!line) return;
+    const before = line.getBoundingClientRect().top;
+    await nextTick();
+    if (line.isConnected) area.scrollTop += line.getBoundingClientRect().top - before;
+  },
+);
 
 /** The opened PR, from the `review-pr` route; `null` on plain `/review`. */
 const pr = computed(() => {
@@ -112,10 +129,11 @@ watch(
 <template>
   <div
     v-if="pr"
-    class="flex gap-6 p-6"
+    class="flex h-full"
   >
-    <div class="min-w-0 flex-1 space-y-4">
-      <header class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+    <div class="flex min-w-0 flex-1 flex-col">
+      <!-- Stays in view, so the panel can be hidden from anywhere in the diff. On one row, its border lines up with the panel's tabs. -->
+      <header class="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b px-6 pt-4 pb-2">
         <nav
           aria-label="Breadcrumb"
           class="min-w-0"
@@ -175,57 +193,62 @@ watch(
         </div>
       </header>
 
-      <PrWorktree
-        :host="pr.host"
-        :owner="pr.owner"
-        :repo="pr.repo"
-        :number="pr.number"
-        @ready="headSha = $event"
-      />
-
       <div
-        role="tablist"
-        class="flex gap-4 border-b text-sm"
+        ref="page"
+        class="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-6 pt-4 pb-6"
       >
-        <button
-          v-for="item in TABS"
-          :key="item.id"
-          role="tab"
-          :aria-selected="tab === item.id"
-          class="-mb-px border-b-2 border-transparent pb-2 text-muted-foreground aria-selected:border-foreground aria-selected:font-medium aria-selected:text-foreground"
-          @click="tab = item.id"
-        >
-          {{ item.label }}
-        </button>
-      </div>
+        <PrWorktree
+          :host="pr.host"
+          :owner="pr.owner"
+          :repo="pr.repo"
+          :number="pr.number"
+          @ready="headSha = $event"
+        />
 
-      <DiffViewer
-        v-if="tab === 'changes'"
-        role="tabpanel"
-      />
-      <p
-        v-else-if="error"
-        role="alert"
-        class="text-sm text-destructive"
-      >
-        {{ error }}
-      </p>
-      <p
-        v-else-if="loading"
-        class="text-sm text-muted-foreground"
-      >
-        Loading…
-      </p>
-      <PullOverview
-        v-else-if="overview"
-        role="tabpanel"
-        :overview="overview"
-      />
+        <div
+          role="tablist"
+          class="flex gap-4 border-b text-sm"
+        >
+          <button
+            v-for="item in TABS"
+            :key="item.id"
+            role="tab"
+            :aria-selected="tab === item.id"
+            class="-mb-px border-b-2 border-transparent pb-2 text-muted-foreground aria-selected:border-foreground aria-selected:font-medium aria-selected:text-foreground"
+            @click="tab = item.id"
+          >
+            {{ item.label }}
+          </button>
+        </div>
+
+        <DiffViewer
+          v-if="tab === 'changes'"
+          role="tabpanel"
+        />
+        <p
+          v-else-if="error"
+          role="alert"
+          class="text-sm text-destructive"
+        >
+          {{ error }}
+        </p>
+        <p
+          v-else-if="loading"
+          class="text-sm text-muted-foreground"
+        >
+          Loading…
+        </p>
+        <PullOverview
+          v-else-if="overview"
+          role="tabpanel"
+          :overview="overview"
+        />
+      </div>
     </div>
     <ReviewPanel
       v-show="shell.reviewPanelOpen"
       id="review-panel"
-      class="w-80 shrink-0"
+      class="w-88 shrink-0 border-l"
     />
   </div>
   <div

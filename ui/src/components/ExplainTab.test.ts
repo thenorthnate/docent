@@ -121,8 +121,9 @@ async function mountApp({ pullProfile = () => {}, trust = () => TRUSTED, profile
     /** Whether the `?` is showing. */
     showing: () => button().attributes("data-shown") === "true",
     panel: () => wrapper.get("[data-testid=review-panel]"),
+    toggle: () => wrapper.get("[aria-controls=review-panel]"),
     tab: (name: string) => wrapper.get(`[data-testid=panel-tab-${name}]`),
-    explain: () => wrapper.get("[data-testid=explain-tab]"),
+    explain: () => wrapper.get<HTMLElement>("[data-testid=explain-tab]"),
     findings: () => wrapper.get("[data-testid=findings-tab]"),
   };
 }
@@ -302,6 +303,87 @@ describe("Explain tab", () => {
     await flushPromises();
 
     expect(explain().text()).not.toContain("src/greet.rs");
+  });
+});
+
+describe("Scrolling beside the diff", () => {
+  /** The area that scrolls `el`. */
+  const scrollerOf = ({ element }: Root) => element.closest(".overflow-y-auto")!;
+
+  it("scrolls the diff, Findings and Explain apart, with the tabs and the panel's button in none of them", async () => {
+    const { viewer, tab, findings, explain, toggle } = await mountApp();
+
+    const areas = [viewer(), findings(), explain()].map(scrollerOf);
+
+    expect(new Set(areas).size).toBe(3);
+    for (const area of areas) {
+      expect(areas.filter((other) => area.contains(other))).toEqual([area]);
+      expect(area.contains(tab("findings").element)).toBe(false);
+      // In reach from anywhere in the diff, so hiding the panel doesn't lose the place.
+      expect(area.contains(toggle().element)).toBe(false);
+    }
+  });
+
+  it("keeps the code where it is on screen when the panel is hidden or shown", async () => {
+    const { viewer, panel, toggle } = await mountApp();
+    const area = scrollerOf(viewer());
+    // With the panel, what's above the code wraps onto one more row of 15px.
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      if (!this.matches(".cm-line")) return new DOMRect();
+      return new DOMRect(0, (panel().isVisible() ? 815 : 800) - area.scrollTop, 100, 16);
+    });
+    try {
+      area.scrollTop = 700;
+      await toggle().trigger("click");
+      await flushPromises();
+      expect(area.scrollTop).toBe(685);
+
+      await toggle().trigger("click");
+      await flushPromises();
+      expect(area.scrollTop).toBe(700);
+
+      // At the top, what's above the code stays in view instead.
+      area.scrollTop = 0;
+      await toggle().trigger("click");
+      await toggle().trigger("click");
+      await flushPromises();
+      expect(area.scrollTop).toBe(0);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("lets the keyboard reach Explain to scroll it", async () => {
+    const { tab, explain } = await mountApp();
+    await tab("explain").trigger("click");
+
+    explain().element.focus();
+
+    expect(document.activeElement).toBe(explain().element);
+  });
+
+  it("shows another hunk's explanation from the top, leaving Findings where it was", async () => {
+    const { ask, tab, findings, explain } = await mountApp();
+    await ask("new line");
+    findings().element.scrollTop = 40;
+    explain().element.scrollTop = 300;
+
+    await tab("findings").trigger("click");
+    await tab("explain").trigger("click");
+    expect(explain().element.scrollTop).toBe(300);
+
+    await tab("findings").trigger("click");
+    // As in a browser, a hidden tab can't be scrolled, and keeps the place it had.
+    let place = 300;
+    Object.defineProperty(explain().element, "scrollTop", {
+      get: () => place,
+      set: (to: number) => {
+        if (explain().isVisible()) place = to;
+      },
+    });
+    await ask("added one");
+    expect(explain().element.scrollTop).toBe(0);
+    expect(findings().element.scrollTop).toBe(40);
   });
 });
 

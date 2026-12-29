@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { enableAutoUnmount, flushPromises, mount, type DOMWrapper } from "@vue/test-utils";
 
 /** The app, or an element in it. */
@@ -139,6 +139,26 @@ describe("Your review", () => {
 
     expect(panel().get("[data-testid=comment-box]").text()).toContain("src/greet.rs, line 3");
     expect(panel().get<HTMLTextAreaElement>("[data-testid=comment-box] textarea").element.value).toBe("Half written");
+  });
+
+  it("brings the comment box into view when a comment starts or moves to another line", async () => {
+    const { wrapper, panel, select, clickLine } = await mountApp();
+    await select(0);
+    await wrapper.get("[data-testid=panel-tab-explain]").trigger("click");
+    const box = () => panel().get("[data-testid=comment-box]");
+    const shown: boolean[] = [];
+    const scrolled = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => void shown.push(box().isVisible()));
+    try {
+      await clickLine(2);
+      expect(scrolled.mock.contexts).toEqual([box().element]);
+
+      await clickLine(3);
+      expect(scrolled.mock.contexts).toEqual([box().element, box().element]);
+      // Scrolling to a box that isn't showing does nothing.
+      expect(shown).toEqual([true, true]);
+    } finally {
+      scrolled.mockRestore();
+    }
   });
 
   it("shift-clicking a second line number makes a range comment", async () => {
