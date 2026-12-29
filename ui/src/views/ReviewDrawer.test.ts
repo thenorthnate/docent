@@ -8,6 +8,7 @@ import { createAppRouter } from "@/router";
 import type { ChangedFile, OpenReview } from "@/lib/review";
 import type { ViewedFile } from "@/lib/viewed";
 import { useReviewStore } from "@/stores/review";
+import { OPEN_REVIEWS_KEY } from "@/stores/shell";
 
 const BASE = "b".repeat(40);
 const HEAD = "a".repeat(40);
@@ -69,11 +70,15 @@ async function mountApp(path: string, files: Answer = () => FILES, others: Recor
     router,
     asked,
     store: useReviewStore(pinia),
+    unmount: () => wrapper.unmount(),
   };
 }
 
 enableAutoUnmount(afterEach);
-afterEach(() => clearMocks());
+afterEach(() => {
+  clearMocks();
+  localStorage.clear();
+});
 
 describe("ReviewDrawer", () => {
   it("asks for the files between the forge's base and the worktree's head", async () => {
@@ -133,7 +138,7 @@ describe("ReviewDrawer", () => {
     expect(drawer().get("[role=alert]").text()).toBe("git failed: no merge base");
 
     failing = false;
-    await drawer().get("button").trigger("click");
+    await drawer().findAll("button").find((b) => b.text() === "Retry")!.trigger("click");
     await flushPromises();
 
     expect(drawer().findAll("[data-testid=file-name]")).toHaveLength(4);
@@ -362,7 +367,7 @@ describe("Open reviews", () => {
   it("offers no way to remove a worktree", async () => {
     const { openReviews } = await mountApp(PR_PATH, undefined, { list_open_reviews: () => REVIEWS });
 
-    expect(openReviews().findAll("button")).toHaveLength(0);
+    expect(openReviews().findAll("button").map((b) => b.text())).toEqual(["Open reviews 2"]);
     expect(openReviews().text()).not.toMatch(/remove/i);
   });
 
@@ -396,5 +401,71 @@ describe("Open reviews", () => {
     });
 
     expect(openReviews().get("[role=alert]").text()).toBe("Docent's database failed: locked");
+  });
+
+  describe("collapsing", () => {
+    type OpenReviews = Awaited<ReturnType<typeof mountApp>>["openReviews"];
+    const toggle = (openReviews: OpenReviews) => openReviews().get("h3 button");
+
+    it("starts expanded, and the heading hides and shows the list", async () => {
+      const { openReviews } = await mountApp("/review", undefined, { list_open_reviews: () => REVIEWS });
+      expect(toggle(openReviews).attributes("aria-expanded")).toBe("true");
+      expect(openReviews().findAll("li")).toHaveLength(2);
+
+      await toggle(openReviews).trigger("click");
+      expect(toggle(openReviews).attributes("aria-expanded")).toBe("false");
+      expect(openReviews().findAll("li")).toHaveLength(0);
+
+      await toggle(openReviews).trigger("click");
+      expect(toggle(openReviews).attributes("aria-expanded")).toBe("true");
+      expect(openReviews().findAll("li")).toHaveLength(2);
+    });
+
+    it("counts the open reviews, expanded or collapsed", async () => {
+      const { openReviews } = await mountApp("/review", undefined, { list_open_reviews: () => REVIEWS });
+      expect(toggle(openReviews).text()).toBe("Open reviews 2");
+
+      await toggle(openReviews).trigger("click");
+
+      expect(toggle(openReviews).text()).toBe("Open reviews 2");
+    });
+
+    it("shows no count until the reviews have loaded", async () => {
+      const { openReviews } = await mountApp("/review", undefined, { list_open_reviews: () => new Promise(() => {}) });
+
+      expect(toggle(openReviews).text()).toBe("Open reviews");
+    });
+
+    it.each([
+      { clicks: 1, expanded: "false" },
+      { clicks: 2, expanded: "true" },
+    ])("remembers the choice for the next launch after $clicks click(s)", async ({ clicks, expanded }) => {
+      const others = { list_open_reviews: () => REVIEWS };
+      const first = await mountApp("/review", undefined, others);
+      for (let i = 0; i < clicks; i++) await toggle(first.openReviews).trigger("click");
+      first.unmount();
+
+      const next = await mountApp("/review", undefined, others);
+
+      expect(toggle(next.openReviews).attributes("aria-expanded")).toBe(expanded);
+    });
+
+    it("still shows a load error when collapsed", async () => {
+      localStorage.setItem(OPEN_REVIEWS_KEY, "false");
+      const { openReviews } = await mountApp("/review", undefined, {
+        list_open_reviews: () => {
+          throw { kind: "database", message: "Docent's database failed: locked" };
+        },
+      });
+
+      expect(toggle(openReviews).attributes("aria-expanded")).toBe("false");
+      expect(openReviews().get("[role=alert]").text()).toBe("Docent's database failed: locked");
+    });
+
+    it("toggles with a native button, so Enter and Space work too", async () => {
+      const { openReviews } = await mountApp("/review");
+
+      expect(toggle(openReviews).element).toBeInstanceOf(HTMLButtonElement);
+    });
   });
 });

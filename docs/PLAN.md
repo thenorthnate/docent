@@ -237,7 +237,7 @@ Settings' drawer lists its sections as tabs, each with its own route: **Accounts
  Bottom: Agent activity drawer · Verify
 ```
 
-- Drawer (M1.5): **Open reviews** lists every PR worktree on disk that has opened at least once, most recently opened first, with repo, number and title; clicking one opens it. Removing worktrees stays in Settings → Data & storage. The changed-files tree sits below it.
+- Drawer (M1.5): **Open reviews** lists every PR worktree on disk that has opened at least once, most recently opened first, with repo, number and title; clicking one opens it. Its heading shows how many there are and collapses the whole list, leaving more room for the changed files; it starts expanded, the choice is remembered across restarts, and an error loading the list shows either way. Removing worktrees stays in Settings → Data & storage. The changed-files tree sits below it.
 - Overview tab: description, checks, timeline, and an AI summary from the explainer lens.
 - Diff modes: unified or split, full PR or since-last-review, ignore-whitespace, and **collapse unchanged** or full file (M1.5). Collapsed is the default: each unchanged stretch keeps 3 lines of context beside a change, and the rest folds into a clickable "⋯ N unchanged lines" bar if that hides 4 lines or more. Moved code shows as moved (see 5.14).
 - **Wrap lines** (M1.5): a checkbox, off by default, that continues long lines on the next row instead of scrolling them sideways, in both layouts. In split view the shorter of two matching lines gets a spacer under it, so rows stay level. Toggling it keeps your place in the file.

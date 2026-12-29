@@ -9,6 +9,8 @@ import { save, stored } from "@/lib/storage";
 export const DRAWER_WIDTH_KEY = "docent.drawer.width";
 /** Where the review page's right-hand panel being open lives in `localStorage`. */
 export const REVIEW_PANEL_KEY = "docent.review.panelOpen";
+/** Where the Review drawer's Open reviews being expanded lives in `localStorage`. */
+export const OPEN_REVIEWS_KEY = "docent.review.openReviewsExpanded";
 
 /**
  * The drawer's width in pixels. Narrower than `min`, the line counts leave no room for file names.
@@ -37,6 +39,8 @@ export const useShellStore = defineStore("shell", () => {
   const drawerWidth = computed(() => clampDrawerWidth(chosenDrawerWidth.value));
   /** The review page's right-hand panel, open unless it was collapsed. */
   const reviewPanelOpen = ref(stored(REVIEW_PANEL_KEY) !== "false");
+  /** The Review drawer's Open reviews list, expanded unless it was collapsed. */
+  const openReviewsExpanded = ref(stored(OPEN_REVIEWS_KEY) !== "false");
   /** The panel's tab being shown. */
   const panelTab = ref<PanelTab>("findings");
   const activeArea = computed(() => router.currentRoute.value.meta.area);
@@ -68,6 +72,11 @@ export const useShellStore = defineStore("shell", () => {
     save(REVIEW_PANEL_KEY, String(open));
   }
 
+  function setOpenReviewsExpanded(expanded: boolean) {
+    openReviewsExpanded.value = expanded;
+    save(OPEN_REVIEWS_KEY, String(expanded));
+  }
+
   /** Shows `tab` of the review page's panel, opening the panel if it was collapsed. */
   function showPanelTab(tab: PanelTab) {
     panelTab.value = tab;
@@ -83,6 +92,8 @@ export const useShellStore = defineStore("shell", () => {
     selectArea,
     reviewPanelOpen,
     setReviewPanelOpen,
+    openReviewsExpanded,
+    setOpenReviewsExpanded,
     panelTab,
     showPanelTab,
   };
