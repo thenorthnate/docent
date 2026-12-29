@@ -405,3 +405,12 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | The agent file | Rewritten before every run, in one step. A file of the same name is replaced; no other agent is touched |
 | Where Kiro keeps its files | `KIRO_HOME` only if the profile sets it, since Docent's own isn't passed on. A relative path is refused: it would resolve in the worktree, where the repo's agents would count as `global` |
 | Repeating the hostile-repo check | An ignored test against the real Kiro, like Claude Code's, with a control that has no lockdown |
+
+### Added while building line wrapping (#180)
+
+| Topic | Decision |
+|---|---|
+| Lines that match in split view | Unchanged lines, and a hunk's old and new lines in order: the ones that are level without wrapping. `@codemirror/merge` lines up only the start of each unchanged stretch, so Docent adds its own spacers inside hunks |
+| Lines CodeMirror hasn't drawn | Not levelled one by one: their heights are guesses, which change when a spacer goes beside them, so the sides would never settle. One spacer just above the drawn lines makes up the difference. After a jump into the middle of a very long hunk, the sides can be a few pixels out |
+| A thread on one side of a hunk | Still pushes the rest of that side's hunk down, wrapped or not, as before |
+| Keeping your place | The first line starting in view stays put. The page scrolls, not the editor, so CodeMirror doesn't correct for it |

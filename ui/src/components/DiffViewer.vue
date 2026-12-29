@@ -16,6 +16,7 @@ import { messageOf } from "@/lib/ipc";
 import { jumpLine, landOnLine, type MoveActions, movedBlocks, moveHeaders } from "@/lib/moveHeaders";
 import { drawnOld, landUnified, movedAway } from "@/lib/movedAway";
 import { hasLine, placeOnSide, placeUnified, sideText, threadWidgets } from "@/lib/threadWidgets";
+import { keepPlace, lineWrapping, wrapSplit, wrapUnified } from "@/lib/wrapLines";
 import type { ChangedFile, CommentSide, Draft, FileDiff, MovedBlock, MoveSide } from "@/lib/review";
 import { type DiffLayout, useDiffViewStore } from "@/stores/diffView";
 import { useExplainStore } from "@/stores/explain";
@@ -25,7 +26,7 @@ const review = useReviewStore();
 const explain = useExplainStore();
 const { range, currentFile, movesError, collapsedEnds, jump, threads, drafts } = storeToRefs(review);
 const view = useDiffViewStore();
-const { layout, ignoreWhitespace, collapseUnchanged } = storeToRefs(view);
+const { layout, ignoreWhitespace, collapseUnchanged, wrapLines } = storeToRefs(view);
 
 const layouts: { value: DiffLayout; label: string }[] = [
   { value: "unified", label: "Unified" },
@@ -68,9 +69,9 @@ type FileMoves = { old: readonly MovedBlock[]; new: readonly MovedBlock[] };
 
 /**
  * Each editor showing the diff, how its draft markers and moved blocks are
- * drawn, and in the split view the side it shows.
+ * drawn and its lines wrapped, and in the split view the side it shows.
  */
-let shownViews: { view: EditorView; markers: (drafts: readonly Draft[]) => Extension; moves: (moves: FileMoves) => Extension; side?: MoveSide }[] = [];
+let shownViews: { view: EditorView; markers: (drafts: readonly Draft[]) => Extension; moves: (moves: FileMoves) => Extension; wrap: Extension; side?: MoveSide }[] = [];
 
 const fileMoves = computed((): FileMoves => (currentFile.value ? review.movesIn(currentFile.value) : { old: [], new: [] }));
 
@@ -132,6 +133,7 @@ watch(
     rangeStart = null;
     if (shown?.kind !== "text" || !parent) return;
     const basics = [lineNumbers(), EditorView.editable.of(false), highlighting.value.extension];
+    const wrapped = (wrap: Extension) => lineWrapping.of(wrapLines.value ? wrap : []);
     const inline = shownThreads.value.inline;
     const oldText = sideText(shown.old);
     const newText = sideText(shown.new);
@@ -141,11 +143,12 @@ watch(
       const newMarkers = (all: readonly Draft[]) => sideMarkers(all, "RIGHT", newText);
       const oldMoves = (moves: FileMoves) => moveHeaders(moves.old, "old", oldText, shown.hunks, moveActions);
       const newMoves = (moves: FileMoves) => moveHeaders(moves.new, "new", newText, shown.hunks, moveActions);
+      const wrap = wrapSplit(oldText, newText, shown.hunks);
       const split = gitSplitView({
         old: shown.old,
         new: shown.new,
         hunks: shown.hunks,
-        extensions: [basics, jumpLine],
+        extensions: [basics, jumpLine, wrapped(wrap)],
         oldExtensions: [threadWidgets(placeOnSide(onSide("left"), oldText), review.replyToThread), draftMarkers.of(oldMarkers(fileDrafts.value)), movedBlocks.of(oldMoves(fileMoves.value))],
         newExtensions: [threadWidgets(placeOnSide(onSide("right"), newText), review.replyToThread), draftMarkers.of(newMarkers(fileDrafts.value)), movedBlocks.of(newMoves(fileMoves.value))],
         parent,
@@ -153,8 +156,8 @@ watch(
       });
       editor = split;
       shownViews = [
-        { view: split.a, markers: oldMarkers, moves: oldMoves, side: "old" },
-        { view: split.b, markers: newMarkers, moves: newMoves, side: "new" },
+        { view: split.a, markers: oldMarkers, moves: oldMoves, wrap, side: "old" },
+        { view: split.b, markers: newMarkers, moves: newMoves, wrap, side: "new" },
       ];
       goToJump();
       return;
@@ -164,10 +167,10 @@ watch(
     // A header where a block arrived goes after any deleted lines and threads at the same place.
     const moves = (all: FileMoves) => [moveHeaders(all.new, "new", newText, shown.hunks, moveActions, -0.25), movedAway(all.old, oldText, newText, shown.hunks, moveActions)];
     const drawn = drawnOld(fileMoves.value.old, oldText, shown.hunks);
-    const extensions = [basics, jumpLine, gitDiffView(shown.old, shown.hunks, { collapse, drawn }), threadsShown, draftMarkers.of(markers(fileDrafts.value)), movedBlocks.of(moves(fileMoves.value))];
+    const extensions = [basics, jumpLine, wrapped(wrapUnified), gitDiffView(shown.old, shown.hunks, { collapse, drawn }), threadsShown, draftMarkers.of(markers(fileDrafts.value)), movedBlocks.of(moves(fileMoves.value))];
     const unified = new EditorView({ parent, state: EditorState.create({ doc: shown.new, extensions }) });
     editor = unified;
-    shownViews = [{ view: unified, markers, moves }];
+    shownViews = [{ view: unified, markers, moves, wrap: wrapUnified }];
     goToJump();
   },
   { flush: "post" },
@@ -181,6 +184,13 @@ watch(fileDrafts, (shownDrafts) => {
 // Moves found after the diff is shown add their headers to it, and collapsing one hides its lines, also without remaking the editor.
 watch([fileMoves, collapsedEnds], ([shownMoves]) => {
   for (const { view, moves } of shownViews) view.dispatch({ effects: movedBlocks.reconfigure(moves(shownMoves)) });
+});
+
+// Wrapping doesn't remake the editor either, so what's expanded stays expanded.
+watch(wrapLines, (on) => {
+  keepPlace(shownViews.map(({ view }) => view), () => {
+    for (const { view, wrap } of shownViews) view.dispatch({ effects: lineWrapping.reconfigure(on ? wrap : []) });
+  });
 });
 
 /** Goes to the end of a move that was asked for, if its file is the one shown. Otherwise the editor made for that file does. */
@@ -272,7 +282,7 @@ function isSubmodule(file: ChangedFile): boolean {
   >
     <div
       v-if="currentFile"
-      class="mb-2 flex items-center gap-4"
+      class="mb-2 flex flex-wrap items-center gap-x-4 gap-y-2 whitespace-nowrap"
     >
       <template v-if="!isSubmodule(currentFile)">
         <fieldset class="flex w-fit rounded-lg border p-0.5 text-xs">
@@ -322,6 +332,15 @@ function isSubmodule(file: ChangedFile): boolean {
             @change="view.setIgnoreWhitespace(($event.target as HTMLInputElement).checked)"
           >
           Ignore whitespace
+        </label>
+        <label class="flex cursor-pointer items-center gap-1.5 text-xs">
+          <input
+            type="checkbox"
+            data-testid="diff-wrap-lines"
+            :checked="wrapLines"
+            @change="view.setWrapLines(($event.target as HTMLInputElement).checked)"
+          >
+          Wrap lines
         </label>
       </template>
       <label class="ml-auto flex cursor-pointer items-center gap-1.5 text-xs">

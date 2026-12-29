@@ -209,6 +209,20 @@ describe("moved blocks in split view", () => {
       expect(viewer().findAll("[data-testid=move-diff-line]")).toHaveLength(2);
     });
 
+    it("keeps an expanded block expanded, its lines wrapping too, when wrapping is turned on", async () => {
+      const { select, viewer, side, arrow } = await mountApp();
+      await select(0);
+      await arrow("a").trigger("click");
+      const before = side("a");
+      expect(before).toContain("function within() {");
+
+      await viewer().get("[data-testid=diff-wrap-lines]").setValue(true);
+
+      expect(side("a")).toEqual(before);
+      expect(viewer().findAll(".cm-merge-a .cm-lineWrapping .cm-moved-line")).toHaveLength(3);
+      expect(side("b")).toHaveLength(5);
+    });
+
     it("remembers an expanded end when another file is shown", async () => {
       const { select, side, arrow } = await mountApp();
       await select(0);
