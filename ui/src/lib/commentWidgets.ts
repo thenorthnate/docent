@@ -17,8 +17,8 @@ import type { CommentTarget } from "@/stores/review";
 /** Holds each editor's comments. */
 export const commentBlocks = new Compartment();
 
-/** A pending comment, or the box for a new one, and its last line; `null` when it's on the file. */
-export type DiffComment = { shows: Draft | CommentTarget; component: Component; props: Record<string, unknown>; side: DiffSide; line: number | null };
+/** A pending comment, or the box for a new one, which has no `draft` ID, and its last line; `null` when it's on the file. */
+export type DiffComment = { shows: Draft | CommentTarget; draft: number | null; component: Component; props: Record<string, unknown>; side: DiffSide; line: number | null };
 
 const lastLine = (anchor: DraftAnchor) => ({
   side: anchor.kind === "lines" && anchor.side === "LEFT" ? ("left" as const) : ("right" as const),
@@ -26,11 +26,11 @@ const lastLine = (anchor: DraftAnchor) => ({
 });
 
 export function draftComment(draft: Draft): DiffComment {
-  return { shows: draft, component: DraftCard, props: { draft }, ...lastLine(draft.anchor) };
+  return { shows: draft, draft: draft.id, component: DraftCard, props: { draft }, ...lastLine(draft.anchor) };
 }
 
 export function newComment(target: CommentTarget): DiffComment {
-  return { shows: target, component: CommentBox, props: { target }, ...lastLine(target.anchor) };
+  return { shows: target, draft: null, component: CommentBox, props: { target }, ...lastLine(target.anchor) };
 }
 
 /** Shows `placed` comments. They use the app's stores, through its `context`. */

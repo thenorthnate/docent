@@ -68,6 +68,9 @@ async function saveText<T>(text: CommentText, save: () => Promise<T>): Promise<T
   }
 }
 
+/** A line of the changed file at `path`. */
+type LineIn = LineAt & { path: string };
+
 /** Where the diff is to go in `file`: the end of a move, or a pending comment. */
 type Jump = { file: ChangedFile } & ({ side: MoveSide; line: number } | { draft: number });
 
@@ -146,13 +149,13 @@ export const useReviewStore = defineStore("review", () => {
   }
 
   /** The lines with an Explain answer kept from before, for `isCollapsed`. */
-  const askedLines = shallowRef<readonly (LineAt & { path: string })[]>([]);
+  const askedLines = shallowRef<readonly LineIn[]>([]);
 
-  /** The lines with a pending comment when the PR was opened, for `isCollapsed`: deleting one shouldn't collapse the code being read. */
-  const commentedLines = shallowRef<readonly (LineAt & { path: string })[]>([]);
+  /** The lines commented on since the PR was opened, or before, for `isCollapsed`. Deleting a comment keeps its line, so as not to collapse the code being read. */
+  const commentedLines = shallowRef<readonly LineIn[]>([]);
 
   /** Whether one of `lines` is in the end of a move on `side`. */
-  function holdsAny(lines: readonly (LineAt & { path: string })[], end: MoveEnd, side: MoveSide): boolean {
+  function holdsAny(lines: readonly LineIn[], end: MoveEnd, side: MoveSide): boolean {
     return lines.some((at) => at.path === end.path && at.side === side && end.start <= at.line && at.line < end.start + end.lines);
   }
 
@@ -210,7 +213,7 @@ export const useReviewStore = defineStore("review", () => {
   }
 
   /** The line `draft` goes under; `null` for a file comment. */
-  function lineOf({ path, anchor }: Draft): (LineAt & { path: string }) | null {
+  function lineOf({ path, anchor }: Pick<Draft, "path" | "anchor">): LineIn | null {
     return anchor.kind === "lines" ? { path, side: anchor.side === "LEFT" ? "old" : "new", line: anchor.end } : null;
   }
 
@@ -398,7 +401,9 @@ export const useReviewStore = defineStore("review", () => {
         draftsError.value = `Your comments couldn't be moved to this commit. ${messageOf(err)}`;
       }
     }
-    if (id === latest) commentedLines.value = (drafts.value ?? []).flatMap((draft) => (draft.stale ? [] : (lineOf(draft) ?? [])));
+    if (id !== latest) return;
+    const commented = (drafts.value ?? []).flatMap((draft) => (draft.stale ? [] : (lineOf(draft) ?? [])));
+    commentedLines.value = [...commentedLines.value, ...commented];
   }
 
   async function loadDrafts(id: number, at: PullRange) {
@@ -413,6 +418,11 @@ export const useReviewStore = defineStore("review", () => {
   /** Opens the comment box on `next`, or moves it there with its text. */
   function startComment(next: CommentTarget) {
     target.value = next;
+    // The diff goes to the box now, not back to the last place asked for.
+    jump.value = null;
+    // Moves may still be found, and one here mustn't start collapsed over the box.
+    const at = lineOf(next);
+    if (at) commentedLines.value = [...commentedLines.value, at];
     if (comment.value) comment.value.focus = textToWrite(comment.value.body).focus;
     else comment.value = { ...textToWrite(), previewing: false, suggestedAt: null };
   }

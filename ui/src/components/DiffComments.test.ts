@@ -33,10 +33,17 @@ function draft(overrides: Partial<Draft> = {}): Draft {
 }
 const onLine = (line: number, side: "LEFT" | "RIGHT" = "RIGHT"): Draft["anchor"] => ({ kind: "lines", side, start: line, end: line });
 
-/** The app at the PR with `stored` drafts. Commands in `failing` are refused, and `threadsArrive` answers `review_threads`. */
-async function mountApp(stored: Draft[] = [], { moves = [], waitForThreads = false }: { moves?: MovedBlock[]; waitForThreads?: boolean } = {}) {
+type Options = { moves?: MovedBlock[]; diff?: FileDiff; waitForThreads?: boolean; waitForMoves?: boolean };
+
+/**
+ * The app at the PR with `stored` drafts. Commands in `failing` are refused.
+ * With `waitForThreads` or `waitForMoves`, those load once `threadsArrive` or
+ * `movesArrive` is called.
+ */
+async function mountApp(stored: Draft[] = [], { moves = [], diff = DIFF, waitForThreads = false, waitForMoves = false }: Options = {}) {
   const failing = new Set<string>();
   let threadsArrive = () => {};
+  let movesArrive = () => {};
   const threads = { threads: [], truncated: false };
   mockIPC((cmd, args) => {
     if (failing.has(cmd)) throw { kind: "store", message: `${cmd} failed` };
@@ -54,13 +61,13 @@ async function mountApp(stored: Draft[] = [], { moves = [], waitForThreads = fal
       case "changed_files":
         return FILES;
       case "file_diff":
-        return input.blobs?.old_blob.startsWith("1") ? { kind: "binary" } : DIFF;
+        return input.blobs?.old_blob.startsWith("1") ? { kind: "binary" } : diff;
       case "pull_trust":
         return { trusted: true, head_repo: "same" };
       case "review_threads":
         return waitForThreads ? new Promise((resolve) => (threadsArrive = () => resolve(threads))) : threads;
       case "moved_blocks":
-        return moves;
+        return waitForMoves ? new Promise((resolve) => (movesArrive = () => resolve(moves))) : moves;
       case "reanchor_drafts":
         return stored;
       case "create_draft":
@@ -97,13 +104,24 @@ async function mountApp(stored: Draft[] = [], { moves = [], waitForThreads = fal
     await option!.get("input").setValue();
     await flushPromises();
   };
-  return { wrapper, viewer, open, clickLine, box, cards, entries, text, choose, failing, threadsArrive: async () => (threadsArrive(), flushPromises()) };
+  return { wrapper, viewer, open, clickLine, box, cards, entries, text, choose, failing, threadsArrive: async () => (threadsArrive(), flushPromises()), movesArrive: async () => (movesArrive(), flushPromises()) };
 }
 
-/** The classes and text of what is drawn just above `inside`, a box or a comment. */
+/** The text of what is drawn just above `inside`, a box or a comment. */
 function above(inside: Root): string {
   return inside.element.closest(".cm-on-screen")?.previousElementSibling?.textContent ?? "";
 }
+
+/** The elements scrolled to from here on. */
+function scrolledTo() {
+  const spy = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
+  return (inside: Root) => spy.mock.contexts.some((element) => (element as Element).contains(inside.element));
+}
+/** Lets the diff settle after it scrolls. */
+const settle = async () => {
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  await flushPromises();
+};
 
 enableAutoUnmount(afterEach);
 afterEach(() => {
@@ -177,6 +195,35 @@ describe("Pending comments in the diff", () => {
     await wrapper.get(`[aria-label='Comment on file: ${PATH}']`).trigger("click");
     await flushPromises();
     expect(viewer().find("[data-testid=file-comments] [data-testid=comment-box]").exists()).toBe(true);
+  });
+});
+
+describe("The comment box's place", () => {
+  it.each([PATH, "assets/logo.png"])("is scrolled to at the top of the file already open, %s", async (path) => {
+    const { wrapper, open, box } = await mountApp();
+    await open(path);
+    const reached = scrolledTo();
+    await wrapper.get(`[aria-label='Comment on file: ${path}']`).trigger("click");
+    await settle();
+    expect(reached(box())).toBe(true);
+  });
+
+  it.each(["box", "draft"])("isn't hidden by an exact move found later: %s", async (shown) => {
+    const diff: FileDiff = { kind: "text", old: `top\nold\n${REST}`, new: `top\nn1\nn2\nn3\n${REST}`, hunks: [{ old_start: 2, old_lines: 1, new_start: 2, new_lines: 3 }] };
+    const move: MovedBlock = { old: { path: "src/other.rs", start: 2, lines: 3 }, new: { path: PATH, start: 2, lines: 3 }, kind: "exact" };
+    const { viewer, open, clickLine, box, cards, movesArrive } = await mountApp([], { diff, moves: [move], waitForMoves: true });
+    await open(PATH);
+    await clickLine(3);
+    await box().get("textarea").setValue("Why here?");
+    if (shown === "draft") {
+      await box().get("form").trigger("submit");
+      await flushPromises();
+    }
+
+    await movesArrive();
+
+    expect(viewer().find("[data-testid=move-toggle]").exists()).toBe(true);
+    expect(shown === "box" ? above(box()) : above(cards()[0])).toBe("n2");
   });
 });
 
@@ -292,17 +339,6 @@ describe("A failed save", () => {
 });
 
 describe("Your review's list", () => {
-  /** The elements scrolled to from here on. */
-  function scrolledTo() {
-    const spy = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
-    return (inside: Root) => spy.mock.contexts.some((element) => (element as Element).contains(inside.element));
-  }
-  /** Lets the diff settle after it scrolls. */
-  const settle = async () => {
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    await flushPromises();
-  };
-
   it("says where each comment is and its first line", async () => {
     const { entries } = await mountApp([draft({ body: "\nRename.\nIt shadows." }), draft({ id: 2, anchor: { kind: "file" } })]);
     expect(entries()[0].text()).toMatch(/src\/greet\.rs, line 2.*Rename\./s);
@@ -317,6 +353,19 @@ describe("Your review's list", () => {
     await flushPromises();
     await settle();
     expect(reached(cards()[0])).toBe(true);
+  });
+
+  it("doesn't go back there when another comment starts before the threads arrive", async () => {
+    const { open, entries, cards, clickLine, box } = await mountApp([draft()], { waitForThreads: true });
+    await open(PATH);
+    await entries()[0].get("button").trigger("click");
+    await settle();
+
+    const reached = scrolledTo();
+    await clickLine(4);
+    await settle();
+    expect(reached(box())).toBe(true);
+    expect(reached(cards()[0])).toBe(false);
   });
 
   it("goes to a file comment", async () => {

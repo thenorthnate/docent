@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EditorView } from "@codemirror/view";
-import { keepPlace, levelLines, type LinePair, rowSpacers } from "@/lib/wrapLines";
+import { keepPlace, letPlaceGo, levelLines, type LinePair, rowSpacers } from "@/lib/wrapLines";
 import { sideText } from "@/lib/threadWidgets";
 import type { Hunk } from "@/lib/review";
 
@@ -126,6 +126,31 @@ describe("keepPlace", () => {
     await new Promise((resolve) => setTimeout(resolve, 200));
 
     expect(frames.mock.calls.length).toBeLessThan(6);
+  });
+
+  it("says when the lines have settled", async () => {
+    const { rows, view } = page(20, 110);
+    const settled = vi.fn();
+    keepPlace([view], () => (rows.height = 60), settled);
+    expect(settled).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(settled).toHaveBeenCalledOnce());
+  });
+
+  it("doesn't undo a scroll made after letting go", async () => {
+    const { rows, scroller, view } = page(20, 110);
+    const settled = vi.fn();
+    keepPlace([view], () => (rows.height = 60), settled);
+    letPlaceGo();
+    scroller.scrollTop = 500;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(scroller.scrollTop).toBe(500);
+    expect(settled).not.toHaveBeenCalled();
+  });
+
+  it("stays at the top of the page", () => {
+    const { rows, scroller, view } = page(20, 0);
+    keepPlace([view], () => (rows.height = 60));
+    expect(scroller.scrollTop).toBe(0);
   });
 
   it("still makes the change when nothing scrolls", () => {

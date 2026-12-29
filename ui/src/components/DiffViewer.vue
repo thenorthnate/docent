@@ -56,13 +56,13 @@ const shownLines = computed(() => {
   return shown || error.value || (currentFile.value && isSubmodule(currentFile.value)) ? { left: 0, right: 0 } : null;
 });
 
-/** Whether the shown diff has, or lacks, the line that something goes under. Neither, while it loads. */
-function isLine(shown: boolean, { side, line }: { side: DiffSide; line: number | null }): boolean {
-  return shownLines.value !== null && hasLine(shownLines.value[side], line ?? 0) === shown;
+/** Whether the shown diff has the line that something goes under; `null` while it loads. */
+function hasPlace({ side, line }: { side: DiffSide; line: number | null }): boolean | null {
+  return shownLines.value && hasLine(shownLines.value[side], line ?? 0);
 }
 
 /** Line threads that can't go under their line, so they're listed at the top with it. */
-const unplaced = computed(() => shownThreads.value.inline.filter((thread) => isLine(false, thread)));
+const unplaced = computed(() => shownThreads.value.inline.filter((thread) => hasPlace(thread) === false));
 /** The shown diff's highlighting, set with it. */
 const highlighting = shallowRef<DiffHighlighting>(PLAIN);
 const error = ref<string | null>(null);
@@ -82,6 +82,9 @@ type FileMoves = { old: readonly MovedBlock[]; new: readonly MovedBlock[] };
  * in the split view the side it shows.
  */
 let shownViews: { view: EditorView; place: (comments: readonly DiffComment[]) => Placed<DiffComment>[]; markers: (drafts: readonly Draft[]) => Extension; moves: (moves: FileMoves) => Extension; boxes: (boxes: readonly AnchoredBox[]) => Extension; wrap: Extension; side?: MoveSide }[] = [];
+
+/** The unified view's editor, or both of the split view's. */
+const editors = () => shownViews.map(({ view }) => view);
 
 const fileMoves = computed((): FileMoves => (currentFile.value ? review.movesIn(currentFile.value) : { old: [], new: [] }));
 
@@ -113,8 +116,8 @@ const fileComments = computed(() => {
   return at && at.path === currentFile.value?.path ? [...pending, newComment(at)] : pending;
 });
 /** Those at the top: on the file, or on a line that isn't shown. */
-const topComments = computed(() => fileComments.value.filter((comment) => comment.line === null || isLine(false, comment)));
-const inlineComments = computed(() => fileComments.value.filter((comment) => comment.line !== null && isLine(true, comment)));
+const topComments = computed(() => fileComments.value.filter((comment) => comment.line === null || hasPlace(comment) === false));
+const inlineComments = computed(() => fileComments.value.filter((comment) => comment.line !== null && hasPlace(comment)));
 
 /** The shown file's Explain boxes. */
 const fileBoxes = computed(() => explain.boxes.filter((box) => box.path === currentFile.value?.path).map(anchored));
@@ -222,15 +225,16 @@ let revealed: CommentTarget | null = null;
 /** Scrolls to the comment box if it was just opened or moved, and only as far as shows it. */
 function revealBox() {
   const at = target.value;
-  if (at === revealed) return;
-  revealed = at;
-  if (!at) return;
-  letPlaceGo();
+  if (!at || at === revealed) return;
   const box = topElement(({ shows }) => shows === at) ?? widgetElement(at);
-  if (box) return box.scrollIntoView({ block: "nearest" });
   // A range's last line can be too far from the line just clicked to be drawn.
-  const found = placed(({ shows }) => shows === at);
-  if (found) landOnWidget(found.view, at, found.at, shownViews.map(({ view }) => view));
+  const found = box ? null : placed(({ shows }) => shows === at);
+  // One at the top isn't in the page until it's rendered.
+  if (!box && !found) return;
+  revealed = at;
+  letPlaceGo();
+  box?.scrollIntoView({ block: "nearest" });
+  if (found) landOnWidget(found.view, at, found.at, editors());
 }
 
 // Opening the box, or saving or dropping a draft, changes the diff without remaking the editor, which would lose its scroll.
@@ -240,7 +244,7 @@ watch(inlineComments, (shown) => {
       view.dispatch({ effects: [commentBlocks.reconfigure(commentWidgets(place(shown), appContext)), draftMarkers.reconfigure(markers(fileDrafts.value))] });
     }
   };
-  keepPlace(shownViews.map(({ view }) => view), change, revealBox);
+  keepPlace(editors(), change, revealBox);
 });
 // A box at the top isn't in the editor. One that is waits for the editor to settle, which would undo the scroll.
 function revealTopBox() {
@@ -260,9 +264,9 @@ function placed(is: (comment: DiffComment) => boolean) {
 
 /** A new editor folds the unchanged lines again, which mustn't hide text being written. */
 function unfoldUnsaved() {
-  const views = shownViews.map(({ view }) => view);
-  for (const { shows } of inlineComments.value) {
-    if (shows !== target.value && !("id" in shows && review.edits.has(shows.id))) continue;
+  const views = editors();
+  for (const { shows, draft } of inlineComments.value) {
+    if (draft !== null && !review.edits.has(draft)) continue;
     const found = placed((comment) => comment.shows === shows);
     if (found) unfoldAt(found.view, found.at, views);
   }
@@ -280,14 +284,17 @@ watch(fileBoxes, (shownBoxes) => {
 
 // Wrapping doesn't remake the editor either, so what's expanded stays expanded.
 watch(wrapLines, (on) => {
-  keepPlace(shownViews.map(({ view }) => view), () => {
+  keepPlace(editors(), () => {
     for (const { view, wrap } of shownViews) view.dispatch({ effects: lineWrapping.reconfigure(on ? wrap : []) });
   });
 });
 
 // Hiding or showing the panel changes the diff's width, so what's above the code being read, such as
 // comments, can take more or fewer rows. This runs just before the page changes.
-watch(() => shell.reviewPanelOpen, () => keepPlace(shownViews.map(({ view }) => view), () => {}));
+watch(() => shell.reviewPanelOpen, () => keepPlace(editors(), () => {}));
+
+/** Where the diff last went, and in which editors. */
+let landed: { to: typeof jump.value; views: typeof shownViews } | null = null;
 
 /** Goes to the pending comment or the end of a move that was asked for, if its file is the one shown. Otherwise the editor made for that file does. */
 function goToJump() {
@@ -295,24 +302,26 @@ function goToJump() {
   const shown = diff.value;
   if (!to || to.file !== currentFile.value) return;
   letPlaceGo();
-  const isWanted = ({ shows }: DiffComment) => "draft" in to && "id" in shows && shows.id === to.draft;
+  const isWanted = ({ draft }: DiffComment) => "draft" in to && draft === to.draft;
   const card = topElement(isWanted);
   if (card) {
     card.scrollIntoView({ block: "nearest" });
     return review.jumpDone();
   }
-  if (shown?.kind !== "text") return;
+  // A new editor lands again, but one that has landed keeps its scroll from then on.
+  if (shown?.kind !== "text" || (landed?.to === to && landed.views === shownViews)) return;
+  landed = { to, views: shownViews };
   const [only] = shownViews;
   if ("draft" in to) {
     const found = placed(isWanted);
     if (!found) return;
-    landOnWidget(found.view, found.shows, found.at, shownViews.map(({ view }) => view));
+    landOnWidget(found.view, found.shows, found.at, editors());
   } else if (shownViews.length === 1) {
     landUnified(only.view, to.side, to.line, fileMoves.value.old, sideText(shown.old), shown.hunks);
   } else {
     const landing = shownViews.find(({ side }) => side === to.side);
     if (!landing) return;
-    landOnLine(landing.view, to.line, shownViews.map(({ view }) => view));
+    landOnLine(landing.view, to.line, editors());
   }
   // The threads remake the editor when they arrive, and the new one has to land again.
   if (threads.value || threadsError.value) review.jumpDone();
@@ -490,7 +499,7 @@ function isSubmodule(file: ChangedFile): boolean {
       <component
         :is="comment.component"
         v-for="comment in topComments"
-        :key="'id' in comment.shows ? comment.shows.id : 'new'"
+        :key="comment.draft ?? 'new'"
         v-bind="comment.props"
         class="scroll-my-4"
       />
