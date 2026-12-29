@@ -401,24 +401,6 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | An exact move with an answered line in it | Starts expanded, as with a review thread |
 | The box's state | In a store, not the component: CodeMirror removes a widget that scrolls far out of view |
 
-### Added while keeping Explain answers (#145)
-
-| Topic | Decision |
-|---|---|
-| When an answer is current | Same head, base, profile and lens prompt. The PR's title and description don't count, nor do changes to how Docent words the rest of the prompt: Re-run covers those |
-| A profile whose command, arguments or environment change | Its answers are dropped, as it may be another agent or model |
-| A run that finishes after its PR's records are removed | Its answer isn't stored, as nothing would remove it later |
-| Answers kept for older commits | Stay stored, so going back to those commits shows them, until the PR closes |
-
-### Added while keeping Explain answers (#145)
-
-| Topic | Decision |
-|---|---|
-| When an answer is current | Same head, base, profile and lens prompt. The PR's title and description don't count, nor do changes to how Docent words the rest of the prompt: Re-run covers those |
-| A profile whose command, arguments or environment change | Its answers are dropped, as it may be another agent or model |
-| A run that finishes after its PR's records are removed | Its answer isn't stored, as nothing would remove it later |
-| Answers kept for older commits | Stay stored, so going back to those commits shows them, until the PR closes |
-
 ### Added while assigning agent profiles (#137)
 
 | Topic | Decision |

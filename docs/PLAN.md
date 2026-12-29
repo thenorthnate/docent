@@ -272,10 +272,6 @@ Each review lens also receives its steering rules and the General rules (see 5.1
 
 **Explain answers**: a line that has been asked about keeps its box, collapsed to a count of its questions. The `?` or the box's own arrow expands it to list them, and each question has an arrow that shows its answer. Finished answers are stored, so they are there when the PR is opened again, and asking the same question about the same line shows its answer instead of running the agent. **Re-run** asks for a fresh one; if that fails, the old answer stays. An answer shows only with the head and base commits, the profile and the lens prompt it was asked with. Answers go with the PR's other local records once it closes or merges, and with their profile when it is deleted or its command, arguments or environment change. In unified view, a deleted line's box goes under its whole deleted chunk, as threads do. A hunk chosen from the keyboard has its box under its last line.
 
-**Explain answers**: finished answers are stored, so they can be shown when the PR is opened again. An answer shows only with the head and base commits, the profile and the lens prompt it was asked with. Answers go with the PR's other local records once it closes or merges, and with their profile when it is deleted or its command, arguments or environment change.
-
-**Explain answers**: finished answers are stored, so they can be shown when the PR is opened again. An answer shows only with the head and base commits, the profile and the lens prompt it was asked with. Answers go with the PR's other local records once it closes or merges, and with their profile when it is deleted or its command, arguments or environment change.
-
 **"Why" context**: agents have no forge access, so Docent looks up the PR behind each blamed commit (with its linked issues) and includes it in the prompt, cached.
 
 **Jira context**: Docent extracts keys like `ABC-123` from commit messages, PR titles and branch names, shows them as links, and passes them to the agent, which looks them up through its Jira MCP server. If there's no key, or the profile has no Jira tools, Explain carries on without it.
