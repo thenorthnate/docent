@@ -269,6 +269,8 @@ Each review lens also receives its steering rules and the General rules (see 5.1
 
 **Explain behaviour**: a `?` appears at the far right of the hovered line, and clicking it opens the Explain tab with a box for your question. If the PR isn't trusted, or its repo has no agent profile, it asks for that first. Docent sends the question with the line you clicked, its **hunk or enclosing symbol**, and the PR's text, so "why is this called X?" is enough. With the box left empty, the agent explains the hunk. Each question stands alone; follow-ups that build on an answer are Chat's job. One Explain runs at a time per PR, and clicking another line cancels the older request.
 
+**Explain answers**: finished answers are stored, so they can be shown when the PR is opened again. An answer shows only with the head and base commits, the profile and the lens prompt it was asked with. Answers go with the PR's other local records once it closes or merges, and with their profile when it is deleted or its command, arguments or environment change.
+
 **"Why" context**: agents have no forge access, so Docent looks up the PR behind each blamed commit (with its linked issues) and includes it in the prompt, cached.
 
 **Jira context**: Docent extracts keys like `ABC-123` from commit messages, PR titles and branch names, shows them as links, and passes them to the agent, which looks them up through its Jira MCP server. If there's no key, or the profile has no Jira tools, Explain carries on without it.
@@ -287,7 +289,7 @@ Otherwise lenses are on demand. Each lens uses one session per PR on the whole d
 
 **Structured output**: each lens prompt ends with a required JSON block (schema in the lens frontmatter). Docent validates it, retries once with the validation error, and otherwise shows the raw markdown. Every agent-reported line is checked against the real file, and a finding that fails is marked **unanchored**.
 
-**Caching and cost control**: results are cached in SQLite keyed by `(lens, lens_hash, profile, repo, head_sha, base_sha, scope)`, so editing a lens or switching agents invalidates old results. `lens_hash` includes the lens's steering rules, but a steering change never re-runs existing results: it applies at the next new head SHA or on-demand run, and the PR view shows "steering changed since this run · Re-run". There's a concurrency limit per profile, a cancel button (`session/cancel`), and a per-PR "run agents" toggle.
+**Caching and cost control**: a review lens's results are cached in SQLite keyed by `(lens, lens_hash, profile, repo, head_sha, base_sha, scope)`, so editing a lens or switching agents invalidates old results. `lens_hash` includes the lens's steering rules, but a steering change never re-runs existing results: it applies at the next new head SHA or on-demand run, and the PR view shows "steering changed since this run · Re-run". There's a concurrency limit per profile, a cancel button (`session/cancel`), and a per-PR "run agents" toggle.
 
 **Customizing lenses**: see 5.12.
 
@@ -490,6 +492,9 @@ verify_settings(repo_id, allowed BOOL, auto_run BOOL)
 verify_commands(id, repo_id, command_prefix, detected BOOL)
 lens_runs(id, lens, lens_hash, profile_id, pr_id NULL, project_id NULL, repo_id, head_sha, base_sha, scope, status,
           started_at, finished_at, transcript_path, transcript_expires_at)
+explain_answers(id, repo_id, number, base_sha, head_sha, profile_id, prompt, path, old_start, old_lines, new_start, new_lines,
+                side NULL, line NULL, question, answer_md)      -- finished answers (5.5); line NULL = the whole hunk; prompt is the lens's
+                                                                -- own, whole; added only while the PR has a worktrees row
 findings(id, lens_run_id, repo_id, fingerprint, file, line_start, line_end, anchored BOOL, severity, category,
          title, body_md, suggestion, steering_rule_id NULL, test_code NULL, dismissed BOOL, saved BOOL)
 pending_comments(id, repo_id, number, path, side NULL, line NULL, line_start NULL, body_md, head_sha,
