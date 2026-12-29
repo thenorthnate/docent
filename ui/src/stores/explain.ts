@@ -2,7 +2,7 @@ import { defineStore } from "pinia";
 import { reactive, ref, shallowRef, watch } from "vue";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { sameLine } from "@/lib/hunkAt";
-import { messageOf } from "@/lib/ipc";
+import { kindOf, messageOf } from "@/lib/ipc";
 import type { ChangedFile, Hunk, LineAt } from "@/lib/review";
 import { type PullRange, useReviewStore } from "@/stores/review";
 import { useShellStore } from "@/stores/shell";
@@ -17,6 +17,8 @@ export type ExplainRun = {
   text: string;
   /** Why it failed. */
   error: string | null;
+  /** Sending the same question again could go better. */
+  canRetry: boolean;
 };
 
 /** The hunk of the open PR that the Explain tab is about, the question, and the agent's answer (PLAN §5.5). */
@@ -68,7 +70,7 @@ export const useExplainStore = defineStore("explain", () => {
   async function start(question: string) {
     if (!subject.value) return;
     const { range, file, hunk, at } = subject.value;
-    const now = reactive<ExplainRun>({ question, state: "running", text: "", error: null });
+    const now = reactive<ExplainRun>({ question, state: "running", text: "", error: null, canRetry: true });
     run.value = now;
     // The last text can arrive after the command has answered.
     const onText = new Channel<string>((text) => {
@@ -82,6 +84,10 @@ export const useExplainStore = defineStore("explain", () => {
       if (now.state !== "running") return;
       now.state = "failed";
       now.error = messageOf(err);
+      if (kindOf(err) !== "question_too_long") return;
+      now.canRetry = false;
+      // Back in the box to be shortened, unless another is being written.
+      draft.value ||= question;
     }
   }
 

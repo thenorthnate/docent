@@ -674,6 +674,32 @@ describe("Asking about a hunk", () => {
     expect(app.argsOf("explain_hunk")).toEqual([]);
   });
 
+  it("keeps the question just asked when Enter is pressed twice", async () => {
+    const { agent } = agentByHand();
+    const app = await mountApp({ agent });
+    await app.ask("new line", "Why this name?");
+
+    await app.box().trigger("keydown", { key: "Enter" });
+    await flushPromises();
+
+    expect(app.argsOf("explain_hunk")).toHaveLength(1);
+    expect(app.explain().get("[data-testid=explain-question]").text()).toBe("Why this name?");
+  });
+
+  it("gives back a question that was too long to send", async () => {
+    const app = await mountApp({
+      agent: () => {
+        throw { kind: "question_too_long", message: "That question is too long to send." };
+      },
+    });
+
+    await app.ask("new line", "Why this name?");
+
+    expect(app.explain().get("[role=alert]").text()).toContain("too long");
+    expect(app.box().element.value).toBe("Why this name?");
+    expect(buttonIn(app, "Retry")).toBeUndefined();
+  });
+
   it("takes another question about the same line, which replaces the first", async () => {
     const { agent, runs } = agentByHand();
     const app = await mountApp({ agent });

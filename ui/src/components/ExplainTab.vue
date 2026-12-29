@@ -76,7 +76,10 @@ function onEnter(event: KeyboardEvent) {
   if (event.shiftKey || event.isComposing || event.keyCode === 229) return;
   event.preventDefault();
   // A held key, such as the Enter that pressed the `?`.
-  if (!event.repeat) void explain.ask();
+  if (event.repeat) return;
+  // Pressed once too often, which would replace the last question. The button still asks for an explanation.
+  if (run.value && !draft.value.trim()) return;
+  void explain.ask();
 }
 
 // Leaving the review page. Coming back opens the PR afresh, with no hunk asked about.
@@ -203,7 +206,7 @@ async function choose(event: Event) {
               Cancel
             </Button>
             <Button
-              v-else-if="run.state !== 'finished'"
+              v-else-if="run.state !== 'finished' && run.canRetry"
               variant="outline"
               size="xs"
               @click="explain.again"
