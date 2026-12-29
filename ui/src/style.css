@@ -141,6 +141,10 @@
   * {
     @apply border-border outline-ring/50;
     }
+  /* The panes scroll, not the page: without this, macOS bounces the whole window when one reaches its end. */
+  html {
+    @apply overscroll-none;
+    }
   body {
     @apply bg-background text-foreground;
     @apply font-sans;

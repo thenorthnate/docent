@@ -1,3 +1,4 @@
+import type { Locator } from "playwright-core";
 import type { Demo } from "../record.ts";
 
 function check(ok: boolean, what: string) {
@@ -29,16 +30,30 @@ const demo: Demo = {
       check(height === visible && scrolled === 0, `<main> to stay ${visible}px tall and unscrolled, not ${height}px and scrolled by ${scrolled}px`);
     };
 
+    /** Whether all of `item` is inside the window. Playwright's `isVisible` is true off-screen too. */
+    const inView = (item: Locator) =>
+      item.evaluate((el) => {
+        const { top, bottom } = el.getBoundingClientRect();
+        return top >= 0 && bottom <= window.innerHeight;
+      });
+    /** What the activity bar and drawer look like. A bounce moves only the pixels: no element's position or scroll changes. */
+    const side = () => page.screenshot({ clip: { x: 0, y: 0, width: 290, height: 800 } });
+    /** Scrolls to the end, then on past it, failing if the rest of the window moves. */
+    const scrollPastEnd = async () => {
+      await wheel(10_000);
+      const before = await side();
+      await wheel(10_000);
+      check(before.equals(await side()), "the activity bar and drawer not to bounce past the end of the list");
+      await checkWindow();
+    };
+
     await rows.first().waitFor();
     check((await rows.count()) === 40, "40 PRs");
     await shot("An inbox with more PRs than fit in the window");
 
-    // Twice: once the list is at its end, the next turn of the wheel goes to whatever else can scroll.
-    await wheel(10_000);
-    await wheel(10_000);
-    await checkWindow();
+    await scrollPastEnd();
     await checkMain();
-    check(await rows.last().isVisible(), "the last PR to be shown");
+    check(await inView(rows.last()), "the last PR to be shown");
     await shot("Scrolled past the end of the list: it stops at the last PR, and the rest of the window stays put");
 
     // By accessible name, which is what a screen reader reads out.
@@ -46,11 +61,6 @@ const demo: Demo = {
       check((await page.getByRole("option", { name: ci }).count()) === 10, `10 rows to tell screen readers "${ci}"`);
     }
 
-    const inView = (row: typeof rows) =>
-      row.evaluate((el) => {
-        const { top, bottom } = el.getBoundingClientRect();
-        return top >= 0 && bottom <= window.innerHeight;
-      });
     const selected = page.getByRole("option", { selected: true });
     await wheel(-10_000);
     for (let i = 0; i < 30; i++) await page.keyboard.press("j");
@@ -64,10 +74,8 @@ const demo: Demo = {
     await page.getByRole("button", { name: "Settings" }).click();
     await page.getByRole("link", { name: "Repositories" }).click();
     await page.getByTestId("watched-repo").last().waitFor();
-    await wheel(10_000);
-    await wheel(10_000);
-    await checkWindow();
-    check(await page.getByLabel("Repo", { exact: true }).isVisible(), "the form under the repos to be shown");
+    await scrollPastEnd();
+    check(await inView(page.getByLabel("Repo", { exact: true })), "the form under the repos to be shown");
     await shot("A long list of watched repos in Settings also stops at its end");
   },
 };
