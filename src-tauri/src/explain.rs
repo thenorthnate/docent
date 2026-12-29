@@ -264,19 +264,27 @@ mod tests {
     use docent_store::NewAgentProfile;
     use serde_json::{Value, json};
     use std::path::{Path, PathBuf};
+    use std::sync::LazyLock;
 
     /// The mock agent, which `cargo test --workspace` builds. Built here when
-    /// only this crate's tests run.
+    /// only this crate's tests run. How deep under it this test's own program
+    /// is depends on cargo's version, so each folder above is looked in.
     fn mock_agent() -> PathBuf {
-        let test = std::env::current_exe().unwrap();
-        let mock = test.ancestors().nth(2).unwrap().join("mock-acp-agent");
-        if !mock.exists() {
-            let built = std::process::Command::new(env!("CARGO"))
-                .args(["build", "-p", "docent-agents", "--bin", "mock-acp-agent"])
-                .status();
-            assert!(built.unwrap().success() && mock.exists(), "no mock agent");
-        }
-        mock
+        static MOCK: LazyLock<PathBuf> = LazyLock::new(|| {
+            let test = std::env::current_exe().unwrap();
+            let find = || {
+                let mocks = test.ancestors().map(|dir| dir.join("mock-acp-agent"));
+                mocks.into_iter().find(|mock| mock.is_file())
+            };
+            find().unwrap_or_else(|| {
+                let built = std::process::Command::new(env!("CARGO"))
+                    .args(["build", "-p", "docent-agents", "--bin", "mock-acp-agent"])
+                    .status();
+                assert!(built.unwrap().success(), "the mock agent doesn't build");
+                find().expect("the mock agent is built above this test's program")
+            })
+        });
+        MOCK.clone()
     }
 
     /// PR 7, which changes line 2 of `a.txt`, in a trusted repo whose profile
