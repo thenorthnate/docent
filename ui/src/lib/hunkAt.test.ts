@@ -13,6 +13,6 @@ describe("changedLineAt", () => {
     line.after(spacer);
     const hunk: Hunk = { old_start: 2, old_lines: 1, new_start: 2, new_lines: 1 };
 
-    expect(changedLineAt(spacer, { view, side: "new" }, [hunk])).toEqual({ line, hunk });
+    expect(changedLineAt(spacer, { view, side: "new" }, [hunk])).toEqual({ line, at: { side: "new", line: 2 }, hunk });
   });
 });

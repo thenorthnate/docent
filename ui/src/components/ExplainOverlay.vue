@@ -3,8 +3,8 @@ import { computed, shallowRef, useTemplateRef } from "vue";
 import { useResizeObserver } from "@vueuse/core";
 import { EditorView } from "@codemirror/view";
 import { span } from "@/lib/gitChunks";
-import { changedLineAt, type DiffEditor, drawnLineOf, hunkPlace } from "@/lib/hunkAt";
-import type { Hunk } from "@/lib/review";
+import { changedLineAt, type DiffEditor, drawnLineOf, placeIn } from "@/lib/hunkAt";
+import type { Hunk, LineAt } from "@/lib/review";
 
 /**
  * Lays the `?` over the diff in its slot, at the far right of the hovered
@@ -18,16 +18,16 @@ const { hunks, editors } = defineProps<{
   /** The editors now showing the diff, which are remade while this stays. */
   editors: () => readonly DiffEditor[];
 }>();
-const emit = defineEmits<{ explain: [hunk: Hunk] }>();
+const emit = defineEmits<{ explain: [hunk: Hunk, at: LineAt | null] }>();
 
 const frame = useTemplateRef<HTMLElement>("frame");
 const button = useTemplateRef<HTMLButtonElement>("button");
 
-/** The hunk the `?` is for, and where it is in the frame; `null` while it's hidden. */
-const shown = shallowRef<{ hunk: Hunk; editor: DiffEditor; line: HTMLElement | null; top: number; right: number } | null>(null);
+/** What the `?` is for: a hovered line, or a whole hunk (no `at`) from the keyboard. And where it is in the frame; `null` while it's hidden. */
+const shown = shallowRef<{ hunk: Hunk; at: LineAt | null; editor: DiffEditor; line: HTMLElement | null; top: number; right: number } | null>(null);
 /** The hunk the `?` was last for, for when focus comes back to it. */
 let last: Hunk | null = null;
-const label = computed(() => (shown.value ? `Explain ${hunkPlace(shown.value.hunk)}` : "Explain a hunk"));
+const label = computed(() => (shown.value ? `Ask about ${placeIn(shown.value.hunk, shown.value.at)}` : "Ask about a hunk"));
 
 /** The mouse never focuses the button, so if it has focus, the keyboard put it there. */
 function onKeyboard(): boolean {
@@ -35,13 +35,13 @@ function onKeyboard(): boolean {
 }
 
 /** Shows the `?` for `hunk` beside `line`, or where `hunk` is when none of its lines are drawn, as in a collapsed move. */
-function show(hunk: Hunk, editor: DiffEditor, line: HTMLElement | null) {
+function show(hunk: Hunk, at: LineAt | null, editor: DiffEditor, line: HTMLElement | null) {
   const { view } = editor;
   const outer = frame.value?.getBoundingClientRect();
   if (!outer) return;
   last = hunk;
   const top = line ? line.getBoundingClientRect().top : view.documentTop + view.lineBlockAt(startOf(hunk, editor)).top;
-  shown.value = { hunk, editor, line, top: top - outer.top, right: outer.right - view.dom.getBoundingClientRect().right };
+  shown.value = { hunk, at, editor, line, top: top - outer.top, right: outer.right - view.dom.getBoundingClientRect().right };
 }
 
 /** Where `hunk` starts in `editor`. */
@@ -56,7 +56,7 @@ function onMove(event: MouseEvent) {
   for (const editor of editors()) {
     const found = changedLineAt(target, editor, hunks);
     if (!found) continue;
-    if (shown.value?.line !== found.line) show(found.hunk, editor, found.line);
+    if (shown.value?.line !== found.line || !shown.value.at) show(found.hunk, found.at, editor, found.line);
     return;
   }
   hideUnlessFocused();
@@ -72,7 +72,7 @@ function goTo(hunk: Hunk) {
   const side = hunk.new_lines > 0 ? "new" : "old";
   const editor = editors().find((e) => e.side === undefined || e.side === side);
   if (!editor) return;
-  show(hunk, editor, drawnLineOf(hunk, editor, hunks));
+  show(hunk, null, editor, drawnLineOf(hunk, editor, hunks));
   editor.view.dispatch({ effects: EditorView.scrollIntoView(startOf(hunk, editor), { y: "nearest", yMargin: 80 }) });
   // One frame for the scroll, and one for the lines there to be drawn.
   requestAnimationFrame(() => requestAnimationFrame(replace));
@@ -92,16 +92,16 @@ function replace() {
   const now = shown.value;
   // The diff may have closed since this was scheduled, and its editors with it.
   if (!now || !frame.value) return;
-  if (now.line?.isConnected) return show(now.hunk, now.editor, now.line);
+  if (now.line?.isConnected) return show(now.hunk, now.at, now.editor, now.line);
   const editor = editors().find(({ side }) => side === now.editor.side);
-  const line = editor ? drawnLineOf(now.hunk, editor, hunks) : null;
-  if (editor && (line || onKeyboard())) show(now.hunk, editor, line);
+  const line = editor ? drawnLineOf(now.hunk, editor, hunks, now.at) : null;
+  if (editor && (line || onKeyboard())) show(now.hunk, now.at, editor, line);
   else shown.value = null;
 }
 useResizeObserver(frame, replace);
 
 function onClick() {
-  if (shown.value) emit("explain", shown.value.hunk);
+  if (shown.value) emit("explain", shown.value.hunk, shown.value.at);
 }
 </script>
 

@@ -20,7 +20,11 @@ watch(asking, (opening) => {
   if (opening) opener = document.activeElement;
 });
 
-function returnFocus() {
+function returnFocus(event: Event) {
+  event.preventDefault();
+  const focused = document.activeElement;
+  // Trusting may already have put the cursor in Explain's question box.
+  if (focused !== document.body && !(event.target as Element).contains(focused)) return;
   if (opener instanceof HTMLElement) opener.focus();
 }
 // The store closes the dialog when another PR opens.
@@ -51,7 +55,7 @@ async function trustRepo() {
       <DialogOverlay class="fixed inset-0 z-50 bg-black/50" />
       <DialogContent
         class="fixed left-1/2 top-1/2 z-50 w-full max-w-md -translate-x-1/2 -translate-y-1/2 space-y-4 rounded-lg border bg-background p-5 text-sm shadow-lg"
-        @close-auto-focus.prevent="returnFocus"
+        @close-auto-focus="returnFocus"
       >
         <DialogTitle class="text-base font-semibold">
           Trust this repo?

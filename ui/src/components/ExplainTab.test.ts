@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type DOMWrapper, enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
+import type { Channel } from "@tauri-apps/api/core";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { createPinia } from "pinia";
 import { createMemoryHistory } from "vue-router";
 import App from "@/App.vue";
 import { createAppRouter } from "@/router";
-import type { ChangedFile, FileDiff } from "@/lib/review";
+import type { ChangedFile, FileDiff, MovedBlock } from "@/lib/review";
 import { DIFF_LAYOUT_KEY } from "@/stores/diffView";
 import { useReviewStore } from "@/stores/review";
 import { REVIEW_PANEL_KEY } from "@/stores/shell";
@@ -33,6 +34,8 @@ const DIFF: FileDiff = {
   ],
 };
 
+type Agent = (say: (text: string) => void) => "finished" | "cancelled" | Promise<"finished" | "cancelled">;
+
 type Core = {
   pullProfile?: () => void;
   trust?: () => PullTrust;
@@ -40,6 +43,10 @@ type Core = {
   profiles?: { id: number; name: string }[];
   profile?: number | null;
   setProfile?: () => unknown;
+  /** The agent: says things with `say`, and resolves with how it ended or throws. */
+  agent?: Agent;
+  diff?: FileDiff;
+  moves?: MovedBlock[];
 };
 
 const TRUSTED: PullTrust = { trusted: true, head_repo: "same" };
@@ -47,7 +54,7 @@ const UNTRUSTED: PullTrust = { trusted: false, head_repo: "same" };
 const CLAUDE = { id: 4, name: "Claude Code" };
 
 /** The app at the PR with its file open, over a fake core. By default the PR is trusted and its repo uses Claude Code. */
-async function mountApp({ pullProfile = () => {}, trust = () => TRUSTED, profiles = [CLAUDE], profile = CLAUDE.id, setProfile = () => null }: Core = {}) {
+async function mountApp({ pullProfile = () => {}, trust = () => TRUSTED, profiles = [CLAUDE], profile = CLAUDE.id, setProfile = () => null, agent = () => "finished", diff = DIFF, moves = [] }: Core = {}) {
   const sent: { cmd: string; args: unknown }[] = [];
   let used = profile;
   mockIPC((cmd, args) => {
@@ -56,9 +63,10 @@ async function mountApp({ pullProfile = () => {}, trust = () => TRUSTED, profile
       case "list_watched_repos":
       case "list_open_reviews":
       case "viewed_files":
-      case "moved_blocks":
       case "reanchor_drafts":
         return [];
+      case "moved_blocks":
+        return moves;
       case "open_pr_worktree":
         return { status: "ready", path: "/w", head_sha: HEAD };
       case "pull_overview":
@@ -66,7 +74,7 @@ async function mountApp({ pullProfile = () => {}, trust = () => TRUSTED, profile
       case "changed_files":
         return FILES.map((f) => ({ ...f }));
       case "file_diff":
-        return DIFF;
+        return diff;
       case "review_threads":
         return { threads: [], truncated: false };
       case "pull_trust":
@@ -82,6 +90,12 @@ async function mountApp({ pullProfile = () => {}, trust = () => TRUSTED, profile
         return { repo_id: 3, profile_id: used };
       case "list_agent_profiles":
         return profiles;
+      case "explain_hunk": {
+        const { onText } = args as { onText: Channel<string> };
+        return agent((text) => onText.onmessage(text));
+      }
+      case "cancel_explain":
+        return null;
       case "set_repo_profile": {
         const answer = setProfile();
         used = (args as { profile: number }).profile;
@@ -105,6 +119,14 @@ async function mountApp({ pullProfile = () => {}, trust = () => TRUSTED, profile
     return found;
   };
   const hover = (text: string, root?: Root) => line(text, root).trigger("mousemove");
+  /** Hovers the line reading `text` and clicks its `?`. */
+  const pick = async (text: string) => {
+    await hover(text);
+    await button().trigger("click");
+    await flushPromises();
+  };
+  /** Where the question goes. */
+  const box = () => wrapper.get("[data-testid=explain-tab]").get<HTMLTextAreaElement>("textarea");
   return {
     router,
     argsOf: (cmd: string) => sent.filter((s) => s.cmd === cmd).map((s) => s.args),
@@ -112,12 +134,15 @@ async function mountApp({ pullProfile = () => {}, trust = () => TRUSTED, profile
     button,
     line,
     hover,
-    /** Hovers the line reading `text` and clicks its `?`. */
-    ask: async (text: string) => {
-      await hover(text);
-      await button().trigger("click");
+    pick,
+    /** Picks the line reading `text`, and sends `question` about it with Enter. */
+    ask: async (text: string, question = "") => {
+      await pick(text);
+      await box().setValue(question);
+      await box().trigger("keydown", { key: "Enter" });
       await flushPromises();
     },
+    box,
     /** Whether the `?` is showing. */
     showing: () => button().attributes("data-shown") === "true",
     panel: () => wrapper.get("[data-testid=review-panel]"),
@@ -132,26 +157,27 @@ function dialog(): HTMLElement | null {
   return document.querySelector("[role=dialog]");
 }
 
-enableAutoUnmount(afterEach);
 afterEach(() => {
   clearMocks();
   localStorage.clear();
 });
+// Registered last so it runs first: unmounting cancels a running Explain, over the mocks.
+enableAutoUnmount(afterEach);
 
 describe("The ? on hovered lines", () => {
   it.each([
     ["new line", "line 2"],
-    ["old line", "line 2"],
+    ["old line", "old line 2"],
     ["gone", "old line 4"],
-    ["added two", "lines 5–6"],
-  ])("shows on '%s' in unified view and names its hunk", async (text, place) => {
+    ["added two", "line 6"],
+  ])("shows on '%s' in unified view and names it", async (text, place) => {
     const { hover, showing, button } = await mountApp();
     expect(showing()).toBe(false);
 
     await hover(text);
 
     expect(showing()).toBe(true);
-    expect(button().attributes("aria-label")).toBe(`Explain ${place}`);
+    expect(button().attributes("aria-label")).toBe(`Ask about ${place}`);
   });
 
   it("shows on changed lines of both sides in split view", async () => {
@@ -160,13 +186,25 @@ describe("The ? on hovered lines", () => {
 
     await hover("gone", viewer().get(".cm-merge-a"));
     expect(showing()).toBe(true);
-    expect(button().attributes("aria-label")).toBe("Explain old line 4");
+    expect(button().attributes("aria-label")).toBe("Ask about old line 4");
 
     await hover("middle", viewer().get(".cm-merge-a"));
     expect(showing()).toBe(false);
 
     await hover("added one", viewer().get(".cm-merge-b"));
-    expect(button().attributes("aria-label")).toBe("Explain lines 5–6");
+    expect(button().attributes("aria-label")).toBe("Ask about line 5");
+  });
+
+  it("tells the deleted lines of a hunk apart, also when a block moved out from between them", async () => {
+    const diff: FileDiff = { kind: "text", old: "a\nb\nmoved\nd\ne\n", new: "a\ne\n", hunks: [{ old_start: 2, old_lines: 3, new_start: 1, new_lines: 0 }] };
+    const moves: MovedBlock[] = [{ old: { path: "src/greet.rs", start: 3, lines: 1 }, new: { path: "src/other.rs", start: 1, lines: 1 }, kind: "with_changes" }];
+    for (const core of [{ diff }, { diff, moves }]) {
+      const { hover, button } = await mountApp(core);
+      for (const [text, line] of [["b", 2], ["moved", 3], ["d", 4]]) {
+        await hover(String(text));
+        expect(button().attributes("aria-label")).toBe(`Ask about old line ${line}`);
+      }
+    }
   });
 
   it("isn't shown on unchanged lines, or once the pointer leaves the diff", async () => {
@@ -193,15 +231,15 @@ describe("The ? on hovered lines", () => {
     (button().element as HTMLElement).focus();
     await flushPromises();
     expect(showing()).toBe(true);
-    expect(label()).toBe("Explain line 2");
+    expect(label()).toBe("Ask about line 2");
 
     await button().trigger("keydown", { key: "ArrowDown" });
-    expect(label()).toBe("Explain old line 4");
+    expect(label()).toBe("Ask about old line 4");
     await button().trigger("keydown", { key: "ArrowDown" });
     await button().trigger("keydown", { key: "ArrowDown" });
-    expect(label()).toBe("Explain lines 5–6");
+    expect(label()).toBe("Ask about lines 5–6");
     await button().trigger("keydown", { key: "ArrowUp" });
-    expect(label()).toBe("Explain old line 4");
+    expect(label()).toBe("Ask about old line 4");
 
     await button().trigger("click");
     await flushPromises();
@@ -241,14 +279,14 @@ describe("The ? on hovered lines", () => {
 describe("Explain tab", () => {
   it("opens for the hunk whose ? is clicked, showing the panel if it was collapsed", async () => {
     localStorage.setItem(REVIEW_PANEL_KEY, "false");
-    const { ask, panel, tab, explain, findings } = await mountApp();
+    const { pick, panel, tab, explain, findings } = await mountApp();
 
-    await ask("added one");
+    await pick("added one");
 
     expect(panel().isVisible()).toBe(true);
     expect(tab("explain").attributes("aria-selected")).toBe("true");
     expect(findings().isVisible()).toBe(false);
-    expect(explain().text()).toContain("src/greet.rs, lines 5–6");
+    expect(explain().text()).toContain("src/greet.rs, line 5");
     expect(explain().text()).toContain("Claude Code");
   });
 
@@ -261,7 +299,7 @@ describe("Explain tab", () => {
   });
 
   it("keeps a comment being written when switching tabs, and a new comment shows Findings", async () => {
-    const { ask, viewer, tab, findings } = await mountApp();
+    const { pick, viewer, tab, findings } = await mountApp();
     const clickNumber = async (n: string) => {
       const number = viewer().findAll(".cm-lineNumbers .cm-gutterElement").find((el) => el.text() === n)!;
       await number.trigger("mousedown");
@@ -270,7 +308,7 @@ describe("Explain tab", () => {
     await clickNumber("2");
     await findings().get("[data-testid=comment-box] textarea").setValue("Half a thought");
 
-    await ask("new line");
+    await pick("new line");
     expect(findings().isVisible()).toBe(false);
     await tab("findings").trigger("click");
 
@@ -285,8 +323,8 @@ describe("Explain tab", () => {
   });
 
   it("gives way to Findings when something goes wrong with your comments", async () => {
-    const { ask, findings } = await mountApp();
-    await ask("new line");
+    const { pick, findings } = await mountApp();
+    await pick("new line");
 
     await useReviewStore().submitReview("comment", "");
     await flushPromises();
@@ -296,8 +334,8 @@ describe("Explain tab", () => {
   });
 
   it("forgets the hunk when another PR opens", async () => {
-    const { ask, router, explain } = await mountApp();
-    await ask("new line");
+    const { pick, router, explain } = await mountApp();
+    await pick("new line");
 
     await router.push("/review/github.com/octocat/Hello-World/9");
     await flushPromises();
@@ -390,9 +428,9 @@ describe("Scrolling beside the diff", () => {
 describe("Explain on an untrusted PR", () => {
   it("opens the trust dialog, trusting nothing until it's confirmed, then goes on to the profile", async () => {
     let trusted = false;
-    const { ask, argsOf, explain } = await mountApp({ trust: () => (trusted ? TRUSTED : UNTRUSTED) });
+    const { pick, box, argsOf, explain } = await mountApp({ trust: () => (trusted ? TRUSTED : UNTRUSTED) });
 
-    await ask("new line");
+    await pick("new line");
 
     expect(dialog()?.textContent).toContain("octocat/Hello-World on github.com");
     expect(argsOf("trust_repo")).toEqual([]);
@@ -406,11 +444,12 @@ describe("Explain on an untrusted PR", () => {
     expect(dialog()).toBeNull();
     expect(explain().find("[data-testid=trust-card]").exists()).toBe(false);
     expect(explain().text()).toContain("Claude Code");
+    await vi.waitFor(() => expect(document.activeElement).toBe(box().element));
   });
 
   it("shows the trust card, and no profile, when the dialog is cancelled", async () => {
-    const { ask, argsOf, explain } = await mountApp({ trust: () => UNTRUSTED, profile: null });
-    await ask("new line");
+    const { pick, argsOf, explain } = await mountApp({ trust: () => UNTRUSTED, profile: null });
+    await pick("new line");
 
     [...dialog()!.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Cancel")!.click();
     await flushPromises();
@@ -431,7 +470,7 @@ describe("Explain on an untrusted PR", () => {
     [...dialog()!.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Cancel")!.click();
 
     await vi.waitFor(() => expect(document.activeElement).toBe(button().element));
-    expect(button().attributes("aria-label")).toBe("Explain old line 4");
+    expect(button().attributes("aria-label")).toBe("Ask about old line 4");
   });
 
   it.each([
@@ -444,9 +483,9 @@ describe("Explain on an untrusted PR", () => {
       "github.com could not be reached.",
     ],
   ])("offers no dialog on %s, and says why", async (_, trust, reason) => {
-    const { ask, explain, argsOf } = await mountApp({ trust });
+    const { pick, explain, argsOf } = await mountApp({ trust });
 
-    await ask("new line");
+    await pick("new line");
 
     expect(dialog()).toBeNull();
     expect(explain().text()).toContain(reason);
@@ -457,14 +496,14 @@ describe("Explain on an untrusted PR", () => {
 describe("Explain with no profile", () => {
   it("says why when the profile can't be read, dropping the last one, and offers Retry", async () => {
     let fails = false;
-    const { ask, explain } = await mountApp({
+    const { pick, explain } = await mountApp({
       pullProfile: () => {
         if (fails) throw { kind: "database", message: "disk full" };
       },
     });
-    await ask("new line");
+    await pick("new line");
     fails = true;
-    await ask("gone");
+    await pick("gone");
     expect(explain().get("[role=alert]").text()).toContain("disk full");
     expect(explain().text()).not.toContain("Claude Code");
 
@@ -475,8 +514,8 @@ describe("Explain with no profile", () => {
   });
 
   it("offers the saved profiles and saves the choice for the repo", async () => {
-    const { ask, explain, argsOf } = await mountApp({ profile: null, profiles: [CLAUDE, { id: 7, name: "Kiro" }] });
-    await ask("new line");
+    const { pick, explain, argsOf } = await mountApp({ profile: null, profiles: [CLAUDE, { id: 7, name: "Kiro" }] });
+    await pick("new line");
     expect(explain().findAll("option").map((o) => o.text())).toEqual(["Choose a profile", "Claude Code", "Kiro"]);
     expect(argsOf("set_repo_profile")).toEqual([]);
 
@@ -489,8 +528,8 @@ describe("Explain with no profile", () => {
   });
 
   it("leads to Settings when no profiles are saved", async () => {
-    const { ask, explain, router } = await mountApp({ profile: null, profiles: [] });
-    await ask("new line");
+    const { pick, explain, router } = await mountApp({ profile: null, profiles: [] });
+    await pick("new line");
 
     expect(explain().find("select").exists()).toBe(false);
     await explain().get("a").trigger("click");
@@ -498,18 +537,289 @@ describe("Explain with no profile", () => {
   });
 
   it("says why when the choice can't be saved, and still offers it", async () => {
-    const { ask, explain } = await mountApp({
+    const { pick, explain } = await mountApp({
       profile: null,
       setProfile: () => {
         throw { kind: "database", message: "disk full" };
       },
     });
-    await ask("new line");
+    await pick("new line");
 
     await explain().get("select").setValue("4");
     await flushPromises();
 
     expect(explain().get("[role=alert]").text()).toContain("disk full");
     expect(explain().find("select").exists()).toBe(true);
+  });
+});
+
+describe("Asking about a hunk", () => {
+  /** An agent whose answers the test gives by hand, one per question asked. */
+  function agentByHand() {
+    const runs: { say: (text: string) => Promise<unknown>; end: (how: "finished" | "cancelled") => Promise<unknown>; fail: (message: string) => Promise<unknown> }[] = [];
+    const agent: Agent = (say) =>
+      new Promise((resolve, reject) => {
+        runs.push({
+          say: (text) => (say(text), flushPromises()),
+          end: (how) => (resolve(how), flushPromises()),
+          fail: (message) => (reject({ kind: "agent_exited", message }), flushPromises()),
+        });
+      });
+    return { agent, runs };
+  }
+
+  type App = Awaited<ReturnType<typeof mountApp>>;
+  const buttonIn = ({ explain }: App, name: string) => explain().findAll("button").find((b) => b.text() === name);
+
+  it("waits for a question, with the cursor in the box", async () => {
+    const app = await mountApp();
+
+    await app.pick("new line");
+
+    expect(document.activeElement).toBe(app.box().element);
+    expect(app.argsOf("explain_hunk")).toEqual([]);
+  });
+
+  it("asks the question with the lines it's about, and shows the answer as it streams in", async () => {
+    const { agent, runs } = agentByHand();
+    const app = await mountApp({ agent });
+
+    await app.ask("new line", " Why this name? ");
+
+    const file = FILES[0];
+    expect(app.argsOf("explain_hunk")).toEqual([
+      expect.objectContaining({
+        request: {
+          range: { ...PR, base_sha: BASE, head_sha: HEAD },
+          path: file.path,
+          blobs: { old_blob: file.old_blob, new_blob: file.new_blob },
+          hunk: { old_start: 2, old_lines: 1, new_start: 2, new_lines: 1 },
+          line: { side: "new", line: 2 },
+          question: "Why this name?",
+        },
+      }),
+    ]);
+    expect(app.explain().get("[data-testid=explain-question]").text()).toBe("Why this name?");
+    expect(app.box().element.value).toBe("");
+    expect(app.explain().get("[role=status]").text()).toContain("Asking Claude Code");
+
+    await runs[0].say("It **gre");
+    expect(app.explain().text()).toContain("gre");
+    await runs[0].say("ets** you.");
+    expect(app.explain().get("strong").text()).toBe("greets");
+    expect(buttonIn(app, "Cancel")).toBeDefined();
+
+    await runs[0].end("finished");
+    expect(app.explain().text()).toContain("greets you.");
+    expect(buttonIn(app, "Cancel")).toBeUndefined();
+  });
+
+  it("escapes HTML in the answer, as in forge content", async () => {
+    const { agent, runs } = agentByHand();
+    const app = await mountApp({ agent });
+    await app.ask("new line");
+
+    await runs[0].say("<img src=x onerror=alert(1)>");
+
+    expect(app.explain().find("img").exists()).toBe(false);
+    expect(app.explain().text()).toContain("<img src=x");
+  });
+
+  it("takes a question once a profile is chosen", async () => {
+    const app = await mountApp({ profile: null });
+    await app.pick("new line");
+    expect(app.explain().find("textarea").exists()).toBe(false);
+
+    await app.explain().get("select").setValue(String(CLAUDE.id));
+    await flushPromises();
+
+    expect(document.activeElement).toBe(app.box().element);
+    expect(app.argsOf("explain_hunk")).toEqual([]);
+  });
+
+  it("has the hunk explained when no question is written", async () => {
+    const app = await mountApp();
+
+    await app.pick("new line");
+    await buttonIn(app, "Ask Claude Code")!.trigger("click");
+    await flushPromises();
+
+    expect(app.argsOf("explain_hunk")).toEqual([expect.objectContaining({ request: expect.objectContaining({ question: "" }) })]);
+    expect(app.explain().find("[data-testid=explain-question]").exists()).toBe(false);
+  });
+
+  it("names no line when the hunk was chosen from the keyboard", async () => {
+    const app = await mountApp();
+    (app.button().element as HTMLElement).focus();
+    await app.button().trigger("click");
+    await flushPromises();
+
+    await app.box().trigger("keydown", { key: "Enter" });
+
+    expect(app.argsOf("explain_hunk")).toEqual([expect.objectContaining({ request: expect.objectContaining({ line: null }) })]);
+  });
+
+  it.each([
+    ["Shift+Enter, which starts a new line", { key: "Enter", shiftKey: true }],
+    ["the Enter that ends an input method's word", { key: "Enter", isComposing: true }],
+    ["the same Enter as WebKit reports it", { key: "Enter", keyCode: 229 }],
+    ["a held Enter, such as the one that pressed ?", { key: "Enter", repeat: true }],
+  ])("isn't sent by %s", async (_, key) => {
+    const app = await mountApp();
+    await app.pick("new line");
+    await app.box().setValue("Why");
+
+    await app.box().trigger("keydown", key);
+
+    expect(app.argsOf("explain_hunk")).toEqual([]);
+  });
+
+  it("keeps the question just asked when Enter is pressed twice", async () => {
+    const { agent } = agentByHand();
+    const app = await mountApp({ agent });
+    await app.ask("new line", "Why this name?");
+
+    await app.box().trigger("keydown", { key: "Enter" });
+    await flushPromises();
+
+    expect(app.argsOf("explain_hunk")).toHaveLength(1);
+    expect(app.explain().get("[data-testid=explain-question]").text()).toBe("Why this name?");
+  });
+
+  it("gives back a question that was too long to send", async () => {
+    const app = await mountApp({
+      agent: () => {
+        throw { kind: "question_too_long", message: "That question is too long to send." };
+      },
+    });
+
+    await app.ask("new line", "Why this name?");
+
+    expect(app.explain().get("[role=alert]").text()).toContain("too long");
+    expect(app.box().element.value).toBe("Why this name?");
+    expect(buttonIn(app, "Retry")).toBeUndefined();
+  });
+
+  it("takes another question about the same line, which replaces the first", async () => {
+    const { agent, runs } = agentByHand();
+    const app = await mountApp({ agent });
+    await app.ask("new line", "Why this name?");
+    await runs[0].say("The first.");
+
+    await app.box().setValue("Could it be shorter?");
+    await buttonIn(app, "Ask Claude Code")!.trigger("click");
+    await runs[0].end("cancelled");
+    await runs[1].say("The second.");
+
+    expect(app.explain().get("[data-testid=explain-question]").text()).toBe("Could it be shorter?");
+    expect(app.explain().text()).toContain("The second.");
+    expect(app.explain().text()).not.toContain("The first.");
+  });
+
+  it("keeps a question being written when another line is picked, but not another PR", async () => {
+    const app = await mountApp();
+    await app.pick("new line");
+    await app.box().setValue("Half a question");
+
+    await app.pick("added one");
+    expect(app.box().element.value).toBe("Half a question");
+
+    await app.router.push("/review/github.com/octocat/Hello-World/9");
+    await flushPromises();
+    expect(app.explain().find("textarea").exists()).toBe(false);
+    await app.router.push("/review/github.com/octocat/Hello-World/1347");
+    await flushPromises();
+    expect(app.explain().find("textarea").exists()).toBe(false);
+  });
+
+  it("never offers the box on an untrusted PR", async () => {
+    const app = await mountApp({ trust: () => UNTRUSTED });
+
+    await app.pick("new line");
+
+    expect(app.explain().find("textarea").exists()).toBe(false);
+    expect(app.argsOf("explain_hunk")).toEqual([]);
+  });
+
+  it("cancels the last question when another line is picked, and drops its answer", async () => {
+    const { agent, runs } = agentByHand();
+    const app = await mountApp({ agent });
+    await app.ask("new line");
+    await runs[0].say("The first.");
+
+    await app.ask("gone");
+    expect(app.argsOf("cancel_explain")).toEqual([{ pr: PR }]);
+    await runs[0].say(" More of the first.");
+    await runs[0].end("cancelled");
+    await runs[1].say("The second.");
+
+    expect(app.explain().text()).toContain("old line 4");
+    expect(app.explain().text()).toContain("The second.");
+    expect(app.explain().text()).not.toContain("first");
+    expect(buttonIn(app, "Cancel")).toBeDefined();
+  });
+
+  it("goes on when the ? of the line being asked about is clicked again", async () => {
+    const { agent, runs } = agentByHand();
+    const app = await mountApp({ agent });
+    await app.ask("new line");
+    await runs[0].say("Half");
+    await app.tab("findings").trigger("click");
+
+    await app.pick("new line");
+
+    expect(app.explain().isVisible()).toBe(true);
+    expect(document.activeElement).toBe(app.box().element);
+    expect(app.explain().text()).toContain("Half");
+    expect(app.argsOf("explain_hunk")).toHaveLength(1);
+    expect(app.argsOf("cancel_explain")).toEqual([]);
+  });
+
+  it("stops at Cancel, keeping what was said, and can ask again", async () => {
+    const { agent, runs } = agentByHand();
+    const app = await mountApp({ agent });
+    await app.ask("new line");
+    await runs[0].say("Half");
+
+    await buttonIn(app, "Cancel")!.trigger("click");
+    await flushPromises();
+
+    expect(app.argsOf("cancel_explain")).toEqual([{ pr: PR }]);
+    expect(app.explain().text()).toContain("Half");
+    expect(app.explain().text()).toContain("Cancelled");
+    await runs[0].end("cancelled");
+
+    await buttonIn(app, "Ask again")!.trigger("click");
+    await flushPromises();
+    await runs[1].say("Whole");
+    expect(app.explain().text()).toContain("Whole");
+    expect(app.explain().text()).not.toContain("Half");
+  });
+
+  it("says why it failed, after what was said, and retries", async () => {
+    const { agent, runs } = agentByHand();
+    const app = await mountApp({ agent });
+    await app.ask("new line", "Why this name?");
+    await runs[0].say("Half");
+
+    await runs[0].fail("The agent stopped: out of credits");
+
+    expect(app.explain().get("[role=alert]").text()).toContain("out of credits");
+    expect(app.explain().text()).toContain("Half");
+    await buttonIn(app, "Retry")!.trigger("click");
+    await flushPromises();
+    expect(app.argsOf("explain_hunk")).toEqual(Array(2).fill(expect.objectContaining({ request: expect.objectContaining({ question: "Why this name?" }) })));
+    expect(app.explain().find("[role=alert]").exists()).toBe(false);
+  });
+
+  it("is cancelled when the PR is left", async () => {
+    const { agent } = agentByHand();
+    const app = await mountApp({ agent });
+    await app.ask("new line");
+
+    await app.router.push("/inbox");
+    await flushPromises();
+
+    expect(app.argsOf("cancel_explain")).toEqual([{ pr: PR }]);
   });
 });

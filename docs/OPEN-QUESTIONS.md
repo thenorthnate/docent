@@ -62,7 +62,7 @@ The design was stress-tested in November 2026. `PLAN.md` holds the result. This 
 | MVP scope | Since-last-review moved into the MVP; poller and notifications stay in M5 |
 | Repos | Watched repos only; Bind or full Clone; diffs always from local git |
 | Worktrees | `refs/docent/*`, detached HEAD, removed on close, disk cap (default 10 GB) evicting the least recently opened, never the newest. Eviction keeps the PR's refs. The path isn't stored; the clone it came from is, so a rebound repo's worktrees can still be removed |
-| Explain | Hover `?` only; per hunk or symbol; one at a time per PR |
+| Explain | Hover `?` only; ~~per hunk or symbol~~ **changed** in #144 (see below): a question about the line, with its hunk or symbol sent along; one at a time per PR |
 | Finding continuity | Fingerprints, interdiff re-runs, wider cache key, line validation |
 | Auto-run limits | Open, non-draft, review requested or pinned; 1,500 lines or 50 files |
 | Why context | Docent looks up blamed PRs and puts them in the prompt; JSON output; no MCP server in the MVP |
@@ -364,6 +364,28 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | How the `?` is drawn | One button laid over the diff. A CodeMirror widget can't go on the unified view's deleted lines |
 | `?` where repo trust wouldn't help (a fork PR, or trust that can't be checked) | No dialog: the Explain tab shows the trust card, which says why |
 | Choosing a profile from Explain | Saves it as the repo's own, not its account's, so other repos don't change |
+
+### Added while building Explain (#144)
+
+| Topic | Decision |
+|---|---|
+| The lens file format | One `key: value` per line between `---` lines, then the prompt. Not YAML, so no parser to depend on; M3 can add one if lenses need lists. Unknown keys are skipped |
+| What a lens file holds | Instructions only. Docent adds the PR's text and the hunk after them, so a lens can't leave them unmarked |
+| Marking untrusted text | Each piece goes in a tag with a random key, new for every prompt, so PR text can't close it. This lowers the risk of prompt injection but can't rule it out; the read-only lockdown is what limits the harm |
+| Limits | 32 KB each for the description and the hunk, and the prompt says when one was cut. An answer over 256 KB stops the run with an error. The ACP library queues what an agent writes without a limit, so Docent reads events at once and caps the total, rather than making the agent wait |
+| Replacing a running Explain | The new one waits until the old agent has stopped, so two never run on a PR at once |
+| Leaving the PR, or opening it again | Stops its Explain. Its worktree may move to another commit, and until #145 the answer isn't kept |
+
+### Changed after trying Explain (#144)
+
+| Topic | Decision |
+|---|---|
+| What `?` does | Opens a question box instead of running the agent. A general explanation rarely answered the question the reader had |
+| An empty question | Explains the hunk, as before |
+| What the agent is told | The question, the clicked line and its number, the hunk, and the PR's title and description. From the keyboard, `?` moves between hunks, so there is no line |
+| Whose words the question is | The user's, so it isn't marked as untrusted. It's the only text the webview supplies; the core still reads the line and the hunk from the diff itself. Over 16 KB it's refused |
+| Sending | Enter sends and Shift+Enter starts a new line, as questions are short. Comments keep their own keys |
+| Picking another line | Cancels and drops the last answer, but keeps a question still being written |
 
 ### Added while assigning agent profiles (#137)
 

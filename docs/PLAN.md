@@ -12,7 +12,7 @@
 
 1. Review GitHub PRs from a desktop app without opening the browser (GitLab follows in 0.2).
 2. Know immediately what changed since **you** last reviewed a PR: new commits, comments, review state.
-3. Click the `?` on any line and get an explanation of *why* it is there and what it relates to, grounded in the **whole repository** (local clone), not just the diff.
+3. Click the `?` on any line and ask a question about it, or get an explanation of *why* it is there and what it relates to, grounded in the **whole repository** (local clone), not just the diff.
 4. Have a small team of agents (explain, bugs, style consistency, modernization/lint) do the legwork automatically in repos you trust. Add your own lenses, remove or pause the ones you don't want, and steer them with rules learned from your own review comments.
 5. Write comments and submit reviews from the app.
 6. Explore any branch or commit with the same line-level experience, even with no PR.
@@ -142,7 +142,7 @@ Apps launched from Finder don't inherit your shell's `PATH`, so Docent reads `PA
 - **Worktree**: a git worktree Docent creates under its own data dir, in detached HEAD at the PR's head SHA. Agents run with `cwd` set to it, so they see the full repo at the reviewed commit. Your working tree is untouched, though your clone's `.git` gains `refs/docent/*` refs and worktree metadata.
 - **Trust**: your local decision that a repo, branch or PR may be given to agents and linters (see 5.6).
 - **Agent profile**: how to launch an ACP agent (command, args, env), plus its MCP tool allowlist. Assigned per forge account, with optional per-repo overrides. If nothing matches, no agent runs and Docent asks you to choose. Managed in Settings → Agent profiles, which offers a ready-made profile for each supported agent on the login shell's `PATH` (`claude-agent-acp`, `kiro-cli`) and says how to install the others; Docent never installs an agent. Accounts and repos are given theirs in Settings → Accounts and Settings → Repositories. Deleting a profile clears it from whatever used it, after a warning that names them. A profile for any other agent can be saved, but can't run until that agent has a lockdown of its own. The command is a bare name or a full path, never a relative one, which a PR's worktree could supply. Environment values are stored unencrypted, and the form says so. **Test launch** starts a supported agent in a new empty folder, shows its name and version or what went wrong, and stops it.
-- **Lens**: a reusable review job: a prompt template, an expected output schema, and when it runs. Lenses are markdown files with frontmatter. They come from the **global library** (defaults and your own) or are **repo-only** (see 5.12).
+- **Lens**: a reusable review job: a prompt template, an expected output schema, and when it runs. Lenses are markdown files with frontmatter (`key: value` lines between `---` lines). They come from the **global library** (defaults and your own) or are **repo-only** (see 5.12).
 - **Lens set**: which lenses are on for a repo, with per-PR overrides.
 - **Steering rule**: a short, general instruction attached to one lens (or to **General**, which applies to all review lenses), usually drawn from one of your review comments (see 5.13).
 - **Verify worktree**: a second, disposable Docent-owned worktree per PR where agents may build, test and write files (see 5.15).
@@ -258,7 +258,7 @@ All lenses run through agent sessions with `cwd` set to the PR's worktree, so th
 
 | Lens | Trigger | Input Docent provides | Output |
 |---|---|---|---|
-| **Explain** | The `?` on a line, plus a PR summary on open | PR title/body, the hunk, blame and log, the PR that introduced the code, Jira keys, related-change hints | Markdown: *what* it does, *why* it's there, **related changes** as clickable links, callers/impact |
+| **Explain** | The `?` on a line, plus a PR summary on open | Your question and the line it's about, PR title/body, the hunk, blame and log, the PR that introduced the code, Jira keys, related-change hints | Markdown: the answer to your question, or with none, *what* it does, *why* it's there, **related changes** as clickable links, callers/impact |
 | **Bugs** | Auto-run rules below | Full diff + PR context | JSON findings: correctness, edge cases, security, concurrency, error handling |
 | **Style** | Auto-run rules | Diff + repo conventions (`CONTRIBUTING.md`, `AGENTS.md`, `CLAUDE.md`, `.editorconfig`) | JSON findings citing the in-repo example |
 | **Modernize & lint** | Auto-run rules | Diff + detected language/framework versions + linter output, when available | JSON findings: newer idioms, deprecated APIs, linter violations, each with a suggested replacement |
@@ -267,7 +267,7 @@ All lenses run through agent sessions with `cwd` set to the PR's worktree, so th
 
 Each review lens also receives its steering rules and the General rules (see 5.13). Moved, unchanged lines are left out of lens prompts (see 5.14).
 
-**Explain behaviour**: a `?` appears at the far right of the hovered line, and clicking it triggers Explain. If the PR isn't trusted, or its repo has no agent profile, it asks for that first. Explain runs per **hunk or enclosing symbol**, and line-specific questions are answered from that cached result. One Explain runs at a time per PR, and clicking elsewhere cancels the older request.
+**Explain behaviour**: a `?` appears at the far right of the hovered line, and clicking it opens the Explain tab with a box for your question. If the PR isn't trusted, or its repo has no agent profile, it asks for that first. Docent sends the question with the line you clicked, its **hunk or enclosing symbol**, and the PR's text, so "why is this called X?" is enough. With the box left empty, the agent explains the hunk. Each question stands alone; follow-ups that build on an answer are Chat's job. One Explain runs at a time per PR, and clicking another line cancels the older request.
 
 **"Why" context**: agents have no forge access, so Docent looks up the PR behind each blamed commit (with its linked issues) and includes it in the prompt, cached.
 

@@ -73,6 +73,9 @@ export type MoveEnd = { path: string; start: number; lines: number };
 /** A block moved within or between a PR's files, as `moved_blocks` reports it. */
 export type MovedBlock = { old: MoveEnd; new: MoveEnd; kind: "exact" | "with_changes" };
 
+/** A line of a file on one side of the diff, counted from 1. */
+export type LineAt = { side: MoveSide; line: number };
+
 /** The side of the diff one end of a moved block is on: where it left, or where it arrived. */
 export type MoveSide = "old" | "new";
 
