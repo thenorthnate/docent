@@ -8,14 +8,14 @@ use std::time::Duration;
 use docent_agents::{AgentBackend, CancellationToken, Lens, RunEnd, RunEvent};
 use docent_forge::Forge;
 use docent_git::{DiffOptions, FileDiff, Hunk};
-use docent_store::Store;
+use docent_store::{AnswerScope, ExplainAnswer, LineChange, ProfileId, RepoId, Store};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::time::{MissedTickBehavior, interval};
 
 use crate::agent_run::{RunRequest, run_agent};
 use crate::changed_files::{FileBlobs, PullRange};
 use crate::command_error::CommandError;
-use crate::explain_prompt::{LineAt, Subject, explain_prompt, hunk_text, line_text};
+use crate::explain_prompt::{LineAt, Side, Subject, explain_prompt, hunk_text, line_text};
 use crate::pull_profile::pull_profile;
 use crate::review;
 use crate::viewed::PullRef;
@@ -60,7 +60,91 @@ pub async fn kept_answers(
     store: &Store,
     range: &PullRange,
 ) -> Result<Vec<KeptAnswer>, CommandError> {
-    todo!()
+    let used = pull_profile(store, &range.pr()).await?;
+    let Some(profile) = used.profile_id else {
+        return Ok(Vec::new());
+    };
+    let lens = Lens::explain()?;
+    let kept = store
+        .answers(&scope(range, used.repo_id, profile, &lens))
+        .await?;
+    Ok(kept.into_iter().map(KeptAnswer::from).collect())
+}
+
+/// What an answer about `range` counts as current for.
+fn scope<'a>(
+    range: &'a PullRange,
+    repo: RepoId,
+    profile: ProfileId,
+    lens: &'a Lens,
+) -> AnswerScope<'a> {
+    AnswerScope {
+        repo,
+        number: range.number,
+        base_sha: &range.base_sha,
+        head_sha: &range.head_sha,
+        profile,
+        prompt: &lens.prompt,
+    }
+}
+
+impl From<ExplainAnswer> for KeptAnswer {
+    fn from(kept: ExplainAnswer) -> Self {
+        let LineChange {
+            old_start,
+            old_lines,
+            new_start,
+            new_lines,
+        } = kept.hunk;
+        let line = kept.line.map(|(side, line)| {
+            let side = match side {
+                docent_store::Side::Left => Side::Old,
+                docent_store::Side::Right => Side::New,
+            };
+            LineAt { side, line }
+        });
+        Self {
+            path: kept.path,
+            hunk: Hunk {
+                old_start,
+                old_lines,
+                new_start,
+                new_lines,
+            },
+            line,
+            question: kept.question,
+            answer: kept.answer,
+        }
+    }
+}
+
+/// `answer` to `request`, for the store.
+fn to_keep(request: &ExplainRequest, answer: String) -> ExplainAnswer {
+    let Hunk {
+        old_start,
+        old_lines,
+        new_start,
+        new_lines,
+    } = request.hunk;
+    let line = request.line.map(|LineAt { side, line }| {
+        let side = match side {
+            Side::Old => docent_store::Side::Left,
+            Side::New => docent_store::Side::Right,
+        };
+        (side, line)
+    });
+    ExplainAnswer {
+        path: request.path.clone(),
+        hunk: LineChange {
+            old_start,
+            old_lines,
+            new_start,
+            new_lines,
+        },
+        line,
+        question: request.question.trim().to_string(),
+        answer,
+    }
 }
 
 /// Each PR's latest Explain, running or not.
@@ -113,7 +197,8 @@ fn key(pr: &PullRef) -> (String, u64) {
 }
 
 /// Asks the PR's agent about `request`'s hunk, and gives `on_text` the answer
-/// a piece at a time. Waits for the PR's last Explain to stop first.
+/// a piece at a time. Waits for the PR's last Explain to stop first. A
+/// finished answer is kept for [`kept_answers`].
 pub async fn explain(
     forge: &impl Forge,
     worktrees: &Worktrees,
@@ -127,7 +212,8 @@ pub async fn explain(
     if cancel.is_cancelled() {
         return Ok(RunEnd::Cancelled);
     }
-    let run = prepare(forge, worktrees, request).await?;
+    let lens = Lens::explain()?;
+    let (repo, run) = prepare(forge, worktrees, request, &lens).await?;
     let (tx, rx) = unbounded_channel();
     let (ended, answer) = tokio::join!(
         run_agent(forge, worktrees, backend, &run, tx, cancel.clone()),
@@ -150,18 +236,29 @@ pub async fn explain(
         (RunEnd::Finished, Answer::Blank) => {
             failed("no_answer", "The agent finished without an answer.")
         }
+        (RunEnd::Finished, Answer::Text(answer)) => {
+            let scope = scope(&request.range, repo, run.profile, &lens);
+            let answer = to_keep(request, answer);
+            let kept = worktrees.store.keep_answer(&scope, &answer).await;
+            // The user has the answer all the same.
+            if let Err(err) = kept {
+                eprintln!("Could not keep an Explain answer: {err}");
+            }
+            Ok(RunEnd::Finished)
+        }
         (ended, _) => Ok(ended),
     }
 }
 
-/// The run that asks about `request`'s hunk. The webview names the hunk and
+/// The run that asks about `request`'s hunk, and the repo it's in. The webview names the hunk and
 /// passes on the user's question; everything else the agent is told is read
 /// here.
 async fn prepare(
     forge: &impl Forge,
     worktrees: &Worktrees,
     request: &ExplainRequest,
-) -> Result<RunRequest, CommandError> {
+    lens: &Lens,
+) -> Result<(RepoId, RunRequest), CommandError> {
     let ExplainRequest {
         range,
         path,
@@ -178,8 +275,8 @@ async fn prepare(
     }
     let (host, owner, repo) = (&*range.host, &*range.owner, &*range.repo);
     let pr = range.pr();
-    let profile = pull_profile(&worktrees.store, &pr).await?.profile_id;
-    let profile = profile.ok_or_else(|| CommandError {
+    let used = pull_profile(&worktrees.store, &pr).await?;
+    let profile = used.profile_id.ok_or_else(|| CommandError {
         kind: "no_profile",
         message: format!(
             "{owner}/{repo} has no agent profile. Choose one in Settings → Repositories."
@@ -219,18 +316,20 @@ async fn prepare(
         line: line.as_ref().map(|(at, text)| (*at, text.as_str())),
         question: question.trim(),
     };
-    let prompt = explain_prompt(&Lens::explain()?, &subject);
-    Ok(RunRequest {
+    let prompt = explain_prompt(lens, &subject);
+    let run = RunRequest {
         pr,
         profile,
         prompt,
-    })
+    };
+    Ok((used.repo_id, run))
 }
 
 /// What an agent's answer came to.
 enum Answer {
     Blank,
-    Text,
+    /// All of it.
+    Text(String),
     TooLong,
 }
 
@@ -242,8 +341,7 @@ async fn stream(
     on_text: impl Fn(String),
     cancel: &CancellationToken,
 ) -> Answer {
-    let mut answer = Answer::Blank;
-    let mut length = 0;
+    let mut answer = String::new();
     let mut batch = String::new();
     let mut send = interval(BATCH_EVERY);
     send.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -251,14 +349,11 @@ async fn stream(
         tokio::select! {
             event = events.recv() => match event {
                 Some(RunEvent::Text { text }) => {
-                    length += text.len();
-                    if length > MAX_ANSWER_BYTES {
+                    if answer.len() + text.len() > MAX_ANSWER_BYTES {
                         cancel.cancel();
                         return Answer::TooLong;
                     }
-                    if !text.trim().is_empty() {
-                        answer = Answer::Text;
-                    }
+                    answer.push_str(&text);
                     batch.push_str(&text);
                 }
                 Some(RunEvent::Permission { .. }) => {}
@@ -270,13 +365,15 @@ async fn stream(
     if !batch.is_empty() {
         on_text(batch);
     }
-    answer
+    if answer.trim().is_empty() {
+        return Answer::Blank;
+    }
+    Answer::Text(answer)
 }
 
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::explain_prompt::Side;
     use crate::pr_fixture::Fixture;
     use crate::worktrees::{Busy, InUse};
     use docent_agents::{AcpBackend, RunningAgents, profiles};

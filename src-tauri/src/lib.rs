@@ -522,7 +522,8 @@ async fn pull_profile(
 }
 
 /// Asks the PR's agent a question about one hunk, and streams the answer to `on_text`.
-/// Trusted PRs only. Replaces the PR's last Explain.
+/// Trusted PRs only. Replaces the PR's last Explain, and keeps
+/// a finished answer.
 #[tauri::command]
 async fn explain_hunk(
     request: explain::ExplainRequest,
@@ -541,6 +542,16 @@ async fn explain_hunk(
         let _ = on_text.send(text);
     })
     .await
+}
+
+/// The Explain answers kept for the commits `range` compares. Starts no
+/// agent.
+#[tauri::command]
+async fn kept_answers(
+    range: changed_files::PullRange,
+    store: State<'_, Store>,
+) -> Result<Vec<explain::KeptAnswer>, CommandError> {
+    explain::kept_answers(&store, &range).await
 }
 
 /// Stops the PR's Explain, if one is running.
@@ -794,6 +805,7 @@ pub fn run() {
             edit_draft,
             explain_hunk,
             file_diff,
+            kept_answers,
             list_account_profiles,
             list_accounts,
             list_agent_profiles,

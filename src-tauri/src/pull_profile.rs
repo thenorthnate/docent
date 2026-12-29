@@ -10,7 +10,7 @@ use crate::viewed::PullRef;
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
 pub struct PullProfile {
     /// The PR's repo, to choose a profile for.
-    repo_id: RepoId,
+    pub(crate) repo_id: RepoId,
     /// The repo's own profile, or its account's. `None` until one is chosen.
     pub(crate) profile_id: Option<ProfileId>,
 }
