@@ -114,7 +114,7 @@ export const jumpLine: Extension = [
     },
     provide: (field) => EditorView.decorations.from(field),
   }),
-  EditorView.theme({ ".cm-jump-line, .cm-jump-header": { boxShadow: "inset 3px 0 0 var(--primary)" } }),
+  EditorView.theme({ ".cm-jump-line, .cm-jump-widget": { boxShadow: "inset 3px 0 0 var(--primary)" } }),
 ];
 
 /** The most frames a landing is followed for. */
@@ -125,7 +125,7 @@ const MAX_FRAMES = 30;
  * and scrolls it into the middle, clearing any mark on the other side.
  */
 export function landOnLine(view: EditorView, line: number, sides: readonly EditorView[]) {
-  markHeader(null);
+  markWidget(null);
   for (const side of sides) if (side !== view) side.dispatch({ effects: landOn.of(null) });
   if (!hasLine(view.state.doc.lines, line)) return;
   const at = view.state.doc.line(line).from;
@@ -134,26 +134,28 @@ export function landOnLine(view: EditorView, line: number, sides: readonly Edito
   scrollUntilSettled(view, at, MAX_FRAMES);
 }
 
-/** The header the last jump landed on. */
-let markedHeader: HTMLElement | undefined;
+/** The widget the last jump landed on. */
+let markedWidget: HTMLElement | undefined;
 
-/** Marks the header above `end`, if one is drawn, in place of the last one marked. */
-function markHeader(end: MoveEnd | null): HTMLElement | undefined {
-  markedHeader?.classList.remove("cm-jump-header");
-  markedHeader = end ? widgetElement(end) : undefined;
-  markedHeader?.classList.add("cm-jump-header");
-  return markedHeader;
+/** Marks the widget of `shows`, if one is drawn, in place of the last one marked. */
+function markWidget(shows: object | null): HTMLElement | undefined {
+  markedWidget?.classList.remove("cm-jump-widget");
+  markedWidget = shows ? widgetElement(shows) : undefined;
+  markedWidget?.classList.add("cm-jump-widget");
+  return markedWidget;
 }
 
 /**
- * Marks the header above `end` in `view`, drawn at position `at`, and
+ * Marks the widget of `shows`, such as a move's header or a comment, drawn at
+ * position `at` of `view`, one of the split view's `sides`. Unfolds it and
  * scrolls it into the middle. CodeMirror draws only what's near the screen,
- * so the header may only be there once `at` is.
+ * so the widget may only be there once `at` is.
  */
-export function landOnHeader(view: EditorView, end: MoveEnd, at: number) {
-  view.dispatch({ effects: landOn.of(null) });
-  markHeader(end);
-  scrollUntilSettled(view, at, MAX_FRAMES, undefined, () => markHeader(end)?.scrollIntoView({ block: "center" }));
+export function landOnWidget(view: EditorView, shows: object, at: number, sides: readonly EditorView[]) {
+  for (const side of sides) side.dispatch({ effects: landOn.of(null) });
+  markWidget(shows);
+  unfoldAt(view, at, sides);
+  scrollUntilSettled(view, at, MAX_FRAMES, undefined, () => markWidget(shows)?.scrollIntoView({ block: "center" }));
 }
 
 /**

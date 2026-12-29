@@ -259,14 +259,17 @@ const STILL_FRAMES = 3;
  * first line in view staying where it is on the screen. The page scrolls
  * rather than the editor, so CodeMirror doesn't correct for it. Lines are
  * measured over the next few frames as they're drawn, so it's corrected
- * until they settle.
+ * until they settle, and then `settled` is called.
  */
-export function keepPlace(views: readonly EditorView[], change: () => void) {
+export function keepPlace(views: readonly EditorView[], change: () => void, settled?: () => void) {
   const scroller = views.length ? scrollerOf(views[0].dom) : null;
-  if (!scroller) return change();
-  const page = scroller.getBoundingClientRect();
-  const line = lineAtTop(views, page);
-  if (!line) return change();
+  const page = scroller?.getBoundingClientRect();
+  const line = page && lineAtTop(views, page);
+  if (!scroller || !page || !line) {
+    change();
+    settled?.();
+    return;
+  }
   const { view, element } = line;
   const at = view.posAtDOM(element);
   const wanted = Math.max(line.top, page.top);
@@ -284,7 +287,7 @@ export function keepPlace(views: readonly EditorView[], change: () => void) {
   views.forEach(measureNow);
   putBack();
   const follow = (frames: number, still: number) => {
-    if (frames === 0 || still === STILL_FRAMES) return;
+    if (frames === 0 || still === STILL_FRAMES) return settled?.();
     requestAnimationFrame(() => {
       if (view.dom.isConnected) follow(frames - 1, putBack() ? 0 : still + 1);
     });

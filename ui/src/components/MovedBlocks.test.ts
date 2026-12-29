@@ -481,7 +481,7 @@ describe("moved blocks in unified view", () => {
     const landed = () =>
       app
         .viewer()
-        .findAll(".cm-jump-line, .cm-jump-header")
+        .findAll(".cm-jump-line, .cm-jump-widget")
         .map((row) => row.find("[data-testid=move-jump]").exists() ? row.get("[data-testid=move-jump]").text() : row.text());
     return { ...app, rows, arrows, landed };
   }

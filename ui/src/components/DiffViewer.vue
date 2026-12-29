@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, getCurrentInstance, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from "vue";
+import { computed, getCurrentInstance, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { storeToRefs } from "pinia";
 import { invoke } from "@tauri-apps/api/core";
 import { EditorState, type Extension } from "@codemirror/state";
@@ -8,25 +8,26 @@ import ExplainOverlay from "@/components/ExplainOverlay.vue";
 import ReviewThreadCard from "@/components/ReviewThreadCard.vue";
 import { Button } from "@/components/ui/button";
 import { lineCommentRefusal } from "@/lib/commentable";
+import { commentBlocks, commentWidgets, type DiffComment, draftComment, newComment } from "@/lib/commentWidgets";
 import { linesOf } from "@/lib/suggestion";
 import { draftMarkers, sideMarkers, unifiedMarkers } from "@/lib/draftGutter";
-import { gitDiffView, gitSplitView } from "@/lib/gitChunks";
+import { gitDiffView, gitSplitView, unfoldAt } from "@/lib/gitChunks";
 import { type DiffHighlighting, diffHighlighting, PLAIN } from "@/lib/highlight";
 import { type AnchoredBox, anchored, explainBoxes, explainWidgets } from "@/lib/explainWidgets";
 import { messageOf } from "@/lib/ipc";
-import { jumpLine, landOnLine, type MoveActions, movedBlocks, moveHeaders } from "@/lib/moveHeaders";
+import { jumpLine, landOnLine, landOnWidget, type MoveActions, movedBlocks, moveHeaders } from "@/lib/moveHeaders";
 import { drawnOld, landUnified, movedAway } from "@/lib/movedAway";
-import { hasLine, placeOnSide, placeUnified, sideText, threadWidgets } from "@/lib/threadWidgets";
+import { hasLine, type Placed, placeOnSide, placeUnified, sideText, threadWidgets } from "@/lib/threadWidgets";
 import { widgetElement } from "@/lib/vueWidget";
 import { keepPlace, lineWrapping, wrapSplit, wrapUnified } from "@/lib/wrapLines";
-import type { ChangedFile, CommentSide, Draft, FileDiff, MovedBlock, MoveSide } from "@/lib/review";
+import type { ChangedFile, CommentSide, DiffSide, Draft, FileDiff, MovedBlock, MoveSide } from "@/lib/review";
 import { type DiffLayout, useDiffViewStore } from "@/stores/diffView";
 import { useExplainStore } from "@/stores/explain";
-import { useReviewStore } from "@/stores/review";
+import { type CommentTarget, useReviewStore } from "@/stores/review";
 
 const review = useReviewStore();
 const explain = useExplainStore();
-const { range, currentFile, movesError, collapsedEnds, askedLines, jump, threads, drafts } = storeToRefs(review);
+const { range, currentFile, movesError, collapsedEnds, askedLines, commentedLines, jump, threads, threadsError, drafts, target } = storeToRefs(review);
 /** What the boxes under lines need to use the app's stores and router. */
 const { appContext } = getCurrentInstance()!;
 const view = useDiffViewStore();
@@ -46,23 +47,25 @@ const diff = shallowRef<FileDiff | null>(null);
 /** The shown file's threads: on the whole file, and under their lines. */
 const shownThreads = computed(() => (currentFile.value ? review.threadsIn(currentFile.value) : { onFile: [], inline: [] }));
 
-/**
- * Line threads that can't go under their line, so they're listed at the top
- * with it: the file's diff isn't shown as text, or the line isn't in it.
- */
-const unplaced = computed(() => {
-  const { inline } = shownThreads.value;
-  const file = currentFile.value;
-  if (file && isSubmodule(file)) return inline;
+/** How many lines each side shows, none unless the diff is shown as text; `null` while that isn't known. */
+const shownLines = computed(() => {
   const shown = diff.value;
-  if (!shown) return [];
-  if (shown.kind !== "text") return inline;
-  const lines = { left: sideText(shown.old).lines, right: sideText(shown.new).lines };
-  return inline.filter((thread) => !hasLine(lines[thread.side], thread.line ?? 0));
+  if (shown?.kind === "text") return { left: sideText(shown.old).lines, right: sideText(shown.new).lines };
+  return shown || error.value || (currentFile.value && isSubmodule(currentFile.value)) ? { left: 0, right: 0 } : null;
 });
+
+/** Whether the shown diff has, or lacks, the line that something goes under. Neither, while it loads. */
+function isLine(shown: boolean, { side, line }: { side: DiffSide; line: number | null }): boolean {
+  return shownLines.value !== null && hasLine(shownLines.value[side], line ?? 0) === shown;
+}
+
+/** Line threads that can't go under their line, so they're listed at the top with it. */
+const unplaced = computed(() => shownThreads.value.inline.filter((thread) => isLine(false, thread)));
 /** The shown diff's highlighting, set with it. */
 const highlighting = shallowRef<DiffHighlighting>(PLAIN);
 const error = ref<string | null>(null);
+/** Holds a card for each of `topComments`. */
+const top = useTemplateRef<HTMLElement>("top");
 const host = useTemplateRef<HTMLElement>("host");
 /** The unified view's editor, or the split view's pair. */
 let editor: { destroy(): void } | null = null;
@@ -73,10 +76,10 @@ type FileMoves = { old: readonly MovedBlock[]; new: readonly MovedBlock[] };
 
 /**
  * Each editor showing the diff, how its draft markers, moved blocks and
- * Explain boxes are drawn and its lines wrapped, and in the split view the
- * side it shows.
+ * Explain boxes are drawn and its lines wrapped, where its comments go, and
+ * in the split view the side it shows.
  */
-let shownViews: { view: EditorView; markers: (drafts: readonly Draft[]) => Extension; moves: (moves: FileMoves) => Extension; boxes: (boxes: readonly AnchoredBox[]) => Extension; wrap: Extension; side?: MoveSide }[] = [];
+let shownViews: { view: EditorView; place: (comments: readonly DiffComment[]) => Placed<DiffComment>[]; markers: (drafts: readonly Draft[]) => Extension; moves: (moves: FileMoves) => Extension; boxes: (boxes: readonly AnchoredBox[]) => Extension; wrap: Extension; side?: MoveSide }[] = [];
 
 const fileMoves = computed((): FileMoves => (currentFile.value ? review.movesIn(currentFile.value) : { old: [], new: [] }));
 
@@ -100,6 +103,16 @@ const moveActions: MoveActions = {
 
 /** The shown file's pending comments. */
 const fileDrafts = computed(() => (drafts.value ?? []).filter((draft) => draft.path === currentFile.value?.path));
+
+/** The shown file's pending comments that have a place in it, then the box for a new one. */
+const fileComments = computed(() => {
+  const at = target.value;
+  const pending = fileDrafts.value.filter(review.isInDiff).map(draftComment);
+  return at && at.path === currentFile.value?.path ? [...pending, newComment(at)] : pending;
+});
+/** Those at the top: on the file, or on a line that isn't shown. */
+const topComments = computed(() => fileComments.value.filter((comment) => comment.line === null || isLine(false, comment)));
+const inlineComments = computed(() => fileComments.value.filter((comment) => comment.line !== null && isLine(true, comment)));
 
 /** The shown file's Explain boxes. */
 const fileBoxes = computed(() => explain.boxes.filter((box) => box.path === currentFile.value?.path).map(anchored));
@@ -148,10 +161,13 @@ watch(
     const inline = shownThreads.value.inline;
     const oldText = sideText(shown.old);
     const newText = sideText(shown.new);
+    const comments = (place: (all: readonly DiffComment[]) => Placed<DiffComment>[]) => commentBlocks.of(commentWidgets(place(inlineComments.value), appContext));
     if (shape === "split") {
       const onSide = (side: string) => inline.filter((thread) => thread.side === side);
       const oldBoxes = (all: readonly AnchoredBox[]) => explainWidgets(placeOnSide(all.filter(({ side }) => side === "left"), oldText), appContext);
       const newBoxes = (all: readonly AnchoredBox[]) => explainWidgets(placeOnSide(all.filter(({ side }) => side === "right"), newText), appContext);
+      const oldPlace = (all: readonly DiffComment[]) => placeOnSide(all.filter(({ side }) => side === "left"), oldText);
+      const newPlace = (all: readonly DiffComment[]) => placeOnSide(all.filter(({ side }) => side === "right"), newText);
       const oldMarkers = (all: readonly Draft[]) => sideMarkers(all, "LEFT", oldText);
       const newMarkers = (all: readonly Draft[]) => sideMarkers(all, "RIGHT", newText);
       const oldMoves = (moves: FileMoves) => moveHeaders(moves.old, "old", oldText, shown.hunks, moveActions);
@@ -162,41 +178,92 @@ watch(
         new: shown.new,
         hunks: shown.hunks,
         extensions: [basics, jumpLine, wrapped(wrap)],
-        oldExtensions: [threadWidgets(placeOnSide(onSide("left"), oldText), review.replyToThread), draftMarkers.of(oldMarkers(fileDrafts.value)), movedBlocks.of(oldMoves(fileMoves.value)), explainBoxes.of(oldBoxes(fileBoxes.value))],
-        newExtensions: [threadWidgets(placeOnSide(onSide("right"), newText), review.replyToThread), draftMarkers.of(newMarkers(fileDrafts.value)), movedBlocks.of(newMoves(fileMoves.value)), explainBoxes.of(newBoxes(fileBoxes.value))],
+        oldExtensions: [threadWidgets(placeOnSide(onSide("left"), oldText), review.replyToThread), comments(oldPlace), draftMarkers.of(oldMarkers(fileDrafts.value)), movedBlocks.of(oldMoves(fileMoves.value)), explainBoxes.of(oldBoxes(fileBoxes.value))],
+        newExtensions: [threadWidgets(placeOnSide(onSide("right"), newText), review.replyToThread), comments(newPlace), draftMarkers.of(newMarkers(fileDrafts.value)), movedBlocks.of(newMoves(fileMoves.value)), explainBoxes.of(newBoxes(fileBoxes.value))],
         parent,
         collapse,
       });
       editor = split;
       shownViews = [
-        { view: split.a, markers: oldMarkers, moves: oldMoves, boxes: oldBoxes, wrap, side: "old" },
-        { view: split.b, markers: newMarkers, moves: newMoves, boxes: newBoxes, wrap, side: "new" },
+        { view: split.a, place: oldPlace, markers: oldMarkers, moves: oldMoves, boxes: oldBoxes, wrap, side: "old" },
+        { view: split.b, place: newPlace, markers: newMarkers, moves: newMoves, boxes: newBoxes, wrap, side: "new" },
       ];
+      unfoldUnsaved();
       goToJump();
       return;
     }
     const threadsShown = threadWidgets(placeUnified(inline, oldText, newText, shown.hunks), review.replyToThread);
     const boxes = (all: readonly AnchoredBox[]) => explainWidgets(placeUnified(all, oldText, newText, shown.hunks), appContext);
+    const place = (all: readonly DiffComment[]) => placeUnified(all, oldText, newText, shown.hunks);
     const markers = (all: readonly Draft[]) => unifiedMarkers(all, newText, shown.hunks);
     // A header where a block arrived goes after any deleted lines and threads at the same place.
     const moves = (all: FileMoves) => [moveHeaders(all.new, "new", newText, shown.hunks, moveActions, -0.25), movedAway(all.old, oldText, newText, shown.hunks, moveActions)];
     const drawn = drawnOld(fileMoves.value.old, oldText, shown.hunks);
-    const extensions = [basics, jumpLine, wrapped(wrapUnified), gitDiffView(shown.old, shown.hunks, { collapse, drawn }), threadsShown, draftMarkers.of(markers(fileDrafts.value)), movedBlocks.of(moves(fileMoves.value)), explainBoxes.of(boxes(fileBoxes.value))];
+    const extensions = [basics, jumpLine, wrapped(wrapUnified), gitDiffView(shown.old, shown.hunks, { collapse, drawn }), threadsShown, comments(place), draftMarkers.of(markers(fileDrafts.value)), movedBlocks.of(moves(fileMoves.value)), explainBoxes.of(boxes(fileBoxes.value))];
     const unified = new EditorView({ parent, state: EditorState.create({ doc: shown.new, extensions }) });
     editor = unified;
-    shownViews = [{ view: unified, markers, moves, boxes, wrap: wrapUnified }];
+    shownViews = [{ view: unified, place, markers, moves, boxes, wrap: wrapUnified }];
+    unfoldUnsaved();
     goToJump();
   },
   { flush: "post" },
 );
 
-// Saving or dropping a draft moves the markers without remaking the editor, which would lose its scroll.
-watch(fileDrafts, (shownDrafts) => {
-  for (const { view, markers } of shownViews) view.dispatch({ effects: draftMarkers.reconfigure(markers(shownDrafts)) });
+/** The comment at the top that `is` finds. */
+function topElement(is: (comment: DiffComment) => boolean): Element | undefined {
+  return top.value?.children[topComments.value.findIndex(is)];
+}
+
+/** The box last scrolled to. */
+let revealed: CommentTarget | null = null;
+
+/** Scrolls to the comment box if it was just opened or moved, and only as far as shows it. */
+function revealBox() {
+  const at = target.value;
+  if (at === revealed) return;
+  revealed = at;
+  if (!at) return;
+  const box = topElement(({ shows }) => shows === at) ?? widgetElement(at);
+  if (box) return box.scrollIntoView({ block: "nearest" });
+  // A range's last line can be too far from the line just clicked to be drawn.
+  const found = placed(({ shows }) => shows === at);
+  if (found) landOnWidget(found.view, at, found.at, shownViews.map(({ view }) => view));
+}
+
+// Opening the box, or saving or dropping a draft, changes the diff without remaking the editor, which would lose its scroll.
+watch(inlineComments, (shown) => {
+  const change = () => {
+    for (const { view, place, markers } of shownViews) {
+      view.dispatch({ effects: [commentBlocks.reconfigure(commentWidgets(place(shown), appContext)), draftMarkers.reconfigure(markers(fileDrafts.value))] });
+    }
+  };
+  keepPlace(shownViews.map(({ view }) => view), change, revealBox);
 });
+// A box at the top isn't in the editor.
+watch(topComments, revealBox, { flush: "post" });
+onMounted(revealBox);
+
+/** The inline comment that `is` finds, by the editor it's in and its place there. */
+function placed(is: (comment: DiffComment) => boolean) {
+  for (const { view, place } of shownViews) {
+    const [found] = place(inlineComments.value.filter(is));
+    if (found) return { view, at: found.at, shows: found.item.shows };
+  }
+  return null;
+}
+
+/** A new editor folds the unchanged lines again, which mustn't hide text being written. */
+function unfoldUnsaved() {
+  const views = shownViews.map(({ view }) => view);
+  for (const { shows } of inlineComments.value) {
+    if (shows !== target.value && !("id" in shows && review.edits.has(shows.id))) continue;
+    const found = placed((comment) => comment.shows === shows);
+    if (found) unfoldAt(found.view, found.at, views);
+  }
+}
 
 // Moves found after the diff is shown add their headers to it, and collapsing one hides its lines, also without remaking the editor.
-watch([fileMoves, collapsedEnds, askedLines], ([shownMoves]) => {
+watch([fileMoves, collapsedEnds, askedLines, commentedLines], ([shownMoves]) => {
   for (const { view, moves } of shownViews) view.dispatch({ effects: movedBlocks.reconfigure(moves(shownMoves)) });
 });
 
@@ -212,13 +279,24 @@ watch(wrapLines, (on) => {
   });
 });
 
-/** Goes to the end of a move that was asked for, if its file is the one shown. Otherwise the editor made for that file does. */
+/** Goes to the pending comment or the end of a move that was asked for, if its file is the one shown. Otherwise the editor made for that file does. */
 function goToJump() {
   const to = jump.value;
   const shown = diff.value;
-  if (!to || shown?.kind !== "text" || to.file !== currentFile.value) return;
+  if (!to || to.file !== currentFile.value) return;
+  const isWanted = ({ shows }: DiffComment) => "draft" in to && "id" in shows && shows.id === to.draft;
+  const card = topElement(isWanted);
+  if (card) {
+    card.scrollIntoView({ block: "nearest" });
+    return review.jumpDone();
+  }
+  if (shown?.kind !== "text") return;
   const [only] = shownViews;
-  if (shownViews.length === 1) {
+  if ("draft" in to) {
+    const found = placed(isWanted);
+    if (!found) return;
+    landOnWidget(found.view, found.shows, found.at, shownViews.map(({ view }) => view));
+  } else if (shownViews.length === 1) {
     landUnified(only.view, to.side, to.line, fileMoves.value.old, sideText(shown.old), shown.hunks);
   } else {
     const landing = shownViews.find(({ side }) => side === to.side);
@@ -226,10 +304,11 @@ function goToJump() {
     landOnLine(landing.view, to.line, shownViews.map(({ view }) => view));
   }
   // The threads remake the editor when they arrive, and the new one has to land again.
-  if (threads.value) review.jumpDone();
+  if (threads.value || threadsError.value) review.jumpDone();
 }
 // After the editor's own watcher, so a jump to another file doesn't land in the old one's editor.
-watch(jump, goToJump, { flush: "post" });
+watch([jump, topComments], goToJump, { flush: "post" });
+onMounted(goToJump);
 
 onBeforeUnmount(() => editor?.destroy());
 
@@ -389,6 +468,20 @@ function isSubmodule(file: ChangedFile): boolean {
         :thread="thread"
         :reply="review.replyToThread"
         with-line
+      />
+    </div>
+    <div
+      v-if="topComments.length"
+      ref="top"
+      data-testid="file-comments"
+      class="mb-2 max-w-3xl space-y-2"
+    >
+      <component
+        :is="comment.component"
+        v-for="comment in topComments"
+        :key="'id' in comment.shows ? comment.shows.id : 'new'"
+        v-bind="comment.props"
+        class="scroll-my-4"
       />
     </div>
     <p

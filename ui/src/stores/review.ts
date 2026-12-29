@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { computed, ref, shallowRef } from "vue";
+import { computed, reactive, ref, shallowRef } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { kindOf, messageOf } from "@/lib/ipc";
 import { fileTreeRows } from "@/lib/fileTree";
@@ -30,6 +30,46 @@ export type CommentTarget = {
   refusal: LineCommentRefusal | null;
   suggestionLines: string | null;
 };
+
+/** The text of a comment box or an edit. It's kept here, as the diff's editor is remade often and its boxes with it. */
+export type CommentText = {
+  body: string;
+  saving: boolean;
+  /** Why it couldn't be saved. */
+  error: string | null;
+  /** Its field is to get the keyboard once it's there, with this selected. It's only taken from another field when `asked` for. */
+  focus: { from: number; to: number; asked: boolean } | null;
+};
+
+/** The comment being written. */
+export type NewComment = CommentText & {
+  /** The box shows its rendered Markdown instead of the text. */
+  previewing: boolean;
+  /** Where the last suggestion block was inserted, which it would replace once posted. */
+  suggestedAt: string | null;
+};
+
+function textToWrite(body = ""): CommentText {
+  return { body, saving: false, error: null, focus: { from: body.length, to: body.length, asked: true } };
+}
+
+/** Saves `text` with `save`, unless it's blank or being saved. Resolves what `save` does, or `null` after noting why it failed. */
+async function saveText<T>(text: CommentText, save: () => Promise<T>): Promise<T | null> {
+  if (text.saving || !text.body.trim()) return null;
+  text.saving = true;
+  text.error = null;
+  try {
+    return await save();
+  } catch (err) {
+    text.error = messageOf(err);
+    return null;
+  } finally {
+    text.saving = false;
+  }
+}
+
+/** Where the diff is to go in `file`: the end of a move, or a pending comment. */
+type Jump = { file: ChangedFile } & ({ side: MoveSide; line: number } | { draft: number });
 
 /** The open PR's changed files, the one being viewed, and those ticked Viewed. */
 export const useReviewStore = defineStore("review", () => {
@@ -81,11 +121,11 @@ export const useReviewStore = defineStore("review", () => {
   /**
    * Whether the end of `move` on `side` hides its lines behind its header. An
    * exact move needs no review, so it starts collapsed, unless that would hide
-   * a review thread or an Explain answer.
+   * a review thread, a pending comment or an Explain answer.
    */
   function isCollapsed(move: MovedBlock, side: MoveSide): boolean {
     const end = move[side];
-    return collapsedEnds.value.get(end) ?? (move.kind === "exact" && !hasThread(end, side) && !hasAnswer(end, side));
+    return collapsedEnds.value.get(end) ?? (move.kind === "exact" && !hasThread(end, side) && !holdsAny(askedLines.value, end, side) && !holdsAny(commentedLines.value, end, side));
   }
 
   function setCollapsed(end: MoveEnd, collapsed: boolean) {
@@ -108,8 +148,12 @@ export const useReviewStore = defineStore("review", () => {
   /** The lines with an Explain answer kept from before, for `isCollapsed`. */
   const askedLines = shallowRef<readonly (LineAt & { path: string })[]>([]);
 
-  function hasAnswer({ path, start, lines }: MoveEnd, side: MoveSide): boolean {
-    return askedLines.value.some((asked) => asked.path === path && asked.side === side && start <= asked.line && asked.line < start + lines);
+  /** The lines with a pending comment when the PR was opened, for `isCollapsed`: deleting one shouldn't collapse the code being read. */
+  const commentedLines = shallowRef<readonly (LineAt & { path: string })[]>([]);
+
+  /** Whether one of `lines` is in the end of a move on `side`. */
+  function holdsAny(lines: readonly (LineAt & { path: string })[], end: MoveEnd, side: MoveSide): boolean {
+    return lines.some((at) => at.path === end.path && at.side === side && end.start <= at.line && at.line < end.start + end.lines);
   }
 
   /** The old side of each file read for a move, by path, so several blocks from one file read it once. */
@@ -135,8 +179,8 @@ export const useReviewStore = defineStore("review", () => {
     return diff.old;
   }
 
-  /** The end of a move the diff should go to once it shows `file`; `null` when there is none. */
-  const jump = shallowRef<{ file: ChangedFile; side: MoveSide; line: number } | null>(null);
+  /** Where the diff should go once it shows its file; `null` when nowhere. */
+  const jump = shallowRef<Jump | null>(null);
 
   /** Opens the file holding the end of `move` on `side` and expands that end, for the diff to go to it. */
   function jumpToEnd(move: MovedBlock, side: MoveSide) {
@@ -147,7 +191,30 @@ export const useReviewStore = defineStore("review", () => {
     jump.value = { file, side, line: move[side].start };
   }
 
-  /** The diff went to the end asked for. */
+  /** Whether the diff has a place for `draft`. A stale one's lines are from an older diff. */
+  function isInDiff(draft: Draft): boolean {
+    return !draft.stale && (files.value ?? []).some((file) => file.path === draft.path);
+  }
+
+  /** Opens the file `draft` is on, and expands any move that hides it, for the diff to go to it. */
+  function showDraft(draft: Draft) {
+    const file = files.value?.find((changed) => changed.path === draft.path);
+    if (!file) return;
+    select(file);
+    if (!isInDiff(draft)) return;
+    const at = lineOf(draft);
+    for (const side of ["old", "new"] as const) {
+      for (const move of movesIn(file)[side]) if (at && holdsAny([at], move[side], side)) setCollapsed(move[side], false);
+    }
+    jump.value = { file, draft: draft.id };
+  }
+
+  /** The line `draft` goes under; `null` for a file comment. */
+  function lineOf({ path, anchor }: Draft): (LineAt & { path: string }) | null {
+    return anchor.kind === "lines" ? { path, side: anchor.side === "LEFT" ? "old" : "new", line: anchor.end } : null;
+  }
+
+  /** The diff went where it was asked to. */
   function jumpDone() {
     jump.value = null;
   }
@@ -216,10 +283,16 @@ export const useReviewStore = defineStore("review", () => {
 
   /** The PR's pending comments, oldest first; `null` until they've loaded. */
   const drafts = shallowRef<Draft[] | null>(null);
-  /** Why the drafts could not be read, or the last change to them saved. */
+  /** Why the drafts could not be read, moved to this commit, or cleared once submitted. */
   const draftsError = ref<string | null>(null);
   /** Where the comment being written goes; `null` when none is. */
   const target = shallowRef<CommentTarget | null>(null);
+  /** What the comment being written says so far, wherever its box is. */
+  const comment = ref<NewComment | null>(null);
+  /** The edits not yet saved, by draft. */
+  const edits = reactive(new Map<number, CommentText>());
+  /** Why drafts couldn't be deleted, by draft. */
+  const deleteErrors = reactive(new Map<number, string>());
 
   /** How many pending comments each path has. */
   const draftCounts = computed(() => {
@@ -262,7 +335,8 @@ export const useReviewStore = defineStore("review", () => {
     threadsError.value = null;
     drafts.value = null;
     draftsError.value = null;
-    target.value = null;
+    commentedLines.value = [];
+    cancelComment();
     submitError.value = null;
     if (!range.value) return;
     // The ticks, moves, threads and drafts load on their own, so failing to read them still shows the files.
@@ -324,6 +398,7 @@ export const useReviewStore = defineStore("review", () => {
         draftsError.value = `Your comments couldn't be moved to this commit. ${messageOf(err)}`;
       }
     }
+    if (id === latest) commentedLines.value = (drafts.value ?? []).flatMap((draft) => (draft.stale ? [] : (lineOf(draft) ?? [])));
   }
 
   async function loadDrafts(id: number, at: PullRange) {
@@ -335,62 +410,67 @@ export const useReviewStore = defineStore("review", () => {
     }
   }
 
-  /** Opens the comment box on `next`, replacing any comment not yet saved. */
+  /** Opens the comment box on `next`, or moves it there with its text. */
   function startComment(next: CommentTarget) {
     target.value = next;
+    if (comment.value) comment.value.focus = textToWrite(comment.value.body).focus;
+    else comment.value = { ...textToWrite(), previewing: false, suggestedAt: null };
   }
 
-  /** Opens the comment box on the whole of the file at `path`. */
-  function commentOnFile(path: string) {
-    startComment({ path, anchor: { kind: "file" }, refusal: null, suggestionLines: null });
+  /** Opens `file`, with the comment box on the whole of it. */
+  function commentOnFile(file: ChangedFile) {
+    select(file);
+    startComment({ path: file.path, anchor: { kind: "file" }, refusal: null, suggestionLines: null });
   }
 
   function cancelComment() {
     target.value = null;
+    comment.value = null;
   }
 
-  /** Saves the comment being written as a draft on the commits the diff compares. Resolves whether it was saved. */
-  async function saveComment(body: string): Promise<boolean> {
+  /** Saves the comment being written as a draft on the commits the diff compares, and closes its box. */
+  async function saveComment() {
     const at = range.value;
     const writing = target.value;
-    if (!at || !writing || writing.refusal) return false;
-    draftsError.value = null;
-    try {
-      const draft = { path: writing.path, anchor: writing.anchor, body };
-      const saved = await invoke<Draft>("create_draft", { range: at, draft });
-      if (range.value !== at) return false;
-      drafts.value = [...(drafts.value ?? []), saved];
-      if (target.value === writing) target.value = null;
-      return true;
-    } catch (err) {
-      if (range.value === at) draftsError.value = messageOf(err);
-      return false;
-    }
+    const text = comment.value;
+    if (!at || !writing || !text || writing.refusal) return;
+    const draft = { path: writing.path, anchor: writing.anchor, body: text.body };
+    const saved = await saveText(text, () => invoke<Draft>("create_draft", { range: at, draft }));
+    if (!saved || range.value !== at) return;
+    drafts.value = [...(drafts.value ?? []), saved];
+    // It may have been cancelled meanwhile, and another started.
+    if (comment.value === text) cancelComment();
   }
 
-  /** Replaces draft `id`'s body. Resolves whether it was saved. */
-  async function editDraft(id: number, body: string): Promise<boolean> {
+  /** Opens `draft`'s text for editing in its place. */
+  function startEdit(draft: Draft) {
+    deleteErrors.delete(draft.id);
+    edits.set(draft.id, textToWrite(draft.body));
+  }
+
+  function cancelEdit(id: number) {
+    edits.delete(id);
+  }
+
+  /** Replaces draft `id`'s body with its edit. */
+  async function saveEdit(id: number) {
     const at = range.value;
-    draftsError.value = null;
-    try {
-      const saved = await invoke<Draft>("edit_draft", { id, body });
-      if (range.value !== at) return false;
-      drafts.value = (drafts.value ?? []).map((draft) => (draft.id === id ? saved : draft));
-      return true;
-    } catch (err) {
-      if (range.value === at) draftsError.value = messageOf(err);
-      return false;
-    }
+    const text = edits.get(id);
+    if (!text) return;
+    const saved = await saveText(text, () => invoke<Draft>("edit_draft", { id, body: text.body }));
+    if (!saved) return;
+    if (edits.get(id) === text) edits.delete(id);
+    if (range.value === at) drafts.value = (drafts.value ?? []).map((draft) => (draft.id === id ? saved : draft));
   }
 
   async function deleteDraft(id: number) {
     const at = range.value;
-    draftsError.value = null;
+    deleteErrors.delete(id);
     try {
       await invoke("delete_draft", { id });
       if (range.value === at) drafts.value = (drafts.value ?? []).filter((draft) => draft.id !== id);
     } catch (err) {
-      if (range.value === at) draftsError.value = messageOf(err);
+      deleteErrors.set(id, messageOf(err));
     }
   }
 
@@ -493,9 +573,12 @@ export const useReviewStore = defineStore("review", () => {
     isCollapsed,
     toggleCollapsed,
     askedLines,
+    commentedLines,
     oldText,
     jump,
     jumpToEnd,
+    isInDiff,
+    showDraft,
     jumpDone,
     viewed,
     viewedError,
@@ -509,11 +592,16 @@ export const useReviewStore = defineStore("review", () => {
     draftsError,
     draftCounts,
     target,
+    comment,
+    edits,
+    deleteErrors,
     startComment,
     commentOnFile,
     cancelComment,
     saveComment,
-    editDraft,
+    startEdit,
+    cancelEdit,
+    saveEdit,
     deleteDraft,
     hasStale,
     submitting,

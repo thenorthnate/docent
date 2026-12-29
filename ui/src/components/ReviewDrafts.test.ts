@@ -122,7 +122,7 @@ describe("Your review", () => {
     await select(0);
 
     await clickLine(2);
-    expect(viewer().get("[data-testid=comment-box]").text()).toContain("Line 2");
+    expect(viewer().get("[data-testid=comment-box]").text()).toContain("line 2");
     await writeAndSave("Rename this.");
 
     expect(sent.find((s) => s.cmd === "create_draft")?.args).toEqual({
@@ -175,7 +175,7 @@ describe("Your review", () => {
 
     await clickLine(4);
     await clickLine(1, undefined, { shiftKey: true });
-    expect(viewer().get("[data-testid=comment-box]").text()).toContain("Lines 1–4");
+    expect(viewer().get("[data-testid=comment-box]").text()).toContain("lines 1–4");
     await writeAndSave("All of these.");
 
     const created = sent.find((s) => s.cmd === "create_draft")?.args as { draft: Draft };
@@ -192,7 +192,7 @@ describe("Your review", () => {
     expect(box.text()).toContain("changed lines and the 3 lines around them");
     expect(box.find("textarea").exists()).toBe(false);
     await box.get("[data-testid=comment-on-file]").trigger("click");
-    expect(viewer().get("[data-testid=file-comments]").text()).toContain("This file");
+    expect(viewer().get("[data-testid=file-comments]").text()).toContain("this file");
     await writeAndSave("About the file.");
 
     const created = sent.find((s) => s.cmd === "create_draft")?.args as { draft: Draft };
@@ -211,7 +211,7 @@ describe("Your review", () => {
     expect(marked(viewer().get(".cm-merge-a"))).toEqual(["2"]);
     expect(marked(viewer().get(".cm-merge-b"))).toEqual([]);
     await clickLine(2, viewer().get(".cm-merge-a"));
-    expect(viewer().get("[data-testid=comment-box]").text()).toContain("Old line 2");
+    expect(viewer().get("[data-testid=comment-box]").text()).toContain("old line 2");
     await writeAndSave("Why remove this?");
 
     const created = sent.find((s) => s.cmd === "create_draft")?.args as { draft: Draft };
@@ -230,7 +230,7 @@ describe("Your review", () => {
     expect(numbers()).toEqual(before);
     expect(marked(viewer().get(".cm-merge-b"))).toEqual(["2"]);
     await clickLine(3, viewer().get(".cm-merge-b"));
-    expect(viewer().get("[data-testid=comment-box]").text()).toContain("Line 3");
+    expect(viewer().get("[data-testid=comment-box]").text()).toContain("line 3");
   });
 
   it("drafts a file comment from the file tree", async () => {

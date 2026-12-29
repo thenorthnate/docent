@@ -142,9 +142,9 @@ describe("Pending comments in the diff", () => {
     const top = () => viewer().findAll("[data-testid=file-comments] [data-testid=draft]").map((card) => card.text());
 
     await open(PATH);
-    expect(top()).toEqual([expect.stringContaining("On the file."), expect.stringMatching(/Line 900.*Past the end\./s)]);
+    expect(top()).toEqual([expect.stringContaining("On the file."), expect.stringMatching(/line 900.*Past the end\./s)]);
     await open("assets/logo.png");
-    expect(top()).toEqual([expect.stringMatching(/Line 1.*On the image\./s)]);
+    expect(top()).toEqual([expect.stringMatching(/line 1.*On the image\./s)]);
   });
 
   it("writes, edits and deletes a comment on a file with no text diff", async () => {
