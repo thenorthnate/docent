@@ -94,7 +94,7 @@ describe("Submit review", () => {
       { pr: PR, review: { head_sha: HEAD, event: "request_changes", body: "A few things." } },
     ]);
     const panel = wrapper.get("[data-testid=review-panel]");
-    expect(panel.findAll("[data-testid=draft]")).toEqual([]);
+    expect(panel.findAll("[data-testid=review-entry]")).toEqual([]);
     expect(sent.filter((s) => s.cmd === "review_threads")).toHaveLength(2);
     expect(wrapper.find("[data-testid=submit-review-form]").exists()).toBe(false);
   });
@@ -128,7 +128,7 @@ describe("Submit review", () => {
     expect(alert.text()).toContain(message);
     expect(alert.text()).toContain("https://github.com/octocat/Hello-World/pull/1347");
     expect(form().get<HTMLTextAreaElement>("textarea").element.value).toBe("Looks good.");
-    expect(wrapper.get("[data-testid=review-panel]").findAll("[data-testid=draft]")).toHaveLength(1);
+    expect(wrapper.get("[data-testid=review-panel]").findAll("[data-testid=review-entry]")).toHaveLength(1);
   });
 
   it("treats a review that went out but whose drafts weren't cleared as submitted, saying so", async () => {

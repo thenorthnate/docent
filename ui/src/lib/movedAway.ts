@@ -10,7 +10,7 @@ import type { Extension, Range, Text } from "@codemirror/state";
 import { Decoration, EditorView, GutterMarker, gutterWidgetClass, WidgetType } from "@codemirror/view";
 import { highlightTree } from "@lezer/highlight";
 import { type DrawnOld, keptDiff, span, type Stretch } from "@/lib/gitChunks";
-import { type HeadedEnd, headedEnds, landOnHeader, landOnLine, moveHeader, type MoveActions } from "@/lib/moveHeaders";
+import { type HeadedEnd, headedEnds, landOnLine, landOnWidget, moveHeader, type MoveActions } from "@/lib/moveHeaders";
 import type { Hunk, MovedBlock, MoveSide } from "@/lib/review";
 import { deletedHunk, unchangedNewLine } from "@/lib/threadWidgets";
 
@@ -147,5 +147,5 @@ export function landUnified(view: EditorView, side: MoveSide, line: number, move
   if (!headed) return landOnLine(view, unchangedNewLine(line, hunks), [view]);
   const hunk = deletedHunk(line, hunks);
   const at = hunk ? span(view.state.doc, hunk.new_start, hunk.new_lines)[0] : 0;
-  landOnHeader(view, headed.move.old, at);
+  landOnWidget(view, headed.move.old, at, [view]);
 }

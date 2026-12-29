@@ -580,27 +580,27 @@ describe("Scrolling beside the diff", () => {
 
   it("keeps the code where it is on screen when the panel is hidden or shown", async () => {
     const { viewer, panel, toggle } = await mountApp();
-    const area = scrollerOf(viewer());
+    const area = scrollerOf(viewer()) as HTMLElement;
+    area.style.overflowY = "auto";
+    Object.defineProperties(area, { scrollHeight: { value: 2000 }, clientHeight: { value: 600 } });
     // With the panel, what's above the code wraps onto one more row of 15px.
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-      if (!this.matches(".cm-line")) return new DOMRect();
+      if (!this.matches(".cm-line, .cm-deletedLine")) return new DOMRect(0, 0, 100, 600);
       return new DOMRect(0, (panel().isVisible() ? 815 : 800) - area.scrollTop, 100, 16);
     });
     try {
       area.scrollTop = 700;
       await toggle().trigger("click");
-      await flushPromises();
-      expect(area.scrollTop).toBe(685);
+      await vi.waitFor(() => expect(area.scrollTop).toBe(685));
 
       await toggle().trigger("click");
-      await flushPromises();
-      expect(area.scrollTop).toBe(700);
+      await vi.waitFor(() => expect(area.scrollTop).toBe(700));
 
       // At the top, what's above the code stays in view instead.
       area.scrollTop = 0;
       await toggle().trigger("click");
       await toggle().trigger("click");
-      await flushPromises();
+      await new Promise((resolve) => setTimeout(resolve, 100));
       expect(area.scrollTop).toBe(0);
     } finally {
       vi.restoreAllMocks();

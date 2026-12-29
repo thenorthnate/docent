@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import { invoke } from "@tauri-apps/api/core";
 import { PanelRightClose, PanelRightOpen } from "@lucide/vue";
@@ -23,25 +23,11 @@ const explain = useExplainStore();
 const shell = useShellStore();
 const trust = useTrustStore();
 
-// Starting a comment shows the panel tab its box is in, and an error with your comments the one that says so.
-watch([() => review.target, () => review.draftsError], ([target, failed], [lastTarget, lastFailed]) => {
-  if ((target && target !== lastTarget) || (failed && failed !== lastFailed)) shell.showPanelTab("findings");
-});
-
-const page = useTemplateRef<HTMLElement>("page");
-// Hiding or showing the panel changes the diff's width, so what's above the code being read can take more
-// or fewer rows. WebKit doesn't correct the scroll for that.
+// An error with your comments as a whole shows the panel tab that says so.
 watch(
-  () => shell.reviewPanelOpen,
-  async () => {
-    const area = page.value;
-    if (!area?.scrollTop) return;
-    const top = area.getBoundingClientRect().top;
-    const line = [...area.querySelectorAll(".cm-line")].find((el) => el.getBoundingClientRect().top >= top);
-    if (!line) return;
-    const before = line.getBoundingClientRect().top;
-    await nextTick();
-    if (line.isConnected) area.scrollTop += line.getBoundingClientRect().top - before;
+  () => review.draftsError,
+  (failed) => {
+    if (failed) shell.showPanelTab("findings");
   },
 );
 
@@ -75,6 +61,10 @@ watch(
     if (file) tab.value = "changes";
   },
 );
+// So does going to a place in the diff or starting a comment, though its file may be the one already picked.
+watch([() => review.jump, () => review.target], ([jump, target]) => {
+  if (jump || target) tab.value = "changes";
+});
 
 /** Fields that take typed text, where `v` is a letter. A focused checkbox or radio isn't one. */
 const TEXT_FIELDS = "textarea, select, input:not([type=checkbox], [type=radio], [type=button], [type=submit])";
@@ -198,7 +188,6 @@ watch(
       </header>
 
       <div
-        ref="page"
         class="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-6 pt-4 pb-6"
       >
         <PrWorktree

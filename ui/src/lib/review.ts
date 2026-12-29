@@ -145,6 +145,18 @@ export type CommentSide = "LEFT" | "RIGHT";
 /** Where a pending comment sits: on the whole file, or on lines `start..=end` of one side. */
 export type DraftAnchor = { kind: "file" } | { kind: "lines"; side: CommentSide; start: number; end: number };
 
+/** "line 4", "old lines 2–5", or "this file" for a file comment. */
+export function linesOfAnchor(anchor: DraftAnchor): string {
+  if (anchor.kind === "file") return "this file";
+  const side = anchor.side === "LEFT" ? "old " : "";
+  return anchor.start === anchor.end ? `${side}line ${anchor.end}` : `${side}lines ${anchor.start}–${anchor.end}`;
+}
+
+/** "src/a.rs, line 4", or the path alone for a file comment. */
+export function placeOfAnchor(path: string, anchor: DraftAnchor): string {
+  return anchor.kind === "file" ? path : `${path}, ${linesOfAnchor(anchor)}`;
+}
+
 /** A pending comment, as `reanchor_drafts` and `list_drafts` report it. The body is the user's own. */
 export type Draft = {
   id: number;
