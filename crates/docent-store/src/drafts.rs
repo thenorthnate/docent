@@ -48,14 +48,14 @@ macro_rules! draft_columns {
 
 impl Side {
     /// As the `side` column, and GitHub, name it.
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Left => "LEFT",
             Self::Right => "RIGHT",
         }
     }
 
-    fn parse(side: &str) -> Option<Self> {
+    pub(crate) fn parse(side: &str) -> Option<Self> {
         [Self::Left, Self::Right]
             .into_iter()
             .find(|s| s.as_str() == side)

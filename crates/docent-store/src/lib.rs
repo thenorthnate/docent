@@ -487,14 +487,15 @@ impl Store {
         Ok(pulls)
     }
 
-    /// Drops a PR's record, and its Viewed ticks, once its worktree and pins
-    /// are removed.
+    /// Drops a PR's record, its Viewed ticks and its Explain answers, once
+    /// its worktree and pins are removed.
     pub async fn forget_worktree(&self, repo: RepoId, number: u64) -> Result<(), StoreError> {
         let number = pr_number(number)?;
         let mut tx = self.pool.begin().await?;
         for query in [
             "DELETE FROM worktrees WHERE repo_id = ?1 AND number = ?2",
             "DELETE FROM viewed_files WHERE repo_id = ?1 AND number = ?2",
+            "DELETE FROM explain_answers WHERE repo_id = ?1 AND number = ?2",
         ] {
             sqlx::query(query)
                 .bind(repo)
