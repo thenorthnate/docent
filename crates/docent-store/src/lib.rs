@@ -1,10 +1,11 @@
 //! Docent's local state in SQLite: connected accounts, watched repos, PR
 //! worktrees, the files ticked Viewed, PRs moved to Waiting on author, what
-//! the user trusts, agent profiles and what uses them.
+//! the user trusts, agent profiles and what uses them, and Explain's answers.
 //!
 //! Queries are plain SQL checked at runtime, so building needs no database.
 //! The schema lives in `migrations/`, which run every time a store opens.
 
+mod answers;
 mod assignments;
 mod drafts;
 mod profiles;
@@ -13,6 +14,7 @@ mod trust;
 
 use std::path::Path;
 
+pub use answers::{AnswerScope, ExplainAnswer};
 pub use assignments::{AccountProfile, ProfileUses};
 pub use drafts::{Draft, DraftId, NewDraft};
 pub use profiles::{AgentProfile, EnvVar, NewAgentProfile, ProfileId};
