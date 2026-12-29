@@ -5,7 +5,6 @@ import { createPinia } from "pinia";
 import { createMemoryHistory } from "vue-router";
 import App from "@/App.vue";
 import { createAppRouter } from "@/router";
-import { useReviewStore } from "@/stores/review";
 import type { PullTrust } from "@/stores/trust";
 
 const BASE = "b".repeat(40);
@@ -22,12 +21,15 @@ async function mountApp(pullTrust: Answer, trustRepo: Answer = () => null) {
     switch (cmd) {
       case "list_watched_repos":
       case "list_open_reviews":
-      case "changed_files":
       case "viewed_files":
       case "moved_blocks":
       case "reanchor_drafts":
       case "list_drafts":
         return [];
+      case "changed_files":
+        return [{ path: "logo.png", old_path: null, status: "added", lines: null, old_blob: null, new_blob: HEAD }];
+      case "file_diff":
+        return { kind: "binary" };
       case "open_pr_worktree":
         return { status: "ready", path: "/w", head_sha: HEAD };
       case "pull_overview":
@@ -43,17 +45,16 @@ async function mountApp(pullTrust: Answer, trustRepo: Answer = () => null) {
     }
     throw new Error(`unexpected command: ${cmd}`);
   });
-  const pinia = createPinia();
-  const router = createAppRouter(createMemoryHistory());
+    const router = createAppRouter(createMemoryHistory());
   await router.push("/review/github.com/octocat/Hello-World/1347");
   await router.isReady();
-  const wrapper = mount(App, { global: { plugins: [pinia, router] }, attachTo: document.body });
+  const wrapper = mount(App, { global: { plugins: [createPinia(), router] }, attachTo: document.body });
   await flushPromises();
   const argsOf = (cmd: string) => sent.filter((s) => s.cmd === cmd).map((s) => s.args);
   return {
     router,
     argsOf,
-    review: useReviewStore(pinia),
+    wrapper,
     panel: () => wrapper.get("[data-testid=review-panel]"),
     card: () => wrapper.find("[data-testid=trust-card]"),
   };
@@ -81,19 +82,19 @@ afterEach(() => {
 
 describe("Trust card", () => {
   it("shows under Your review on an untrusted PR, and commenting still works", async () => {
-    const { panel, card, argsOf, review } = await mountApp(() => trust(false));
+    const { wrapper, panel, card, argsOf } = await mountApp(() => trust(false));
 
     expect(argsOf("pull_trust")).toEqual([{ pr: PR }]);
     expect(card().text()).toContain("Agents are off for this PR");
     const yours = panel().get("[data-testid=your-review]").element;
     expect(yours.compareDocumentPosition(card().element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-    review.commentOnFile("src/greet.rs");
+    await wrapper.get("[aria-label='Comment on file: logo.png']").trigger("click");
     await flushPromises();
-    await panel().get("[data-testid=comment-box] textarea").setValue("Rename.");
-    await panel().get("[data-testid=comment-box] form").trigger("submit");
+    await wrapper.get("[data-testid=comment-box] textarea").setValue("Rename.");
+    await wrapper.get("[data-testid=comment-box] form").trigger("submit");
     await flushPromises();
-    expect(panel().findAll("[data-testid=draft]")).toHaveLength(1);
+    expect(panel().findAll("[data-testid=review-entry]")).toHaveLength(1);
   });
 
   it("isn't shown on a trusted PR", async () => {

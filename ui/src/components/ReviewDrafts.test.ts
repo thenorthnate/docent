@@ -91,11 +91,18 @@ async function mountApp(stored: Draft[] = []) {
     await flushPromises();
   };
   const writeAndSave = async (body: string) => {
-    await panel().get("[data-testid=comment-box] textarea").setValue(body);
-    await panel().get("[data-testid=comment-box] form").trigger("submit");
+    await viewer().get("[data-testid=comment-box] textarea").setValue(body);
+    await viewer().get("[data-testid=comment-box] form").trigger("submit");
     await flushPromises();
   };
   return { wrapper, sent, drawer, viewer, panel, select, clickLine, writeAndSave };
+}
+
+/** The text of the diff line that `inside`, a box or a comment, is under. */
+function lineAbove(inside: Root): string | null {
+  let at = inside.element.closest(".cm-on-screen")?.previousElementSibling;
+  while (at && !at.matches(".cm-line")) at = at.previousElementSibling;
+  return at?.textContent ?? null;
 }
 
 /** The line numbers in `root` that carry a draft marker. */
@@ -115,59 +122,60 @@ describe("Your review", () => {
     await select(0);
 
     await clickLine(2);
-    expect(panel().get("[data-testid=comment-box]").text()).toContain("src/greet.rs, line 2");
+    expect(viewer().get("[data-testid=comment-box]").text()).toContain("Line 2");
     await writeAndSave("Rename this.");
 
     expect(sent.find((s) => s.cmd === "create_draft")?.args).toEqual({
       range: { ...PR, base_sha: BASE, head_sha: HEAD },
       draft: { path: "src/greet.rs", anchor: { kind: "lines", side: "RIGHT", start: 2, end: 2 }, body: "Rename this." },
     });
-    expect(panel().find("[data-testid=comment-box]").exists()).toBe(false);
-    const listed = panel().findAll("[data-testid=draft]");
-    expect(listed.map((d) => d.text())).toEqual([expect.stringContaining("Rename this.")]);
+    expect(viewer().find("[data-testid=comment-box]").exists()).toBe(false);
+    const card = viewer().get("[data-testid=draft]");
+    expect(card.text()).toContain("Pending");
+    expect(card.text()).toContain("Rename this.");
+    expect(lineAbove(card)).toBe("new");
+    expect(panel().findAll("[data-testid=review-entry]").map((entry) => entry.text())).toEqual([expect.stringMatching(/src\/greet\.rs, line 2.*Rename this\./s)]);
     expect(marked(viewer())).toEqual(["2"]);
     expect(drawer().findAll("[data-testid=file-drafts]").map((c) => c.text())).toEqual(["1"]);
   });
 
   it("keeps the text being written when another line number is clicked", async () => {
-    const { panel, select, clickLine } = await mountApp();
+    const { select, clickLine, viewer } = await mountApp();
     await select(0);
 
     await clickLine(2);
-    await panel().get("[data-testid=comment-box] textarea").setValue("Half written");
+    await viewer().get("[data-testid=comment-box] textarea").setValue("Half written");
     await clickLine(3);
 
-    expect(panel().get("[data-testid=comment-box]").text()).toContain("src/greet.rs, line 3");
-    expect(panel().get<HTMLTextAreaElement>("[data-testid=comment-box] textarea").element.value).toBe("Half written");
+    expect(viewer().findAll("[data-testid=comment-box]")).toHaveLength(1);
+    expect(lineAbove(viewer().get("[data-testid=comment-box]"))).toBe("l3");
+    expect(viewer().get<HTMLTextAreaElement>("[data-testid=comment-box] textarea").element.value).toBe("Half written");
   });
 
-  it("brings the comment box into view when a comment starts or moves to another line", async () => {
-    const { wrapper, panel, select, clickLine } = await mountApp();
+  it("brings the comment box into view and gives it the keyboard when a comment starts or moves", async () => {
+    const { viewer, select, clickLine } = await mountApp();
     await select(0);
-    await wrapper.get("[aria-controls=review-panel]").trigger("click");
-    const box = () => panel().get("[data-testid=comment-box]");
-    const shown: boolean[] = [];
-    const scrolled = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => void shown.push(box().isVisible()));
+    const box = () => viewer().get("[data-testid=comment-box]").element;
+    const scrolled = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
     try {
-      await clickLine(2);
-      expect(scrolled.mock.contexts).toEqual([box().element]);
-
-      await clickLine(3);
-      expect(scrolled.mock.contexts).toEqual([box().element, box().element]);
-      // Scrolling to a box that isn't showing does nothing.
-      expect(shown).toEqual([true, true]);
+      for (const line of [2, 3]) {
+        await clickLine(line);
+        const target = scrolled.mock.contexts[scrolled.mock.contexts.length - 1] as Element;
+        expect(target.contains(box())).toBe(true);
+        expect(document.activeElement).toBe(box().querySelector("textarea"));
+      }
     } finally {
       scrolled.mockRestore();
     }
   });
 
   it("shift-clicking a second line number makes a range comment", async () => {
-    const { sent, panel, select, clickLine, writeAndSave } = await mountApp();
+    const { sent, select, clickLine, writeAndSave, viewer } = await mountApp();
     await select(0);
 
     await clickLine(4);
     await clickLine(1, undefined, { shiftKey: true });
-    expect(panel().get("[data-testid=comment-box]").text()).toContain("src/greet.rs, lines 1–4");
+    expect(viewer().get("[data-testid=comment-box]").text()).toContain("Lines 1–4");
     await writeAndSave("All of these.");
 
     const created = sent.find((s) => s.cmd === "create_draft")?.args as { draft: Draft };
@@ -176,15 +184,15 @@ describe("Your review", () => {
 
   it("offers a file comment on a line GitHub won't take", async () => {
     localStorage.setItem(COLLAPSE_UNCHANGED_KEY, "false");
-    const { sent, panel, select, clickLine, writeAndSave } = await mountApp();
+    const { sent, select, clickLine, writeAndSave, viewer } = await mountApp();
     await select(0);
 
     await clickLine(9);
-    const box = panel().get("[data-testid=comment-box]");
+    const box = viewer().get("[data-testid=comment-box]");
     expect(box.text()).toContain("changed lines and the 3 lines around them");
     expect(box.find("textarea").exists()).toBe(false);
     await box.get("[data-testid=comment-on-file]").trigger("click");
-    expect(panel().get("[data-testid=comment-box]").text()).toContain("src/greet.rs");
+    expect(viewer().get("[data-testid=file-comments]").text()).toContain("This file");
     await writeAndSave("About the file.");
 
     const created = sent.find((s) => s.cmd === "create_draft")?.args as { draft: Draft };
@@ -203,7 +211,7 @@ describe("Your review", () => {
     expect(marked(viewer().get(".cm-merge-a"))).toEqual(["2"]);
     expect(marked(viewer().get(".cm-merge-b"))).toEqual([]);
     await clickLine(2, viewer().get(".cm-merge-a"));
-    expect(panel().get("[data-testid=comment-box]").text()).toContain("src/greet.rs, old line 2");
+    expect(viewer().get("[data-testid=comment-box]").text()).toContain("Old line 2");
     await writeAndSave("Why remove this?");
 
     const created = sent.find((s) => s.cmd === "create_draft")?.args as { draft: Draft };
@@ -212,7 +220,7 @@ describe("Your review", () => {
 
   it("keeps draft markers and line numbers on their lines when wrapping is turned on", async () => {
     localStorage.setItem(DIFF_LAYOUT_KEY, "split");
-    const { viewer, panel, select, clickLine } = await mountApp([draft({ id: 7, anchor: { kind: "lines", side: "RIGHT", start: 2, end: 2 } })]);
+    const { viewer, select, clickLine } = await mountApp([draft({ id: 7, anchor: { kind: "lines", side: "RIGHT", start: 2, end: 2 } })]);
     await select(0);
     const numbers = () => viewer().findAll(".cm-merge-b .cm-lineNumbers .cm-gutterElement").map((el) => el.text());
     const before = numbers();
@@ -222,55 +230,66 @@ describe("Your review", () => {
     expect(numbers()).toEqual(before);
     expect(marked(viewer().get(".cm-merge-b"))).toEqual(["2"]);
     await clickLine(3, viewer().get(".cm-merge-b"));
-    expect(panel().get("[data-testid=comment-box]").text()).toContain("src/greet.rs, line 3");
+    expect(viewer().get("[data-testid=comment-box]").text()).toContain("Line 3");
   });
 
   it("drafts a file comment from the file tree", async () => {
-    const { sent, drawer, panel, writeAndSave } = await mountApp();
+    const { sent, drawer, viewer, panel, writeAndSave } = await mountApp();
 
     await drawer().get("[aria-label='Comment on file: src/other.rs']").trigger("click");
     await writeAndSave("Split this file.");
 
     const created = sent.find((s) => s.cmd === "create_draft")?.args as { draft: Draft };
     expect(created.draft).toMatchObject({ path: "src/other.rs", anchor: { kind: "file" } });
-    expect(panel().get("[data-testid=draft]").text()).toContain("src/other.rs");
+    expect(viewer().get("[data-testid=file-comments] [data-testid=draft]").text()).toContain("Split this file.");
+    expect(panel().get("[data-testid=review-entry]").text()).toContain("src/other.rs");
   });
 
   it("edits and deletes a draft", async () => {
-    const { sent, panel } = await mountApp([draft({ id: 3, body: "Frist." }), draft({ id: 4, body: "Second." })]);
+    const { sent, viewer, panel, select } = await mountApp([draft({ id: 3, body: "Frist." }), draft({ id: 4, body: "Second." })]);
 
-    const [first] = panel().findAll("[data-testid=draft]");
+    await select(0);
+    const [first] = viewer().findAll("[data-testid=draft]");
     await first.get("[data-testid=edit-draft]").trigger("click");
     await first.get("textarea").setValue("First.");
     await first.get("form").trigger("submit");
     await flushPromises();
-    await panel().findAll("[data-testid=draft]")[1].get("[data-testid=delete-draft]").trigger("click");
+    await viewer().findAll("[data-testid=draft]")[1].get("[data-testid=delete-draft]").trigger("click");
     await flushPromises();
 
     expect(sent.filter((s) => !["reanchor_drafts", "kept_answers"].includes(s.cmd))).toEqual([
       { cmd: "edit_draft", args: { id: 3, body: "First." } },
       { cmd: "delete_draft", args: { id: 4 } },
     ]);
-    expect(panel().findAll("[data-testid=draft]").map((d) => d.text())).toEqual([expect.stringContaining("First.")]);
+    expect(viewer().findAll("[data-testid=draft]").map((d) => d.text())).toEqual([expect.stringContaining("First.")]);
+    expect(panel().findAll("[data-testid=review-entry]").map((d) => d.text())).toEqual([expect.stringContaining("First.")]);
   });
 
   it("flags a stale draft, which can still be edited and deleted, with no gutter marker", async () => {
-    const { panel, viewer, select } = await mountApp([draft({ stale: true }), draft({ id: 2, body: "Fresh.", anchor: { kind: "lines", side: "RIGHT", start: 4, end: 4 } })]);
+    const { sent, panel, viewer, select } = await mountApp([draft({ stale: true }), draft({ id: 2, body: "Fresh.", anchor: { kind: "lines", side: "RIGHT", start: 4, end: 4 } })]);
     await select(0);
     expect(marked(viewer())).toEqual(["4"]);
 
-    const [stale, fresh] = panel().findAll("[data-testid=draft]");
+    expect(viewer().findAll("[data-testid=draft]").map((d) => d.text())).toEqual([expect.stringContaining("Fresh.")]);
+    const [stale, fresh] = panel().findAll("[data-testid=review-entry]");
     expect(stale.text()).toContain("Stale");
-    expect(stale.find("[data-testid=edit-draft]").exists()).toBe(true);
-    expect(stale.find("[data-testid=delete-draft]").exists()).toBe(true);
     expect(fresh.text()).not.toContain("Stale");
+    expect(fresh.find("[data-testid=edit-draft]").exists()).toBe(false);
+    await stale.get("[data-testid=edit-draft]").trigger("click");
+    await stale.get("textarea").setValue("Still true.");
+    await stale.get("form").trigger("submit");
+    await flushPromises();
+    expect(sent[sent.length - 1]).toEqual({ cmd: "edit_draft", args: { id: 1, body: "Still true." } });
+    await panel().get("[data-testid=delete-draft]").trigger("click");
+    await flushPromises();
+    expect(sent[sent.length - 1]).toEqual({ cmd: "delete_draft", args: { id: 1 } });
   });
 
   it("previews the comment as escaped Markdown, keeping the text to go on writing", async () => {
-    const { panel, select, clickLine } = await mountApp();
+    const { select, clickLine, viewer } = await mountApp();
     await select(0);
     await clickLine(2);
-    const box = () => panel().get("[data-testid=comment-box]");
+    const box = () => viewer().get("[data-testid=comment-box]");
     await box().get("textarea").setValue("**Bold** <img src=x onerror=alert(1)>");
 
     await box().get("[data-testid=comment-preview-tab]").trigger("click");
@@ -285,15 +304,15 @@ describe("Your review", () => {
   });
 
   it("inserts a suggestion block holding the commented lines at the cursor", async () => {
-    const { sent, panel, select, clickLine, writeAndSave } = await mountApp();
+    const { sent, select, clickLine, writeAndSave, viewer } = await mountApp();
     await select(0);
     await clickLine(1);
     await clickLine(3, undefined, { shiftKey: true });
-    const textarea = panel().get<HTMLTextAreaElement>("[data-testid=comment-box] textarea");
+    const textarea = viewer().get<HTMLTextAreaElement>("[data-testid=comment-box] textarea");
     await textarea.setValue("Simpler:");
     textarea.element.setSelectionRange(8, 8);
 
-    await panel().get("[data-testid=insert-suggestion]").trigger("click");
+    await viewer().get("[data-testid=insert-suggestion]").trigger("click");
     expect(textarea.element.value).toBe("Simpler:\n```suggestion\nl1\nnew\nl3\n```\n");
     await writeAndSave(textarea.element.value);
 
@@ -302,49 +321,47 @@ describe("Your review", () => {
   });
 
   it("warns when the comment moves away from the lines its suggestion was written for", async () => {
-    const { panel, select, clickLine } = await mountApp();
+    const { select, clickLine, viewer } = await mountApp();
     await select(0);
     await clickLine(2);
-    await panel().get("[data-testid=insert-suggestion]").trigger("click");
-    expect(panel().find("[data-testid=suggestion-moved]").exists()).toBe(false);
+    await viewer().get("[data-testid=insert-suggestion]").trigger("click");
+    expect(viewer().find("[data-testid=suggestion-moved]").exists()).toBe(false);
 
     await clickLine(3);
-    expect(panel().get("[data-testid=suggestion-moved]").text()).toContain("line 2");
+    expect(viewer().get("[data-testid=suggestion-moved]").text()).toContain("line 2");
     await clickLine(2);
-    expect(panel().find("[data-testid=suggestion-moved]").exists()).toBe(false);
+    expect(viewer().find("[data-testid=suggestion-moved]").exists()).toBe(false);
   });
 
   it("offers no suggestion on a file comment or an old-side line", async () => {
     localStorage.setItem(DIFF_LAYOUT_KEY, "split");
-    const { drawer, viewer, panel, select, clickLine } = await mountApp();
+    const { drawer, viewer, select, clickLine } = await mountApp();
     await select(0);
 
     await clickLine(2, viewer().get(".cm-merge-b"));
-    expect(panel().find("[data-testid=insert-suggestion]").exists()).toBe(true);
+    expect(viewer().find("[data-testid=insert-suggestion]").exists()).toBe(true);
     await clickLine(2, viewer().get(".cm-merge-a"));
-    expect(panel().find("[data-testid=insert-suggestion]").exists()).toBe(false);
+    expect(viewer().find("[data-testid=insert-suggestion]").exists()).toBe(false);
     await drawer().get("[aria-label='Comment on file: src/other.rs']").trigger("click");
-    expect(panel().find("[data-testid=insert-suggestion]").exists()).toBe(false);
+    expect(viewer().find("[data-testid=insert-suggestion]").exists()).toBe(false);
   });
 
-  it("collapses and reopens the panel, remembered, and opens it to write a comment", async () => {
-    const { wrapper, panel, select, clickLine } = await mountApp();
+  it("collapses and reopens the panel, remembered, and commenting leaves it as it is", async () => {
+    const { wrapper, panel, viewer, select, clickLine, writeAndSave } = await mountApp();
     await select(0);
 
     await wrapper.get("[aria-label='Hide review panel']").trigger("click");
     expect(panel().isVisible()).toBe(false);
     expect(localStorage.getItem(REVIEW_PANEL_KEY)).toBe("false");
     await clickLine(2);
-    expect(panel().isVisible()).toBe(true);
-    await panel().get("[data-testid=comment-box] textarea").setValue("Keep me");
-    await wrapper.get("[aria-label='Hide review panel']").trigger("click");
-    await wrapper.get("[aria-label='Show review panel']").trigger("click");
-    expect(panel().isVisible()).toBe(true);
-    expect(panel().get<HTMLTextAreaElement>("[data-testid=comment-box] textarea").element.value).toBe("Keep me");
+    await writeAndSave("Rename this.");
+    expect(viewer().findAll("[data-testid=draft]")).toHaveLength(1);
+    expect(panel().isVisible()).toBe(false);
     wrapper.unmount();
 
-    localStorage.setItem(REVIEW_PANEL_KEY, "false");
     const reopened = await mountApp();
     expect(reopened.panel().isVisible()).toBe(false);
+    await reopened.wrapper.get("[aria-label='Show review panel']").trigger("click");
+    expect(reopened.panel().isVisible()).toBe(true);
   });
 });
