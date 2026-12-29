@@ -64,11 +64,25 @@ impl Store {
     }
 
     /// Replaces profile `id`. Refused if its new name is another profile's.
+    /// Unless only its name changed, it may be another agent now, so the
+    /// answers it gave are dropped.
     pub async fn update_agent_profile(
         &self,
         id: ProfileId,
         profile: &NewAgentProfile,
     ) -> Result<(), StoreError> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            "DELETE FROM explain_answers WHERE profile_id = ?1 AND NOT EXISTS ( \
+                 SELECT 1 FROM agent_profiles \
+                 WHERE id = ?1 AND command = ?2 AND args_json = ?3 AND env_json = ?4)",
+        )
+        .bind(id)
+        .bind(&profile.command)
+        .bind(Json(&profile.args))
+        .bind(Json(&profile.env))
+        .execute(&mut *tx)
+        .await?;
         let result = sqlx::query(
             "UPDATE agent_profiles \
              SET name = ?2, command = ?3, args_json = ?4, env_json = ?5 WHERE id = ?1",
@@ -78,12 +92,13 @@ impl Store {
         .bind(&profile.command)
         .bind(Json(&profile.args))
         .bind(Json(&profile.env))
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await
         .map_err(|err| name_taken(err, &profile.name))?;
         if result.rows_affected() == 0 {
             return Err(StoreError::ProfileNotFound(id));
         }
+        tx.commit().await?;
         Ok(())
     }
 
