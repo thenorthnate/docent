@@ -6,7 +6,7 @@ import { createPinia } from "pinia";
 import { createMemoryHistory } from "vue-router";
 import App from "@/App.vue";
 import { createAppRouter } from "@/router";
-import type { ChangedFile, FileDiff, MovedBlock } from "@/lib/review";
+import type { ChangedFile, FileDiff, KeptAnswer, MovedBlock } from "@/lib/review";
 import { DIFF_LAYOUT_KEY } from "@/stores/diffView";
 import { useReviewStore } from "@/stores/review";
 import { REVIEW_PANEL_KEY } from "@/stores/shell";
@@ -47,14 +47,21 @@ type Core = {
   agent?: Agent;
   diff?: FileDiff;
   moves?: MovedBlock[];
+  /** The answers kept from before, or why they can't be read. */
+  kept?: () => KeptAnswer[];
 };
+
+/** A kept answer about new line 2, unless `about` says otherwise. */
+function answered(question: string, answer: string, about: Partial<KeptAnswer> = {}): KeptAnswer {
+  return { path: "src/greet.rs", hunk: { old_start: 2, old_lines: 1, new_start: 2, new_lines: 1 }, line: { side: "new", line: 2 }, question, answer, ...about };
+}
 
 const TRUSTED: PullTrust = { trusted: true, head_repo: "same" };
 const UNTRUSTED: PullTrust = { trusted: false, head_repo: "same" };
 const CLAUDE = { id: 4, name: "Claude Code" };
 
 /** The app at the PR with its file open, over a fake core. By default the PR is trusted and its repo uses Claude Code. */
-async function mountApp({ pullProfile = () => {}, trust = () => TRUSTED, profiles = [CLAUDE], profile = CLAUDE.id, setProfile = () => null, agent = () => "finished", diff = DIFF, moves = [] }: Core = {}) {
+async function mountApp({ pullProfile = () => {}, trust = () => TRUSTED, profiles = [CLAUDE], profile = CLAUDE.id, setProfile = () => null, agent = () => "finished", diff = DIFF, moves = [], kept = () => [] }: Core = {}) {
   const sent: { cmd: string; args: unknown }[] = [];
   let used = profile;
   mockIPC((cmd, args) => {
@@ -94,6 +101,8 @@ async function mountApp({ pullProfile = () => {}, trust = () => TRUSTED, profile
         const { onText } = args as { onText: Channel<string> };
         return agent((text) => onText.onmessage(text));
       }
+      case "kept_answers":
+        return kept();
       case "cancel_explain":
         return null;
       case "set_repo_profile": {
@@ -125,8 +134,16 @@ async function mountApp({ pullProfile = () => {}, trust = () => TRUSTED, profile
     await button().trigger("click");
     await flushPromises();
   };
+  const boxes = () => wrapper.findAll<HTMLElement>("[data-testid=explain-box]");
+  /** The box about `place`, or the expanded one. */
+  const explain = (place?: string) => {
+    const found = boxes().filter((el) => (place ? toggleOf(el).text().endsWith(` ${place}`) : toggleOf(el).attributes("aria-expanded") === "true"));
+    if (found.length !== 1) throw new Error(`${found.length} boxes for ${place ?? "what's expanded"}`);
+    return found[0];
+  };
+  const toggleOf = (el: Root) => el.get("[data-testid=explain-toggle]");
   /** Where the question goes. */
-  const box = () => wrapper.get("[data-testid=explain-tab]").get<HTMLTextAreaElement>("textarea");
+  const box = () => explain().get<HTMLTextAreaElement>("textarea");
   return {
     router,
     argsOf: (cmd: string) => sent.filter((s) => s.cmd === cmd).map((s) => s.args),
@@ -148,7 +165,17 @@ async function mountApp({ pullProfile = () => {}, trust = () => TRUSTED, profile
     panel: () => wrapper.get("[data-testid=review-panel]"),
     toggle: () => wrapper.get("[aria-controls=review-panel]"),
     tab: (name: string) => wrapper.get(`[data-testid=panel-tab-${name}]`),
-    explain: () => wrapper.get<HTMLElement>("[data-testid=explain-tab]"),
+    boxes,
+    explain,
+    /** The arrow and label of the box about `place`. */
+    toggleOf: (place: string) => toggleOf(explain(place)),
+    /** The arrow of `question` in the expanded box. */
+    questionOf: (question: string) => {
+      const found = explain().findAll("[data-testid=explain-question]").find((el) => el.text() === question);
+      if (!found) throw new Error(`no question ${question}`);
+      return found;
+    },
+    wrapper,
     findings: () => wrapper.get("[data-testid=findings-tab]"),
   };
 }
@@ -243,7 +270,7 @@ describe("The ? on hovered lines", () => {
 
     await button().trigger("click");
     await flushPromises();
-    expect(explain().text()).toContain("src/greet.rs, old line 4");
+    expect(explain().text()).toContain("old line 4");
 
     (button().element as HTMLElement).blur();
     await flushPromises();
@@ -264,83 +291,224 @@ describe("The ? on hovered lines", () => {
   });
 
   it("is the only thing in the diff that opens Explain", async () => {
-    const { line, hover, tab, argsOf } = await mountApp({ trust: () => UNTRUSTED });
+    const { line, hover, boxes, argsOf } = await mountApp({ trust: () => UNTRUSTED });
 
     await hover("new line");
     for (const event of ["mousedown", "mouseup", "click"]) await line("new line").trigger(event);
     await flushPromises();
 
-    expect(tab("explain").attributes("aria-selected")).toBe("false");
+    expect(boxes()).toEqual([]);
     expect(dialog()).toBeNull();
     expect(argsOf("pull_profile")).toEqual([]);
   });
 });
 
-describe("Explain tab", () => {
-  it("opens for the hunk whose ? is clicked, showing the panel if it was collapsed", async () => {
+describe("The box under a line", () => {
+  /** What comes right after the line reading `text`, leaving out the split view's spacers. */
+  const under = ({ line }: App, text: string, root?: Root) => line(text, root).element.nextElementSibling;
+  type App = Awaited<ReturnType<typeof mountApp>>;
+
+  it("isn't there until the line is asked about", async () => {
+    expect((await mountApp()).boxes()).toEqual([]);
+  });
+
+  it("opens under the line whose ? is clicked, leaving the review panel as it was", async () => {
     localStorage.setItem(REVIEW_PANEL_KEY, "false");
-    const { pick, panel, tab, explain, findings } = await mountApp();
+    const app = await mountApp();
 
-    await pick("added one");
+    await app.pick("added one");
 
-    expect(panel().isVisible()).toBe(true);
-    expect(tab("explain").attributes("aria-selected")).toBe("true");
-    expect(findings().isVisible()).toBe(false);
-    expect(explain().text()).toContain("src/greet.rs, line 5");
-    expect(explain().text()).toContain("Claude Code");
+    expect(app.panel().isVisible()).toBe(false);
+    expect(under(app, "added one")?.contains(app.explain("line 5").element)).toBe(true);
+    expect(app.explain().text()).toContain("Claude Code");
   });
 
-  it("says how to use it before anything is asked", async () => {
-    const { tab, explain } = await mountApp();
+  it("goes under the deleted lines it's among in unified view, and right under the line in split view", async () => {
+    const app = await mountApp();
+    await app.pick("old line");
+    const chunk = app.line("old line").element.closest(".cm-deletedChunk");
+    expect(chunk?.nextElementSibling?.contains(app.explain("old line 2").element)).toBe(true);
+    app.wrapper.unmount();
 
-    await tab("explain").trigger("click");
-
-    expect(explain().text()).toContain("Hover a changed line and click ?");
+    localStorage.setItem(DIFF_LAYOUT_KEY, "split");
+    const split = await mountApp();
+    const old = split.viewer().get(".cm-merge-a");
+    await split.hover("old line", old);
+    await split.button().trigger("click");
+    await flushPromises();
+    expect(under(split, "old line", old)?.contains(split.explain("old line 2").element)).toBe(true);
   });
 
-  it("keeps a comment being written when switching tabs, and a new comment shows Findings", async () => {
-    const { pick, viewer, tab, findings } = await mountApp();
-    const clickNumber = async (n: string) => {
-      const number = viewer().findAll(".cm-lineNumbers .cm-gutterElement").find((el) => el.text() === n)!;
-      await number.trigger("mousedown");
-      await flushPromises();
-    };
-    await clickNumber("2");
-    await findings().get("[data-testid=comment-box] textarea").setValue("Half a thought");
-
-    await pick("new line");
-    expect(findings().isVisible()).toBe(false);
-    await tab("findings").trigger("click");
-
-    const text = () => findings().get<HTMLTextAreaElement>("[data-testid=comment-box] textarea").element.value;
-    expect(findings().isVisible()).toBe(true);
-    expect(text()).toBe("Half a thought");
-
-    await tab("explain").trigger("click");
-    await clickNumber("1");
-    expect(findings().isVisible()).toBe(true);
-    expect(text()).toBe("Half a thought");
-  });
-
-  it("gives way to Findings when something goes wrong with your comments", async () => {
-    const { pick, findings } = await mountApp();
-    await pick("new line");
-
-    await useReviewStore().submitReview("comment", "");
+  it("goes under the hunk when the hunk was chosen from the keyboard", async () => {
+    const app = await mountApp();
+    (app.button().element as HTMLElement).focus();
+    for (let i = 0; i < 2; i++) await app.button().trigger("keydown", { key: "ArrowDown" });
+    await app.button().trigger("click");
     await flushPromises();
 
-    expect(findings().isVisible()).toBe(true);
-    expect(findings().get("[role=alert]").text()).toContain("still here");
+    expect(under(app, "added two")?.contains(app.explain("lines 5–6").element)).toBe(true);
   });
 
-  it("forgets the hunk when another PR opens", async () => {
-    const { pick, router, explain } = await mountApp();
+  it("goes once it's closed or left with nothing in it, but not with a question half written", async () => {
+    const app = await mountApp();
+    await app.pick("new line");
+    await app.toggleOf("line 2").trigger("click");
+    expect(app.boxes()).toEqual([]);
+
+    await app.pick("new line");
+    await app.pick("added one");
+    expect(app.boxes()).toHaveLength(1);
+
+    await app.box().setValue("Half a question");
+    await app.toggleOf("line 5").trigger("click");
+    expect(app.toggleOf("line 5").text()).toBe("Unsent question · line 5");
+    await app.pick("added one");
+    expect(app.box().element.value).toBe("Half a question");
+  });
+
+  it("goes when another PR opens", async () => {
+    const { pick, router, boxes } = await mountApp();
     await pick("new line");
 
     await router.push("/review/github.com/octocat/Hello-World/9");
     await flushPromises();
 
-    expect(explain().text()).not.toContain("src/greet.rs");
+    expect(boxes()).toEqual([]);
+  });
+
+  it("stays, with its question, when the diff is laid out again", async () => {
+    const app = await mountApp({ agent: (say) => (say("It greets."), "finished") });
+    await app.ask("new line", "Why?");
+
+    await app.viewer().get("input[value=split]").trigger("change");
+    await flushPromises();
+
+    expect(app.explain("line 2").text()).toContain("It greets.");
+  });
+});
+
+describe("Questions asked before", () => {
+  const TWO = [answered("Why this name?", "It **greets**."), answered("", "It renames."), answered("Why here?", "At the end.", { hunk: { old_start: 5, old_lines: 0, new_start: 5, new_lines: 2 }, line: { side: "new", line: 5 } })];
+
+  it("show as a collapsed box under their line when the PR opens, starting no agent", async () => {
+    const app = await mountApp({ kept: () => TWO });
+
+    expect(app.argsOf("kept_answers")).toEqual([{ range: { ...PR, base_sha: BASE, head_sha: HEAD } }]);
+    expect(app.boxes()).toHaveLength(2);
+    expect(app.toggleOf("line 2").text()).toBe("2 questions · line 2");
+    expect(app.toggleOf("line 5").text()).toBe("1 question · line 5");
+    expect(app.toggleOf("line 2").attributes("aria-expanded")).toBe("false");
+    expect(app.explain("line 2").text()).not.toContain("Why this name?");
+    expect(app.argsOf("explain_hunk")).toEqual([]);
+  });
+
+  it("are listed by ?, each with an arrow that shows and hides its answer", async () => {
+    const app = await mountApp({ kept: () => TWO });
+
+    await app.pick("new line");
+
+    expect(app.explain("line 2").findAll("[data-testid=explain-question]").map((q) => q.text())).toEqual(["Why this name?", "Explain this change"]);
+    expect(app.explain().text()).not.toContain("greets");
+    expect(document.activeElement).toBe(app.box().element);
+
+    await app.questionOf("Why this name?").trigger("click");
+    expect(app.questionOf("Why this name?").attributes("aria-expanded")).toBe("true");
+    expect(app.explain().get("strong").text()).toBe("greets");
+    expect(app.explain().text()).not.toContain("It renames.");
+
+    await app.questionOf("Why this name?").trigger("click");
+    expect(app.explain().find("strong").exists()).toBe(false);
+    expect(app.argsOf("explain_hunk")).toEqual([]);
+  });
+
+  it("are listed by the box's own arrow too, which asks nothing about trust", async () => {
+    const app = await mountApp({ kept: () => TWO, trust: () => UNTRUSTED });
+
+    await app.toggleOf("line 2").trigger("click");
+    await app.questionOf("Why this name?").trigger("click");
+
+    expect(app.explain().text()).toContain("greets");
+    expect(app.explain().text()).not.toContain("Re-run");
+    expect(dialog()).toBeNull();
+  });
+
+  it("show their answer when asked again, without running the agent", async () => {
+    const app = await mountApp({ kept: () => TWO });
+
+    await app.ask("new line", " Why this name? ");
+
+    expect(app.explain().get("strong").text()).toBe("greets");
+    expect(app.box().element.value).toBe("");
+    expect(app.argsOf("explain_hunk")).toEqual([]);
+  });
+
+  it("get a fresh answer in place of the old one from Re-run", async () => {
+    const app = await mountApp({ kept: () => TWO, agent: (say) => (say("A fresh one."), "finished") });
+    await app.pick("new line");
+    await app.questionOf("Why this name?").trigger("click");
+
+    await app.explain().findAll("button").find((b) => b.text() === "Re-run")!.trigger("click");
+    await flushPromises();
+
+    expect(app.argsOf("explain_hunk")).toEqual([expect.objectContaining({ request: expect.objectContaining({ question: "Why this name?", line: { side: "new", line: 2 } }) })]);
+    expect(app.explain().text()).toContain("A fresh one.");
+    expect(app.explain().text()).not.toContain("greets");
+    expect(app.toggleOf("line 2").text()).toBe("2 questions · line 2");
+  });
+
+  it("keep the old answer when Re-run fails, and say why", async () => {
+    const app = await mountApp({
+      kept: () => TWO,
+      agent: (say) => {
+        say("Half");
+        throw { kind: "agent_exited", message: "out of credits" };
+      },
+    });
+    await app.pick("new line");
+    await app.questionOf("Why this name?").trigger("click");
+
+    await app.explain().findAll("button").find((b) => b.text() === "Re-run")!.trigger("click");
+    await flushPromises();
+
+    expect(app.explain().get("[role=alert]").text()).toContain("out of credits");
+    expect(app.explain().get("strong").text()).toBe("greets");
+    expect(app.explain().text()).not.toContain("Half");
+  });
+
+  it("are read again once a profile is chosen, as its answers may have been kept", async () => {
+    let chosen = false;
+    const app = await mountApp({ profile: null, setProfile: () => ((chosen = true), null), kept: () => (chosen ? TWO : []) });
+    await app.pick("new line");
+
+    await app.explain().get("select").setValue(String(CLAUDE.id));
+    await flushPromises();
+
+    expect(app.toggleOf("line 2").text()).toBe("2 questions · line 2");
+  });
+
+  it("that can't be read say so in the box, which still takes a question", async () => {
+    const app = await mountApp({
+      kept: () => {
+        throw { kind: "database", message: "disk full" };
+      },
+    });
+
+    await app.pick("new line");
+
+    expect(app.explain().get("[role=alert]").text()).toContain("disk full");
+    expect(app.explain().find("textarea").exists()).toBe(true);
+  });
+
+  it("aren't hidden by a moved block, which starts expanded", async () => {
+    const moves: MovedBlock[] = [{ old: { path: "src/other.rs", start: 1, lines: 2 }, new: { path: "src/greet.rs", start: 5, lines: 2 }, kind: "exact" }];
+    const plain = await mountApp({ moves });
+    expect(() => plain.line("added one")).toThrow();
+    plain.wrapper.unmount();
+
+    const app = await mountApp({ moves, kept: () => TWO });
+
+    expect(app.line("added one").exists()).toBe(true);
+    expect(app.toggleOf("line 5").exists()).toBe(true);
   });
 });
 
@@ -348,12 +516,12 @@ describe("Scrolling beside the diff", () => {
   /** The area that scrolls `el`. */
   const scrollerOf = ({ element }: Root) => element.closest(".overflow-y-auto")!;
 
-  it("scrolls the diff, Findings and Explain apart, with the tabs and the panel's button in none of them", async () => {
-    const { viewer, tab, findings, explain, toggle } = await mountApp();
+  it("scrolls the diff and Findings apart, with the tabs and the panel's button in neither", async () => {
+    const { viewer, tab, findings, toggle } = await mountApp();
 
-    const areas = [viewer(), findings(), explain()].map(scrollerOf);
+    const areas = [viewer(), findings()].map(scrollerOf);
 
-    expect(new Set(areas).size).toBe(3);
+    expect(new Set(areas).size).toBe(2);
     for (const area of areas) {
       expect(areas.filter((other) => area.contains(other))).toEqual([area]);
       expect(area.contains(tab("findings").element)).toBe(false);
@@ -389,39 +557,6 @@ describe("Scrolling beside the diff", () => {
     } finally {
       vi.restoreAllMocks();
     }
-  });
-
-  it("lets the keyboard reach Explain to scroll it", async () => {
-    const { tab, explain } = await mountApp();
-    await tab("explain").trigger("click");
-
-    explain().element.focus();
-
-    expect(document.activeElement).toBe(explain().element);
-  });
-
-  it("shows another hunk's explanation from the top, leaving Findings where it was", async () => {
-    const { ask, tab, findings, explain } = await mountApp();
-    await ask("new line");
-    findings().element.scrollTop = 40;
-    explain().element.scrollTop = 300;
-
-    await tab("findings").trigger("click");
-    await tab("explain").trigger("click");
-    expect(explain().element.scrollTop).toBe(300);
-
-    await tab("findings").trigger("click");
-    // As in a browser, a hidden tab can't be scrolled, and keeps the place it had.
-    let place = 300;
-    Object.defineProperty(explain().element, "scrollTop", {
-      get: () => place,
-      set: (to: number) => {
-        if (explain().isVisible()) place = to;
-      },
-    });
-    await ask("added one");
-    expect(explain().element.scrollTop).toBe(0);
-    expect(findings().element.scrollTop).toBe(40);
   });
 });
 
@@ -645,7 +780,7 @@ describe("Asking about a hunk", () => {
     await flushPromises();
 
     expect(app.argsOf("explain_hunk")).toEqual([expect.objectContaining({ request: expect.objectContaining({ question: "" }) })]);
-    expect(app.explain().find("[data-testid=explain-question]").exists()).toBe(false);
+    expect(app.explain().get("[data-testid=explain-question]").text()).toBe("Explain this change");
   });
 
   it("names no line when the hunk was chosen from the keyboard", async () => {
@@ -696,11 +831,12 @@ describe("Asking about a hunk", () => {
     await app.ask("new line", "Why this name?");
 
     expect(app.explain().get("[role=alert]").text()).toContain("too long");
+    expect(app.explain().find("[data-testid=explain-question]").exists()).toBe(false);
     expect(app.box().element.value).toBe("Why this name?");
     expect(buttonIn(app, "Retry")).toBeUndefined();
   });
 
-  it("takes another question about the same line, which replaces the first", async () => {
+  it("takes another question about the same line, which stops the first and is listed after it", async () => {
     const { agent, runs } = agentByHand();
     const app = await mountApp({ agent });
     await app.ask("new line", "Why this name?");
@@ -708,28 +844,16 @@ describe("Asking about a hunk", () => {
 
     await app.box().setValue("Could it be shorter?");
     await buttonIn(app, "Ask Claude Code")!.trigger("click");
+    await runs[0].say(" Too late.");
     await runs[0].end("cancelled");
     await runs[1].say("The second.");
 
-    expect(app.explain().get("[data-testid=explain-question]").text()).toBe("Could it be shorter?");
+    expect(app.explain().findAll("[data-testid=explain-question]").map((q) => q.text())).toEqual(["Why this name?", "Could it be shorter?"]);
+    expect(app.explain().findAll("[role=status]").map((el) => el.text())).toEqual(["Cancelled", "Claude Code is answering…"]);
     expect(app.explain().text()).toContain("The second.");
-    expect(app.explain().text()).not.toContain("The first.");
-  });
-
-  it("keeps a question being written when another line is picked, but not another PR", async () => {
-    const app = await mountApp();
-    await app.pick("new line");
-    await app.box().setValue("Half a question");
-
-    await app.pick("added one");
-    expect(app.box().element.value).toBe("Half a question");
-
-    await app.router.push("/review/github.com/octocat/Hello-World/9");
-    await flushPromises();
-    expect(app.explain().find("textarea").exists()).toBe(false);
-    await app.router.push("/review/github.com/octocat/Hello-World/1347");
-    await flushPromises();
-    expect(app.explain().find("textarea").exists()).toBe(false);
+    expect(app.explain().text()).not.toContain("Too late.");
+    // The core stops the first by itself, and a cancel sent now could stop the second.
+    expect(app.argsOf("cancel_explain")).toEqual([]);
   });
 
   it("never offers the box on an untrusted PR", async () => {
@@ -741,22 +865,25 @@ describe("Asking about a hunk", () => {
     expect(app.argsOf("explain_hunk")).toEqual([]);
   });
 
-  it("cancels the last question when another line is picked, and drops its answer", async () => {
+  it("goes on when another line is picked, until something is asked there", async () => {
     const { agent, runs } = agentByHand();
     const app = await mountApp({ agent });
-    await app.ask("new line");
+    await app.ask("new line", "Why this name?");
     await runs[0].say("The first.");
 
-    await app.ask("gone");
-    expect(app.argsOf("cancel_explain")).toEqual([{ pr: PR }]);
-    await runs[0].say(" More of the first.");
-    await runs[0].end("cancelled");
+    await app.pick("gone");
+    expect(app.argsOf("cancel_explain")).toEqual([]);
+    expect(app.toggleOf("line 2").text()).toBe("Answering… · line 2");
+
+    // Both boxes are open.
+    const other = app.explain("old line 4");
+    await other.get("textarea").setValue("Why did it go?");
+    await other.get("textarea").trigger("keydown", { key: "Enter" });
     await runs[1].say("The second.");
 
-    expect(app.explain().text()).toContain("old line 4");
-    expect(app.explain().text()).toContain("The second.");
-    expect(app.explain().text()).not.toContain("first");
-    expect(buttonIn(app, "Cancel")).toBeDefined();
+    expect(app.explain("line 2").get("[role=status]").text()).toBe("Cancelled");
+    expect(app.explain("line 2").text()).toContain("The first.");
+    expect(app.explain("old line 4").text()).toContain("The second.");
   });
 
   it("goes on when the ? of the line being asked about is clicked again", async () => {
@@ -764,11 +891,9 @@ describe("Asking about a hunk", () => {
     const app = await mountApp({ agent });
     await app.ask("new line");
     await runs[0].say("Half");
-    await app.tab("findings").trigger("click");
 
     await app.pick("new line");
 
-    expect(app.explain().isVisible()).toBe(true);
     expect(document.activeElement).toBe(app.box().element);
     expect(app.explain().text()).toContain("Half");
     expect(app.argsOf("explain_hunk")).toHaveLength(1);

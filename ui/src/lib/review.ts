@@ -76,6 +76,9 @@ export type MovedBlock = { old: MoveEnd; new: MoveEnd; kind: "exact" | "with_cha
 /** A line of a file on one side of the diff, counted from 1. */
 export type LineAt = { side: MoveSide; line: number };
 
+/** An answer from an earlier Explain, as `kept_answers` lists it: about line `line`, or the whole hunk. The agent wrote `answer`, so it's as untrusted as forge content. */
+export type KeptAnswer = { path: string; hunk: Hunk; line: LineAt | null; question: string; answer: string };
+
 /** The side of the diff one end of a moved block is on: where it left, or where it arrived. */
 export type MoveSide = "old" | "new";
 
