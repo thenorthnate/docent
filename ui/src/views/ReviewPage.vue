@@ -12,12 +12,14 @@ import { Button } from "@/components/ui/button";
 import { messageOf } from "@/lib/ipc";
 import { CI_ICONS, CI_LABELS, pullKey } from "@/lib/pull";
 import type { PullOverview as Overview } from "@/lib/review";
+import { useExplainStore } from "@/stores/explain";
 import { useReviewStore } from "@/stores/review";
 import { useShellStore } from "@/stores/shell";
 import { useTrustStore } from "@/stores/trust";
 
 const route = useRoute();
 const review = useReviewStore();
+const explain = useExplainStore();
 const shell = useShellStore();
 const trust = useTrustStore();
 
@@ -87,6 +89,8 @@ function onKeydown(event: KeyboardEvent) {
   event.preventDefault();
   void review.toggleViewed(file);
 }
+// Coming back opens the PR afresh.
+onBeforeUnmount(explain.forget);
 onMounted(() => window.addEventListener("keydown", onKeydown));
 onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
 

@@ -8,7 +8,6 @@ import App from "@/App.vue";
 import { createAppRouter } from "@/router";
 import type { ChangedFile, FileDiff, KeptAnswer, MovedBlock } from "@/lib/review";
 import { DIFF_LAYOUT_KEY } from "@/stores/diffView";
-import { useReviewStore } from "@/stores/review";
 import { REVIEW_PANEL_KEY } from "@/stores/shell";
 import type { PullTrust } from "@/stores/trust";
 
@@ -507,8 +506,8 @@ describe("Questions asked before", () => {
 
     const app = await mountApp({ moves, kept: () => TWO });
 
-    expect(app.line("added one").exists()).toBe(true);
-    expect(app.toggleOf("line 5").exists()).toBe(true);
+    expect(() => app.line("added one")).not.toThrow();
+    expect(app.toggleOf("line 5").text()).toBe("1 question · line 5");
   });
 });
 

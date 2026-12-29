@@ -1,4 +1,4 @@
-//! Which agent profile a PR's repo uses (PLAN §4), for the Explain tab to
+//! Which agent profile a PR's repo uses (PLAN §4), for the Explain box to
 //! offer a choice when there is none.
 
 use docent_store::{ProfileId, RepoId, Store};

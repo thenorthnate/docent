@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { kindOf, messageOf } from "@/lib/ipc";
 import { fileTreeRows } from "@/lib/fileTree";
 import type { LineCommentRefusal } from "@/lib/commentable";
-import type { ChangedFile, Draft, DraftAnchor, FileDiff, MovedBlock, MoveEnd, MoveSide, PullThreads, ReplyResult, ReviewEvent, ReviewThread, ThreadComment } from "@/lib/review";
+import type { ChangedFile, Draft, DraftAnchor, FileDiff, LineAt, MovedBlock, MoveEnd, MoveSide, PullThreads, ReplyResult, ReviewEvent, ReviewThread, ThreadComment } from "@/lib/review";
 import { useInboxStore } from "@/stores/inbox";
 import { type ViewedFile, type ViewedState, viewedState } from "@/lib/viewed";
 
@@ -81,11 +81,11 @@ export const useReviewStore = defineStore("review", () => {
   /**
    * Whether the end of `move` on `side` hides its lines behind its header. An
    * exact move needs no review, so it starts collapsed, unless that would hide
-   * a review thread.
+   * a review thread or an Explain answer.
    */
   function isCollapsed(move: MovedBlock, side: MoveSide): boolean {
     const end = move[side];
-    return collapsedEnds.value.get(end) ?? (move.kind === "exact" && !hasThread(end, side));
+    return collapsedEnds.value.get(end) ?? (move.kind === "exact" && !hasThread(end, side) && !hasAnswer(end, side));
   }
 
   function setCollapsed(end: MoveEnd, collapsed: boolean) {
@@ -103,6 +103,13 @@ export const useReviewStore = defineStore("review", () => {
     if (!file) return false;
     const threadSide = side === "old" ? "left" : "right";
     return threadsIn(file).inline.some(({ side: on, line }) => on === threadSide && line !== null && start <= line && line < start + lines);
+  }
+
+  /** The lines with an Explain answer kept from before, for `isCollapsed`. */
+  const askedLines = shallowRef<readonly (LineAt & { path: string })[]>([]);
+
+  function hasAnswer({ path, start, lines }: MoveEnd, side: MoveSide): boolean {
+    return askedLines.value.some((asked) => asked.path === path && asked.side === side && start <= asked.line && asked.line < start + lines);
   }
 
   /** The old side of each file read for a move, by path, so several blocks from one file read it once. */
@@ -485,6 +492,7 @@ export const useReviewStore = defineStore("review", () => {
     collapsedEnds,
     isCollapsed,
     toggleCollapsed,
+    askedLines,
     oldText,
     jump,
     jumpToEnd,

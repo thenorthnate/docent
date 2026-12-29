@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from "vue";
+import { computed, getCurrentInstance, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { storeToRefs } from "pinia";
 import { invoke } from "@tauri-apps/api/core";
 import { EditorState, type Extension } from "@codemirror/state";
@@ -12,6 +12,7 @@ import { linesOf } from "@/lib/suggestion";
 import { draftMarkers, sideMarkers, unifiedMarkers } from "@/lib/draftGutter";
 import { gitDiffView, gitSplitView } from "@/lib/gitChunks";
 import { type DiffHighlighting, diffHighlighting, PLAIN } from "@/lib/highlight";
+import { type AnchoredBox, anchored, explainBoxes, explainWidgets } from "@/lib/explainWidgets";
 import { messageOf } from "@/lib/ipc";
 import { jumpLine, landOnLine, type MoveActions, movedBlocks, moveHeaders } from "@/lib/moveHeaders";
 import { drawnOld, landUnified, movedAway } from "@/lib/movedAway";
@@ -24,7 +25,9 @@ import { useReviewStore } from "@/stores/review";
 
 const review = useReviewStore();
 const explain = useExplainStore();
-const { range, currentFile, movesError, collapsedEnds, jump, threads, drafts } = storeToRefs(review);
+const { range, currentFile, movesError, collapsedEnds, askedLines, jump, threads, drafts } = storeToRefs(review);
+/** What the boxes under lines need to use the app's stores and router. */
+const { appContext } = getCurrentInstance()!;
 const view = useDiffViewStore();
 const { layout, ignoreWhitespace, collapseUnchanged, wrapLines } = storeToRefs(view);
 
@@ -68,10 +71,11 @@ let rangeStart: { path: string; side: CommentSide; line: number } | null = null;
 type FileMoves = { old: readonly MovedBlock[]; new: readonly MovedBlock[] };
 
 /**
- * Each editor showing the diff, how its draft markers and moved blocks are
- * drawn and its lines wrapped, and in the split view the side it shows.
+ * Each editor showing the diff, how its draft markers, moved blocks and
+ * Explain boxes are drawn and its lines wrapped, and in the split view the
+ * side it shows.
  */
-let shownViews: { view: EditorView; markers: (drafts: readonly Draft[]) => Extension; moves: (moves: FileMoves) => Extension; wrap: Extension; side?: MoveSide }[] = [];
+let shownViews: { view: EditorView; markers: (drafts: readonly Draft[]) => Extension; moves: (moves: FileMoves) => Extension; boxes: (boxes: readonly AnchoredBox[]) => Extension; wrap: Extension; side?: MoveSide }[] = [];
 
 const fileMoves = computed((): FileMoves => (currentFile.value ? review.movesIn(currentFile.value) : { old: [], new: [] }));
 
@@ -95,6 +99,9 @@ const moveActions: MoveActions = {
 
 /** The shown file's pending comments. */
 const fileDrafts = computed(() => (drafts.value ?? []).filter((draft) => draft.path === currentFile.value?.path));
+
+/** The shown file's Explain boxes. */
+const fileBoxes = computed(() => explain.boxes.filter((box) => box.path === currentFile.value?.path).map(anchored));
 
 /** Counts loads, so only the latest one started may write its answer. */
 let latest = 0;
@@ -139,6 +146,8 @@ watch(
     const newText = sideText(shown.new);
     if (shape === "split") {
       const onSide = (side: string) => inline.filter((thread) => thread.side === side);
+      const oldBoxes = (all: readonly AnchoredBox[]) => explainWidgets(placeOnSide(all.filter(({ side }) => side === "left"), oldText), appContext);
+      const newBoxes = (all: readonly AnchoredBox[]) => explainWidgets(placeOnSide(all.filter(({ side }) => side === "right"), newText), appContext);
       const oldMarkers = (all: readonly Draft[]) => sideMarkers(all, "LEFT", oldText);
       const newMarkers = (all: readonly Draft[]) => sideMarkers(all, "RIGHT", newText);
       const oldMoves = (moves: FileMoves) => moveHeaders(moves.old, "old", oldText, shown.hunks, moveActions);
@@ -149,28 +158,29 @@ watch(
         new: shown.new,
         hunks: shown.hunks,
         extensions: [basics, jumpLine, wrapped(wrap)],
-        oldExtensions: [threadWidgets(placeOnSide(onSide("left"), oldText), review.replyToThread), draftMarkers.of(oldMarkers(fileDrafts.value)), movedBlocks.of(oldMoves(fileMoves.value))],
-        newExtensions: [threadWidgets(placeOnSide(onSide("right"), newText), review.replyToThread), draftMarkers.of(newMarkers(fileDrafts.value)), movedBlocks.of(newMoves(fileMoves.value))],
+        oldExtensions: [threadWidgets(placeOnSide(onSide("left"), oldText), review.replyToThread), draftMarkers.of(oldMarkers(fileDrafts.value)), movedBlocks.of(oldMoves(fileMoves.value)), explainBoxes.of(oldBoxes(fileBoxes.value))],
+        newExtensions: [threadWidgets(placeOnSide(onSide("right"), newText), review.replyToThread), draftMarkers.of(newMarkers(fileDrafts.value)), movedBlocks.of(newMoves(fileMoves.value)), explainBoxes.of(newBoxes(fileBoxes.value))],
         parent,
         collapse,
       });
       editor = split;
       shownViews = [
-        { view: split.a, markers: oldMarkers, moves: oldMoves, wrap, side: "old" },
-        { view: split.b, markers: newMarkers, moves: newMoves, wrap, side: "new" },
+        { view: split.a, markers: oldMarkers, moves: oldMoves, boxes: oldBoxes, wrap, side: "old" },
+        { view: split.b, markers: newMarkers, moves: newMoves, boxes: newBoxes, wrap, side: "new" },
       ];
       goToJump();
       return;
     }
     const threadsShown = threadWidgets(placeUnified(inline, oldText, newText, shown.hunks), review.replyToThread);
+    const boxes = (all: readonly AnchoredBox[]) => explainWidgets(placeUnified(all, oldText, newText, shown.hunks), appContext);
     const markers = (all: readonly Draft[]) => unifiedMarkers(all, newText, shown.hunks);
     // A header where a block arrived goes after any deleted lines and threads at the same place.
     const moves = (all: FileMoves) => [moveHeaders(all.new, "new", newText, shown.hunks, moveActions, -0.25), movedAway(all.old, oldText, newText, shown.hunks, moveActions)];
     const drawn = drawnOld(fileMoves.value.old, oldText, shown.hunks);
-    const extensions = [basics, jumpLine, wrapped(wrapUnified), gitDiffView(shown.old, shown.hunks, { collapse, drawn }), threadsShown, draftMarkers.of(markers(fileDrafts.value)), movedBlocks.of(moves(fileMoves.value))];
+    const extensions = [basics, jumpLine, wrapped(wrapUnified), gitDiffView(shown.old, shown.hunks, { collapse, drawn }), threadsShown, draftMarkers.of(markers(fileDrafts.value)), movedBlocks.of(moves(fileMoves.value)), explainBoxes.of(boxes(fileBoxes.value))];
     const unified = new EditorView({ parent, state: EditorState.create({ doc: shown.new, extensions }) });
     editor = unified;
-    shownViews = [{ view: unified, markers, moves, wrap: wrapUnified }];
+    shownViews = [{ view: unified, markers, moves, boxes, wrap: wrapUnified }];
     goToJump();
   },
   { flush: "post" },
@@ -182,8 +192,13 @@ watch(fileDrafts, (shownDrafts) => {
 });
 
 // Moves found after the diff is shown add their headers to it, and collapsing one hides its lines, also without remaking the editor.
-watch([fileMoves, collapsedEnds], ([shownMoves]) => {
+watch([fileMoves, collapsedEnds, askedLines], ([shownMoves]) => {
   for (const { view, moves } of shownViews) view.dispatch({ effects: movedBlocks.reconfigure(moves(shownMoves)) });
+});
+
+// Nor does asking about a line.
+watch(fileBoxes, (shownBoxes) => {
+  for (const { view, boxes } of shownViews) view.dispatch({ effects: explainBoxes.reconfigure(boxes(shownBoxes)) });
 });
 
 // Wrapping doesn't remake the editor either, so what's expanded stays expanded.

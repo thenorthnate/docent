@@ -227,7 +227,7 @@ Settings' drawer lists its sections as tabs, each with its own route: **Accounts
 
 ```
 ┌─┬ Drawer ───────────────┬ Diff ────────────────────────┬ Agent panel ───────────────┐
-│▣│ Open reviews           │  gutter: ● findings          │ [Findings] [Explain] [Chat]│
+│▣│ Open reviews           │  gutter: ● findings          │ [Findings] [Chat]          │
 │▣│ Files changed          │          💬 comments          │ Your review (pending)      │
 │▣│  (viewed ✓, finding    │  click line number → comment │ ▾ Bugs · 2 rules   4  [on] │
 │▣│   and comment counts)  │  hover line → ? at far right │ ▾ Style · 4 rules  1  [on] │
@@ -250,7 +250,8 @@ Settings' drawer lists its sections as tabs, each with its own route: **Accounts
 - Your pending comments have their own gutter marker, and the file tree counts them beside agent findings.
 - Findings appear only in the agent panel (plus gutter dots and tree counts), **grouped by lens**. Each group shows its steering count (`Style · 4 rules`), its finding count, and an on/off switch for this PR (a switched-off lens offers **Run anyway** and "apply to repo"). Groups start expanded and can be collapsed; a collapsed group shows how many findings it hides. Switching a lens off also hides its gutter dots.
 - Your pending comments are listed above the lens groups as **Your review**. On an untrusted PR they stay visible, and the trust card takes the place of the lens groups.
-- You can click and move the cursor anywhere freely. Agents are only triggered by the `?`. From the keyboard, the `?` is one tab stop in the diff, and the up and down arrows move it between hunks.
+- Explain's questions and answers are in the diff itself, in an orange box under the line they're about (see 5.5).
+- You can click and move the cursor anywhere freely. Agents are only triggered by the `?` and the box it opens. From the keyboard, the `?` is one tab stop in the diff, and the up and down arrows move it between hunks.
 
 ### 5.5 Agents ("lenses") (M2–M3)
 
@@ -267,7 +268,9 @@ All lenses run through agent sessions with `cwd` set to the PR's worktree, so th
 
 Each review lens also receives its steering rules and the General rules (see 5.13). Moved, unchanged lines are left out of lens prompts (see 5.14).
 
-**Explain behaviour**: a `?` appears at the far right of the hovered line, and clicking it opens the Explain tab with a box for your question. If the PR isn't trusted, or its repo has no agent profile, it asks for that first. Docent sends the question with the line you clicked, its **hunk or enclosing symbol**, and the PR's text, so "why is this called X?" is enough. With the box left empty, the agent explains the hunk. Each question stands alone; follow-ups that build on an answer are Chat's job. One Explain runs at a time per PR, and clicking another line cancels the older request.
+**Explain behaviour**: a `?` appears at the far right of the hovered line, and clicking it opens an orange box under the line, with a field for your question. If the PR isn't trusted, or its repo has no agent profile, it asks for that first. Docent sends the question with the line you clicked, its **hunk or enclosing symbol**, and the PR's text, so "why is this called X?" is enough. With the field left empty, the agent explains the hunk. Each question stands alone; follow-ups that build on an answer are Chat's job. One Explain runs at a time per PR, and sending another question cancels the older one.
+
+**Explain answers**: a line that has been asked about keeps its box, collapsed to a count of its questions. The `?` or the box's own arrow expands it to list them, and each question has an arrow that shows its answer. Finished answers are stored, so they are there when the PR is opened again, and asking the same question about the same line shows its answer instead of running the agent. **Re-run** asks for a fresh one; if that fails, the old answer stays. An answer shows only with the head and base commits, the profile and the lens prompt it was asked with. Answers go with the PR's other local records once it closes or merges, and with their profile when it is deleted or its command, arguments or environment change. In unified view, a deleted line's box goes under its whole deleted chunk, as threads do. A hunk chosen from the keyboard has its box under its last line.
 
 **Explain answers**: finished answers are stored, so they can be shown when the PR is opened again. An answer shows only with the head and base commits, the profile and the lens prompt it was asked with. Answers go with the PR's other local records once it closes or merges, and with their profile when it is deleted or its command, arguments or environment change.
 

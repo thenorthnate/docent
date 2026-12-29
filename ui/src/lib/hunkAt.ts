@@ -42,6 +42,10 @@ export function sameLine(a: LineAt | null, b: LineAt | null): boolean {
   return a?.side === b?.side && a?.line === b?.line;
 }
 
+export function sameHunk(a: Hunk, b: Hunk): boolean {
+  return a.old_start === b.old_start && a.old_lines === b.old_lines && a.new_start === b.new_start && a.new_lines === b.new_lines;
+}
+
 /** The first line of `hunk` that `editor` has drawn, or the line `at` if it's given. */
 export function drawnLineOf(hunk: Hunk, editor: DiffEditor, hunks: readonly Hunk[], at: LineAt | null = null): HTMLElement | null {
   for (const element of editor.view.contentDOM.querySelectorAll(LINES)) {

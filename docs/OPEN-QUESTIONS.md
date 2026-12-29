@@ -374,7 +374,7 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | Marking untrusted text | Each piece goes in a tag with a random key, new for every prompt, so PR text can't close it. This lowers the risk of prompt injection but can't rule it out; the read-only lockdown is what limits the harm |
 | Limits | 32 KB each for the description and the hunk, and the prompt says when one was cut. An answer over 256 KB stops the run with an error. The ACP library queues what an agent writes without a limit, so Docent reads events at once and caps the total, rather than making the agent wait |
 | Replacing a running Explain | The new one waits until the old agent has stopped, so two never run on a PR at once |
-| Leaving the PR, or opening it again | Stops its Explain. Its worktree may move to another commit, and until #145 the answer isn't kept |
+| Leaving the PR, or opening it again | Stops its Explain. Its worktree may move to another commit |
 
 ### Changed after trying Explain (#144)
 
@@ -385,7 +385,21 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | What the agent is told | The question, the clicked line and its number, the hunk, and the PR's title and description. From the keyboard, `?` moves between hunks, so there is no line |
 | Whose words the question is | The user's, so it isn't marked as untrusted. It's the only text the webview supplies; the core still reads the line and the hunk from the diff itself. Over 16 KB it's refused |
 | Sending | Enter sends and Shift+Enter starts a new line, as questions are short. Comments keep their own keys |
-| Picking another line | Cancels and drops the last answer, but keeps a question still being written |
+| Picking another line | ~~Cancels and drops the last answer, but keeps a question still being written~~ **changed** in #145: leaves it running, under its own line |
+
+### Added while keeping Explain answers (#145)
+
+| Topic | Decision |
+|---|---|
+| Where answers show | In the diff, in an orange box under the line, as threads and moved-code headers are. It replaces the Explain tab, along with its trust and profile prompts |
+| Which past answers show | All of the line's questions, each with its answer behind an arrow, so none has to be picked as current |
+| Asking a question again | Shows its stored answer. Only **Re-run** starts the agent, and the old answer stays unless the new one finishes |
+| When an answer is current | Same head, base, profile and lens prompt. The PR's title and description don't count, nor do changes to how Docent words the rest of the prompt: Re-run covers those |
+| A profile whose command, arguments or environment change | Its answers are dropped, as it may be another agent or model |
+| A run that finishes after its PR's records are removed | Its answer isn't stored, as nothing would remove it later |
+| Answers kept for older commits | Stay stored, so going back to those commits shows them, until the PR closes |
+| An exact move with an answered line in it | Starts expanded, as with a review thread |
+| The box's state | In a store, not the component: CodeMirror removes a widget that scrolls far out of view |
 
 ### Added while keeping Explain answers (#145)
 
