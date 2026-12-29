@@ -22,7 +22,7 @@ function savedDrawerWidth() {
 }
 
 /** The review page's right-hand panel's tabs. */
-export type PanelTab = "findings" | "explain";
+export type PanelTab = "findings";
 
 export const useShellStore = defineStore("shell", () => {
   const router = useRouter();

@@ -1,4 +1,5 @@
 import type { Channel } from "@tauri-apps/api/core";
+import type { KeptAnswer } from "@/lib/review";
 import type { PullTrust } from "@/stores/trust";
 import type { Mocks } from "../core";
 import { mocks as opened } from "../inbox-to-diff/mocks";
@@ -20,6 +21,31 @@ It would cost a little clarity: \`isLast\` says why the last stop is skipped, wh
 const SHORT = `Customers see this text, and the pull request's description asks for \`45 min\` rather than \`0 h 45 min\`.
 `;
 
+/** Answers from an earlier visit, on a changed line and a deleted one. */
+const KEPT: KeptAnswer[] = [
+  {
+    path: "src/delivery/estimate.ts",
+    hunk: { old_start: 20, old_lines: 0, new_start: 23, new_lines: 1 },
+    line: { side: "new", line: 23 },
+    question: "Can minutes be negative here?",
+    answer: "No. `estimateMinutes` only adds distances and loading times, and nothing else calls `formatEstimate`.",
+  },
+  {
+    path: "src/delivery/estimate.ts",
+    hunk: { old_start: 20, old_lines: 0, new_start: 23, new_lines: 1 },
+    line: { side: "new", line: 23 },
+    question: "Is this tested?",
+    answer: "Yes, by *leaves out zero hours* in `src/delivery/estimate.test.ts`, which formats **45 minutes**.",
+  },
+  {
+    path: "src/delivery/estimate.ts",
+    hunk: { old_start: 8, old_lines: 1, new_start: 8, new_lines: 1 },
+    line: { side: "old", line: 8 },
+    question: "",
+    answer: "Only the comment changes: it now says that loading time is counted.",
+  },
+];
+
 /** Waits for the script to say the agent goes on, so each state holds still for its screenshot. */
 const goOn = () => new Promise((resolve) => addEventListener("demo:go-on", resolve, { once: true }));
 
@@ -31,6 +57,7 @@ export const mocks: Mocks = {
   pull_trust: (): PullTrust => ({ trusted: true, head_repo: "same" }),
   pull_profile: () => ({ repo_id: 1, profile_id: 4 }),
   list_agent_profiles: () => [{ id: 4, name: "Claude Code" }],
+  kept_answers: () => KEPT,
   cancel_explain: () => null,
   explain_hunk: async ({ onText }: { onText: Channel<string> }) => {
     asked++;

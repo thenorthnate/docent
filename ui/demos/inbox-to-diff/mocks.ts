@@ -197,5 +197,6 @@ export const mocks: Mocks = {
   moved_blocks: () => [],
   review_threads: () => THREADS,
   reanchor_drafts: () => [],
+  kept_answers: () => [],
   file_diff: ({ blobs }: { blobs: { new_blob: string } }) => DIFFS[blobs.new_blob],
 };

@@ -13,7 +13,6 @@ const demo: Demo = {
   async run({ page, shot }) {
     const viewer = page.getByTestId("diff-viewer");
     const findings = page.getByTestId("findings-tab");
-    const explain = page.getByTestId("explain-tab");
     /** Turns the wheel over `area`, and waits for the scrolling to stop. */
     const wheel = async (area: "diff" | "panel", by: number) => {
       await page.mouse.move(area === "diff" ? 550 : 1000, 500);
@@ -49,17 +48,13 @@ const demo: Demo = {
     const back = await places();
     check((await lineAt()) === line && back.findings === end.findings, "both to keep their places when the panel is back");
 
-    await page.getByTestId("panel-tab-explain").click();
-    await page.getByTestId("panel-tab-findings").click();
-    check((await placeOf(findings)) === end.findings, "Findings to keep its place across tabs");
-
     await page.locator(".cm-changedLine").filter({ visible: true }).nth(6).hover();
     await page.getByTestId("explain").click();
     await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
     await page.getByRole("dialog").waitFor({ state: "hidden" });
-    await explain.waitFor();
-    check((await placeOf(explain)) === 0 && (await lineAt()) === line, "Explain to start at its top, and the diff to stay put");
-    await shot("Clicking ? on a hunk shows Explain beside the same place in the diff");
+    await page.getByTestId("explain-box").waitFor();
+    check((await placeOf(findings)) === end.findings && (await lineAt()) === line, "the diff and the panel to stay put");
+    await shot("Clicking ? on a line opens a box under it, and neither the diff nor the panel moves");
 
     const number = viewer.locator(".cm-lineNumbers .cm-gutterElement", { hasText: /^40$/ });
     await number.click();

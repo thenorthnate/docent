@@ -1,9 +1,7 @@
 /** A Vue component as a CodeMirror widget. */
-import { type App, type Component, createApp } from "vue";
+import { type AppContext, type Component, createVNode, render } from "vue";
 import { WidgetType } from "@codemirror/view";
 
-/** The Vue app inside each widget's element, so it's unmounted with it. */
-const mounted = new WeakMap<HTMLElement, App>();
 /** The element last drawn for each thing a widget shows. */
 const elements = new WeakMap<object, HTMLElement>();
 /** The last known height of each thing a widget shows. */
@@ -16,7 +14,8 @@ export function widgetElement(shows: object): HTMLElement | undefined {
 
 /**
  * Shows `component`, given `props`, in an element of class `className`. It's
- * an app of its own, so it gets everything it needs through its props.
+ * outside the app's tree, so it gets everything it needs through its props,
+ * or the stores and router through the app's `context`.
  * `shows` is what the widget is of: another with the same one is the same
  * widget, so its element is kept.
  */
@@ -26,6 +25,7 @@ export class VueWidget extends WidgetType {
     readonly props: Record<string, unknown>,
     readonly className: string,
     readonly shows: object,
+    readonly context: AppContext | null = null,
   ) {
     super();
   }
@@ -37,9 +37,9 @@ export class VueWidget extends WidgetType {
   toDOM(): HTMLElement {
     const dom = document.createElement("div");
     dom.className = this.className;
-    const app = createApp(this.component, this.props);
-    app.mount(dom);
-    mounted.set(dom, app);
+    const node = createVNode(this.component, this.props);
+    node.appContext = this.context;
+    render(node, dom);
     elements.set(this.shows, dom);
     return dom;
   }
@@ -57,8 +57,7 @@ export class VueWidget extends WidgetType {
   }
 
   destroy(dom: HTMLElement): void {
-    mounted.get(dom)?.unmount();
-    mounted.delete(dom);
+    render(null, dom);
     if (elements.get(this.shows) === dom) elements.delete(this.shows);
   }
 

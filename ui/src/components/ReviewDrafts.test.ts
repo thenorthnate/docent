@@ -144,7 +144,7 @@ describe("Your review", () => {
   it("brings the comment box into view when a comment starts or moves to another line", async () => {
     const { wrapper, panel, select, clickLine } = await mountApp();
     await select(0);
-    await wrapper.get("[data-testid=panel-tab-explain]").trigger("click");
+    await wrapper.get("[aria-controls=review-panel]").trigger("click");
     const box = () => panel().get("[data-testid=comment-box]");
     const shown: boolean[] = [];
     const scrolled = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => void shown.push(box().isVisible()));
@@ -247,7 +247,7 @@ describe("Your review", () => {
     await panel().findAll("[data-testid=draft]")[1].get("[data-testid=delete-draft]").trigger("click");
     await flushPromises();
 
-    expect(sent.filter((s) => s.cmd !== "reanchor_drafts")).toEqual([
+    expect(sent.filter((s) => !["reanchor_drafts", "kept_answers"].includes(s.cmd))).toEqual([
       { cmd: "edit_draft", args: { id: 3, body: "First." } },
       { cmd: "delete_draft", args: { id: 4 } },
     ]);

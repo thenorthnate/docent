@@ -10,11 +10,14 @@ import { type Extension, Text } from "@codemirror/state";
 import { Decoration, EditorView } from "@codemirror/view";
 import ReviewThreadCard from "@/components/ReviewThreadCard.vue";
 import { span } from "@/lib/gitChunks";
-import type { Hunk, ReplyToThread, ReviewThread } from "@/lib/review";
+import type { DiffSide, Hunk, ReplyToThread, ReviewThread } from "@/lib/review";
 import { VueWidget } from "@/lib/vueWidget";
 
-/** Where a thread's widget goes: a document position, and which side of it. */
-type Placed = { thread: ReviewThread; at: number; side: number };
+/** Something that goes under a line of the diff, such as a thread. */
+type OnLine = { side: DiffSide; line: number | null };
+
+/** Where the widget of `item` goes: a document position, and which side of it. */
+export type Placed<T> = { item: T; at: number; side: number };
 
 /**
  * Under a line, after anything else there. A deleted chunk's widget is at
@@ -34,25 +37,25 @@ export function hasLine(lines: number, line: number): boolean {
 }
 
 /** Under line `line` of `doc`, or `null` when `doc` has no such line. */
-function underLine(thread: ReviewThread, doc: Text, line: number): Placed | null {
+function underLine<T>(item: T, doc: Text, line: number): Placed<T> | null {
   if (!hasLine(doc.lines, line)) return null;
-  return { thread, at: doc.line(line).to, side: UNDER_LINE };
+  return { item, at: doc.line(line).to, side: UNDER_LINE };
 }
 
-/** Each thread under its line in one side's `doc`, for the split view. */
-export function placeOnSide(threads: readonly ReviewThread[], doc: Text): Placed[] {
-  return threads.flatMap((thread) => underLine(thread, doc, thread.line ?? 0) ?? []);
+/** Each of `items` under its line in one side's `doc`, for the split view. */
+export function placeOnSide<T extends OnLine>(items: readonly T[], doc: Text): Placed<T>[] {
+  return items.flatMap((item) => underLine(item, doc, item.line ?? 0) ?? []);
 }
 
-/** Each thread in the unified view of `old` against `doc`, the new side, which git's `hunks` compare. */
-export function placeUnified(threads: readonly ReviewThread[], old: Text, doc: Text, hunks: readonly Hunk[]): Placed[] {
-  return threads.flatMap((thread) => {
-    const line = thread.line ?? 0;
-    if (thread.side === "right") return underLine(thread, doc, line) ?? [];
+/** Each of `items` in the unified view of `old` against `doc`, the new side, which git's `hunks` compare. */
+export function placeUnified<T extends OnLine>(items: readonly T[], old: Text, doc: Text, hunks: readonly Hunk[]): Placed<T>[] {
+  return items.flatMap((item) => {
+    const line = item.line ?? 0;
+    if (item.side === "right") return underLine(item, doc, line) ?? [];
     if (!hasLine(old.lines, line)) return [];
     const deleted = deletedHunk(line, hunks);
-    if (deleted) return { thread, at: span(doc, deleted.new_start, deleted.new_lines)[0], side: UNDER_DELETED_CHUNK };
-    return underLine(thread, doc, unchangedNewLine(line, hunks)) ?? [];
+    if (deleted) return { item, at: span(doc, deleted.new_start, deleted.new_lines)[0], side: UNDER_DELETED_CHUNK };
+    return underLine(item, doc, unchangedNewLine(line, hunks)) ?? [];
   });
 }
 
@@ -77,8 +80,8 @@ const threadTheme = EditorView.theme({
 });
 
 /** Shows `placed` threads as block widgets, replied to with `reply`. The document never changes, so the set is fixed. */
-export function threadWidgets(placed: readonly Placed[], reply?: ReplyToThread): Extension {
-  const ranges = placed.map(({ thread, at, side }) => {
+export function threadWidgets(placed: readonly Placed<ReviewThread>[], reply?: ReplyToThread): Extension {
+  const ranges = placed.map(({ item: thread, at, side }) => {
     const widget = new VueWidget(ReviewThreadCard, { thread, reply }, "cm-review-thread", thread);
     return Decoration.widget({ widget, block: true, side }).range(at);
   });
