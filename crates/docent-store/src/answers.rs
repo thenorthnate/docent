@@ -1,6 +1,8 @@
 //! Explain's finished answers (PLAN §5.5), kept so none is asked for twice.
 
-use crate::{LineChange, ProfileId, RepoId, Side, Store, StoreError, pr_number};
+use sqlx::types::Json;
+
+use crate::{LineChange, NewAgentProfile, ProfileId, RepoId, Side, Store, StoreError, pr_number};
 
 /// What an answer was asked with. It counts as current only while all of it
 /// is the same.
@@ -81,10 +83,12 @@ fn column(line: u64) -> Result<i64, StoreError> {
 impl Store {
     /// Keeps `answer`, in place of the last one to the same question about
     /// the same line or hunk. A PR with no worktree on record closed while the
-    /// agent ran, so its answer is dropped: nothing would remove it later.
+    /// agent ran, so its answer is dropped: nothing would remove it later. So
+    /// is one from `ran` if the profile starts another agent by now.
     pub async fn keep_answer(
         &self,
         scope: &AnswerScope<'_>,
+        ran: &NewAgentProfile,
         answer: &ExplainAnswer,
     ) -> Result<(), StoreError> {
         let hunk = &answer.hunk;
@@ -98,12 +102,16 @@ impl Store {
                  AND profile_id = ?5 AND prompt = ?6 AND path = ?7 \
                  AND side IS ?12 AND line IS ?13 AND question = ?14 \
                  AND (line IS NOT NULL OR (old_start = ?8 AND old_lines = ?9 \
-                     AND new_start = ?10 AND new_lines = ?11))";
+                     AND new_start = ?10 AND new_lines = ?11)) \
+                 AND EXISTS (SELECT 1 FROM agent_profiles WHERE id = ?5 \
+                     AND command = ?16 AND args_json = ?17 AND env_json = ?18)";
         let add = "INSERT INTO explain_answers (repo_id, number, base_sha, head_sha, \
                  profile_id, prompt, path, old_start, old_lines, new_start, new_lines, \
                  side, line, question, answer_md) \
              SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15 \
-             WHERE EXISTS (SELECT 1 FROM worktrees WHERE repo_id = ?1 AND number = ?2)";
+             WHERE EXISTS (SELECT 1 FROM worktrees WHERE repo_id = ?1 AND number = ?2) \
+                 AND EXISTS (SELECT 1 FROM agent_profiles WHERE id = ?5 \
+                     AND command = ?16 AND args_json = ?17 AND env_json = ?18)";
         for query in [replace, add] {
             let done = sqlx::query(query)
                 .bind(scope.repo)
@@ -121,6 +129,9 @@ impl Store {
                 .bind(line)
                 .bind(&answer.question)
                 .bind(&answer.answer)
+                .bind(&ran.command)
+                .bind(Json(&ran.args))
+                .bind(Json(&ran.env))
                 .execute(&self.pool)
                 .await?;
             if done.rows_affected() > 0 {

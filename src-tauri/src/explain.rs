@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use docent_agents::{AgentBackend, CancellationToken, Lens, RunEnd, RunEvent};
+use docent_agents::{AgentBackend, CancellationToken, Lens, RunEnd, RunEvent, profiles};
 use docent_forge::Forge;
 use docent_git::{DiffOptions, FileDiff, Hunk};
 use docent_store::{AnswerScope, ExplainAnswer, LineChange, ProfileId, RepoId, Store};
@@ -214,6 +214,8 @@ pub async fn explain(
     }
     let lens = Lens::explain()?;
     let (repo, run) = prepare(forge, worktrees, request, &lens).await?;
+    // Changed in Settings while the agent runs, it's no longer what answered.
+    let ran = profiles::find(&worktrees.store, run.profile).await?;
     let (tx, rx) = unbounded_channel();
     let (ended, answer) = tokio::join!(
         run_agent(forge, worktrees, backend, &run, tx, cancel.clone()),
@@ -239,7 +241,7 @@ pub async fn explain(
         (RunEnd::Finished, Answer::Text(answer)) => {
             let scope = scope(&request.range, repo, run.profile, &lens);
             let answer = to_keep(request, answer);
-            let kept = worktrees.store.keep_answer(&scope, &answer).await;
+            let kept = worktrees.store.keep_answer(&scope, &ran, &answer).await;
             // The user has the answer all the same.
             if let Err(err) = kept {
                 eprintln!("Could not keep an Explain answer: {err}");
@@ -376,7 +378,7 @@ mod tests {
     use super::*;
     use crate::pr_fixture::Fixture;
     use crate::worktrees::{Busy, InUse};
-    use docent_agents::{AcpBackend, RunningAgents, profiles};
+    use docent_agents::{AcpBackend, RunningAgents};
     use docent_forge::{CiStatus, FakeForge, HeadRepo, PullOrigin, PullOverview};
     use docent_store::NewAgentProfile;
     use serde_json::{Value, json};
@@ -852,6 +854,43 @@ mod tests {
             assert_eq!(kept, []);
         }
         pr.f.store.set_repo_profile(pr.f.repo, None).await.unwrap();
+        assert_eq!(pr.kept().await, json!([]));
+    }
+
+    /// The profile is another agent by the time the old one has answered.
+    #[tokio::test]
+    async fn an_answer_is_not_kept_when_its_profile_was_changed_meanwhile() {
+        let pr = Pr::new([]).await;
+        let changed = pr.f.data.path().join("changed");
+        let script = json!([
+            "read", { "reply": { "protocolVersion": 1 } },
+            "read", { "reply": { "sessionId": "s1" } },
+            "read",
+            says("Hi"),
+            { "shell": format!("until test -e {}; do sleep 0.05; done", changed.display()) },
+            end_turn("end_turn"),
+        ]);
+        std::fs::write(pr.f.data.path().join("script"), script.to_string()).unwrap();
+        let (spoke, spoken) = tokio::sync::oneshot::channel();
+        let spoke = Mutex::new(Some(spoke));
+        let asking = pr.ask(pr.request(), |_| {
+            if let Some(spoke) = spoke.lock().unwrap().take() {
+                let _ = spoke.send(());
+            }
+        });
+        let changing = async {
+            soon(spoken).await.unwrap();
+            let saved = pr.f.store.agent_profiles().await.unwrap().remove(0);
+            let mut other = saved.profile;
+            other.args.push("--model=other".into());
+            let updated = pr.f.store.update_agent_profile(saved.id, &other).await;
+            updated.unwrap();
+            std::fs::write(&changed, "").unwrap();
+        };
+
+        let (ended, ()) = tokio::join!(asking, changing);
+
+        assert_eq!(ended, Ok(RunEnd::Finished));
         assert_eq!(pr.kept().await, json!([]));
     }
 

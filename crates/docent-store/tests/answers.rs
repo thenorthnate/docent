@@ -61,7 +61,9 @@ fn answer(question: &str, answer: &str) -> ExplainAnswer {
 }
 
 async fn keep(store: &Store, scope: &AnswerScope<'_>, answer: ExplainAnswer) {
-    store.keep_answer(scope, &answer).await.expect("keeps");
+    let ran = profile("Claude");
+    let kept = store.keep_answer(scope, &ran, &answer).await;
+    kept.expect("keeps");
 }
 
 #[tokio::test]
@@ -143,7 +145,7 @@ async fn asking_again_replaces_that_answer_where_it_was() {
         hunk(9),
     ];
     for answer in &first {
-        store.keep_answer(&scope, answer).await.unwrap();
+        keep(&store, &scope, answer.clone()).await;
     }
 
     // Ignoring whitespace can give the same line another hunk.
@@ -154,7 +156,7 @@ async fn asking_again_replaces_that_answer_where_it_was() {
         },
         ..answer("Why?", "Second.")
     };
-    store.keep_answer(&scope, &again).await.unwrap();
+    keep(&store, &scope, again.clone()).await;
 
     let mut expected = first.to_vec();
     expected[0] = again;
@@ -205,6 +207,9 @@ async fn a_profile_that_starts_another_agent_loses_its_answers() {
 
         change(&mut edited);
         store.update_agent_profile(id, &edited).await.unwrap();
+        assert_eq!(store.answers(&scope).await.unwrap(), []);
+        // The old agent finishes just after.
+        keep(&store, &scope, answer("Why?", "Late.")).await;
         assert_eq!(store.answers(&scope).await.unwrap(), []);
     }
 }
