@@ -73,7 +73,10 @@ async function mountApp(path: string, files: Answer = () => FILES, others: Recor
 }
 
 enableAutoUnmount(afterEach);
-afterEach(() => clearMocks());
+afterEach(() => {
+  clearMocks();
+  localStorage.clear();
+});
 
 describe("ReviewDrawer", () => {
   it("asks for the files between the forge's base and the worktree's head", async () => {
@@ -362,7 +365,7 @@ describe("Open reviews", () => {
   it("offers no way to remove a worktree", async () => {
     const { openReviews } = await mountApp(PR_PATH, undefined, { list_open_reviews: () => REVIEWS });
 
-    expect(openReviews().findAll("button")).toHaveLength(0);
+    expect(openReviews().findAll("button").map((b) => b.text())).toEqual(["Open reviews 2"]);
     expect(openReviews().text()).not.toMatch(/remove/i);
   });
 
@@ -396,5 +399,24 @@ describe("Open reviews", () => {
     });
 
     expect(openReviews().get("[role=alert]").text()).toBe("Docent's database failed: locked");
+  });
+
+  describe("collapsing", () => {
+    type OpenReviews = Awaited<ReturnType<typeof mountApp>>["openReviews"];
+    const toggle = (openReviews: OpenReviews) => openReviews().get("h3 button");
+
+    it("starts expanded, and the heading hides and shows the list", async () => {
+      const { openReviews } = await mountApp("/review", undefined, { list_open_reviews: () => REVIEWS });
+      expect(toggle(openReviews).attributes("aria-expanded")).toBe("true");
+      expect(openReviews().findAll("li")).toHaveLength(2);
+
+      await toggle(openReviews).trigger("click");
+      expect(toggle(openReviews).attributes("aria-expanded")).toBe("false");
+      expect(openReviews().findAll("li")).toHaveLength(0);
+
+      await toggle(openReviews).trigger("click");
+      expect(toggle(openReviews).attributes("aria-expanded")).toBe("true");
+      expect(openReviews().findAll("li")).toHaveLength(2);
+    });
   });
 });
