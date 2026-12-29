@@ -19,17 +19,19 @@ import { jumpLine, landOnLine, landOnWidget, type MoveActions, movedBlocks, move
 import { drawnOld, landUnified, movedAway } from "@/lib/movedAway";
 import { hasLine, type Placed, placeOnSide, placeUnified, sideText, threadWidgets } from "@/lib/threadWidgets";
 import { widgetElement } from "@/lib/vueWidget";
-import { keepPlace, lineWrapping, wrapSplit, wrapUnified } from "@/lib/wrapLines";
+import { keepPlace, letPlaceGo, lineWrapping, wrapSplit, wrapUnified } from "@/lib/wrapLines";
 import type { ChangedFile, CommentSide, DiffSide, Draft, FileDiff, MovedBlock, MoveSide } from "@/lib/review";
 import { type DiffLayout, useDiffViewStore } from "@/stores/diffView";
 import { useExplainStore } from "@/stores/explain";
 import { type CommentTarget, useReviewStore } from "@/stores/review";
+import { useShellStore } from "@/stores/shell";
 
 const review = useReviewStore();
 const explain = useExplainStore();
 const { range, currentFile, movesError, collapsedEnds, askedLines, commentedLines, jump, threads, threadsError, drafts, target } = storeToRefs(review);
 /** What the boxes under lines need to use the app's stores and router. */
 const { appContext } = getCurrentInstance()!;
+const shell = useShellStore();
 const view = useDiffViewStore();
 const { layout, ignoreWhitespace, collapseUnchanged, wrapLines } = storeToRefs(view);
 
@@ -223,6 +225,7 @@ function revealBox() {
   if (at === revealed) return;
   revealed = at;
   if (!at) return;
+  letPlaceGo();
   const box = topElement(({ shows }) => shows === at) ?? widgetElement(at);
   if (box) return box.scrollIntoView({ block: "nearest" });
   // A range's last line can be too far from the line just clicked to be drawn.
@@ -239,9 +242,12 @@ watch(inlineComments, (shown) => {
   };
   keepPlace(shownViews.map(({ view }) => view), change, revealBox);
 });
-// A box at the top isn't in the editor.
-watch(topComments, revealBox, { flush: "post" });
-onMounted(revealBox);
+// A box at the top isn't in the editor. One that is waits for the editor to settle, which would undo the scroll.
+function revealTopBox() {
+  if (topElement(({ shows }) => shows === target.value)) revealBox();
+}
+watch(topComments, revealTopBox, { flush: "post" });
+onMounted(revealTopBox);
 
 /** The inline comment that `is` finds, by the editor it's in and its place there. */
 function placed(is: (comment: DiffComment) => boolean) {
@@ -279,11 +285,16 @@ watch(wrapLines, (on) => {
   });
 });
 
+// Hiding or showing the panel changes the diff's width, so what's above the code being read, such as
+// comments, can take more or fewer rows. This runs just before the page changes.
+watch(() => shell.reviewPanelOpen, () => keepPlace(shownViews.map(({ view }) => view), () => {}));
+
 /** Goes to the pending comment or the end of a move that was asked for, if its file is the one shown. Otherwise the editor made for that file does. */
 function goToJump() {
   const to = jump.value;
   const shown = diff.value;
   if (!to || to.file !== currentFile.value) return;
+  letPlaceGo();
   const isWanted = ({ shows }: DiffComment) => "draft" in to && "id" in shows && shows.id === to.draft;
   const card = topElement(isWanted);
   if (card) {

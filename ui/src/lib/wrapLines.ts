@@ -253,17 +253,26 @@ function lineAtTop(views: readonly EditorView[], { top, bottom }: DOMRect) {
 /** The most frames a place is kept for, and how many it must stay put to be done. */
 const MAX_FRAMES = 30;
 const STILL_FRAMES = 3;
+/** Counts places kept, so only the latest one is followed: an older one would undo a scroll made since. */
+let latest = 0;
+
+/** Stops keeping the last place, for a scroll that's meant to leave it. */
+export function letPlaceGo() {
+  latest++;
+}
 
 /**
  * Makes `change`, which changes the height of lines in `views`, with the
  * first line in view staying where it is on the screen. The page scrolls
  * rather than the editor, so CodeMirror doesn't correct for it. Lines are
  * measured over the next few frames as they're drawn, so it's corrected
- * until they settle, and then `settled` is called.
+ * until they settle, and then `settled` is called. At the top of the page
+ * nothing above the screen can change, so it stays there.
  */
 export function keepPlace(views: readonly EditorView[], change: () => void, settled?: () => void) {
   const scroller = views.length ? scrollerOf(views[0].dom) : null;
-  const page = scroller?.getBoundingClientRect();
+  const id = ++latest;
+  const page = scroller?.scrollTop ? scroller.getBoundingClientRect() : null;
   const line = page && lineAtTop(views, page);
   if (!scroller || !page || !line) {
     change();
@@ -289,7 +298,7 @@ export function keepPlace(views: readonly EditorView[], change: () => void, sett
   const follow = (frames: number, still: number) => {
     if (frames === 0 || still === STILL_FRAMES) return settled?.();
     requestAnimationFrame(() => {
-      if (view.dom.isConnected) follow(frames - 1, putBack() ? 0 : still + 1);
+      if (id === latest && view.dom.isConnected) follow(frames - 1, putBack() ? 0 : still + 1);
     });
   };
   follow(MAX_FRAMES, 0);
