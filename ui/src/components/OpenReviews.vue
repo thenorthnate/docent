@@ -71,7 +71,7 @@ function reviewRoute(item: OpenReview) {
       <button
         type="button"
         :aria-expanded="shell.openReviewsExpanded"
-        class="flex w-full items-center gap-1 rounded-sm text-left uppercase hover:text-foreground"
+        class="flex w-full cursor-pointer items-center gap-1 rounded-sm text-left uppercase hover:text-foreground"
         @click="shell.setOpenReviewsExpanded(!shell.openReviewsExpanded)"
       >
         <component

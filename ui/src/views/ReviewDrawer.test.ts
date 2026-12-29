@@ -8,6 +8,7 @@ import { createAppRouter } from "@/router";
 import type { ChangedFile, OpenReview } from "@/lib/review";
 import type { ViewedFile } from "@/lib/viewed";
 import { useReviewStore } from "@/stores/review";
+import { OPEN_REVIEWS_KEY } from "@/stores/shell";
 
 const BASE = "b".repeat(40);
 const HEAD = "a".repeat(40);
@@ -450,14 +451,14 @@ describe("Open reviews", () => {
     });
 
     it("still shows a load error when collapsed", async () => {
+      localStorage.setItem(OPEN_REVIEWS_KEY, "false");
       const { openReviews } = await mountApp("/review", undefined, {
         list_open_reviews: () => {
           throw { kind: "database", message: "Docent's database failed: locked" };
         },
       });
 
-      await toggle(openReviews).trigger("click");
-
+      expect(toggle(openReviews).attributes("aria-expanded")).toBe("false");
       expect(openReviews().get("[role=alert]").text()).toBe("Docent's database failed: locked");
     });
 
