@@ -5,7 +5,17 @@ default:
     @just --list
 
 # Run every gate CI runs
-check: fmt clippy test ui-lint ui-typecheck ui-test
+check: node-version fmt clippy test ui-lint ui-typecheck ui-test
+
+# The running Node is the version .nvmrc pins
+node-version:
+    #!/bin/sh
+    pinned="v$(cat .nvmrc)"
+    running="$(node --version || echo none)"
+    if [ "$running" != "$pinned" ]; then
+        echo "This repo needs Node $pinned (from .nvmrc), but Node $running is running. With nvm, run: nvm install" >&2
+        exit 1
+    fi
 
 # Rust formatting
 fmt:
