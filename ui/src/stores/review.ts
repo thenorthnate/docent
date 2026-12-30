@@ -313,6 +313,9 @@ export const useReviewStore = defineStore("review", () => {
   /** Why the last review was not submitted, as the core's `{ kind, message }`. */
   const submitError = shallowRef<{ kind: string; message: string } | null>(null);
 
+  /** The PR a review was last submitted on, set anew each time one goes out. */
+  const submitted = shallowRef<PullRange | null>(null);
+
   /** Paths whose tick or untick is being saved. */
   const saving = new Set<string>();
 
@@ -548,6 +551,7 @@ export const useReviewStore = defineStore("review", () => {
       // have gone out, if only the forge's answer was lost.
       useInboxStore().markStale();
     }
+    submitted.value = { ...at };
     if (range.value !== at) return true;
     await Promise.all([loadDrafts(latest, at), loadThreads(latest, at)]);
     if (notCleared && range.value === at) draftsError.value = notCleared;
@@ -654,6 +658,7 @@ export const useReviewStore = defineStore("review", () => {
     hasStale,
     submitting,
     submitError,
+    submitted,
     submitReview,
     load,
     show,

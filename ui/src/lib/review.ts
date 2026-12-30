@@ -14,6 +14,8 @@ export type PullOverview = {
   timeline: TimelineItem[];
   /** There are earlier timeline items than Docent fetched. */
   timeline_truncated: boolean;
+  /** Your latest submitted review, or `null` when you haven't reviewed it. Replies in threads don't count. */
+  your_review: SubmittedReview | null;
 };
 
 export type CheckState = "passing" | "failing" | "pending" | "skipped";
@@ -22,13 +24,16 @@ export type Check = { name: string; state: CheckState };
 
 export type ReviewVerdict = "approved" | "changes_requested" | "commented" | "dismissed";
 
+/** A review as it was submitted. `at` is the forge's RFC 3339 timestamp. */
+export type SubmittedReview = { verdict: ReviewVerdict; at: string };
+
 /** A timeline event. `at` is the forge's RFC 3339 timestamp. */
 export type TimelineItem =
   | { kind: "commit"; sha: string; headline: string; author: string; at: string }
   | { kind: "review"; author: string; verdict: ReviewVerdict; body: string | null; at: string }
   | { kind: "comment"; author: string; body: string; at: string };
 
-/** How the timeline words each review verdict, after the author's login. */
+/** How each review verdict is worded, after the author's login or "You". */
 export const VERDICT_LABELS: Record<ReviewVerdict, string> = {
   approved: "approved",
   changes_requested: "requested changes",

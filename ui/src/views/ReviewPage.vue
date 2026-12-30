@@ -8,6 +8,7 @@ import PrWorktree from "@/components/PrWorktree.vue";
 import PullOverview from "@/components/PullOverview.vue";
 import ReviewPanel from "@/components/ReviewPanel.vue";
 import SubmitReview from "@/components/SubmitReview.vue";
+import YourLatestReview from "@/components/YourLatestReview.vue";
 import { Button } from "@/components/ui/button";
 import { messageOf } from "@/lib/ipc";
 import { CI_ICONS, CI_LABELS, pullKey } from "@/lib/pull";
@@ -41,6 +42,15 @@ const pr = computed(() => {
 const overview = ref<Overview | null>(null);
 const error = ref<string | null>(null);
 const loading = ref(false);
+/** Why the page couldn't be read again after a submit. What it showed stays. */
+const refreshError = ref<string | null>(null);
+
+/**
+ * The base the diff compares, as the forge gave it when the PR was opened. A
+ * later read may find the base branch moved, which mustn't reload the files
+ * and lose your place.
+ */
+const baseSha = ref<string | null>(null);
 
 /** The head the PR's worktree is at, once it's ready. */
 const headSha = ref<string | null>(null);
@@ -91,6 +101,8 @@ watch(
     const opened = pr.value;
     const id = ++latest;
     overview.value = null;
+    baseSha.value = null;
+    refreshError.value = null;
     headSha.value = null;
     tab.value = "overview";
     error.value = null;
@@ -100,7 +112,9 @@ watch(
     loading.value = true;
     try {
       const found = await invoke<Overview>("pull_overview", opened);
-      if (id === latest) overview.value = found;
+      if (id !== latest) return;
+      overview.value = found;
+      baseSha.value = found.base_sha;
     } catch (err) {
       if (id === latest) error.value = messageOf(err);
     } finally {
@@ -110,9 +124,28 @@ watch(
   { immediate: true },
 );
 
+/** Reads the PR again after your review went out, for the header and Timeline to show it. */
+async function refresh() {
+  const opened = pr.value;
+  const id = ++latest;
+  refreshError.value = null;
+  try {
+    const found = await invoke<Overview>("pull_overview", opened!);
+    if (id === latest) overview.value = found;
+  } catch (err) {
+    if (id === latest) refreshError.value = messageOf(err);
+  }
+}
+watch(
+  () => review.submitted,
+  (at) => {
+    if (at && pr.value && pullKey(at) === pullKey(pr.value)) void refresh();
+  },
+);
+
 // The drawer's files: known once the forge has given the base and the worktree the head.
 watch(
-  [() => (pr.value ? pullKey(pr.value) : null), () => overview.value?.base_sha, headSha],
+  [() => (pr.value ? pullKey(pr.value) : null), baseSha, headSha],
   ([, base_sha, head_sha]) => {
     void review.show(pr.value && base_sha && head_sha ? { ...pr.value, base_sha, head_sha } : null);
   },
@@ -169,6 +202,17 @@ watch(
             />
             {{ CI_LABELS[overview.ci] }}
           </span>
+          <span
+            v-if="refreshError"
+            role="alert"
+            data-testid="refresh-error"
+            class="text-sm text-destructive"
+            :title="refreshError"
+          >Review submitted, but this page couldn't be refreshed.</span>
+          <YourLatestReview
+            v-else-if="overview?.your_review"
+            :review="overview.your_review"
+          />
           <SubmitReview />
           <Button
             variant="ghost"
