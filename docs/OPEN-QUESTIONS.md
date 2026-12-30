@@ -283,7 +283,7 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | Collapse unchanged | A toggle in the diff toolbar, collapsed by default with 3 context lines, remembered across restarts |
 | Settings layout | One drawer tab and route per section: Accounts, Repositories, Appearance, Data & storage |
 | Watched repos | Managed in Settings → Repositories, not the inbox drawer. The inbox keeps an empty state and the inline **Watch** on the unwatched line |
-| Open reviews | The Review drawer lists every PR worktree on disk, read-only; removal stays in Settings → Data & storage. Its heading collapses the list, expanded by default and remembered across restarts (#203) |
+| Open reviews | The Review drawer lists every PR worktree on disk, read-only. ~~Removal stays in Settings → Data & storage~~ **Changed** in #61: each review's own page shows its worktree's disk use and removes it, so there's no second list in Settings. Its heading collapses the list, expanded by default and remembered across restarts (#203) |
 
 ### Added while building syntax highlighting (#86)
 
