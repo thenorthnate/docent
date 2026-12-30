@@ -70,6 +70,8 @@ async fn threads_carry_their_place_state_and_comments() {
     assert_eq!(
         found,
         PullThreads {
+            // The commit GitHub counts the lines at.
+            head_sha: "6dcb09b5b57875f334f61aebed695e2e4193db5e".to_string(),
             threads: vec![
                 ReviewThread {
                     // Past `i32`, as github.com's comment IDs now are.
@@ -130,7 +132,7 @@ async fn many_threads_are_marked_truncated_and_unreadable_ones_skipped() {
         "author": { "login": "mona" }, "body": "Hm.", "createdAt": "2026-11-12T09:00:00Z",
         "diffHunk": "@@ -1 +1 @@\n-a\n+b",
     });
-    let body = serde_json::json!({ "data": { "repository": { "pullRequest": { "reviewThreads": {
+    let body = serde_json::json!({ "data": { "repository": { "pullRequest": { "headRefOid": "a1", "reviewThreads": {
         "pageInfo": { "hasNextPage": true },
         "nodes": [
             // A side and subject GitHub might add later read as the head and a line.
