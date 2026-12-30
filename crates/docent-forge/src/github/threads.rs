@@ -1,13 +1,18 @@
-//! A PR's review threads: one GraphQL query, and a REST call to reply to
-//! one. Sides and subjects are matched
-//! as strings, and a thread Docent can't read is skipped, so a value GitHub
-//! adds later can't fail the whole response.
+//! A PR's review threads: one GraphQL query, and REST calls to start one and
+//! to reply to one. Sides and subjects are matched as strings, and a thread
+//! Docent can't read is skipped, so a value GitHub adds later can't fail the
+//! whole response.
 
+use octocrab::service::middleware::retry::RetryConfig;
 use serde::Deserialize;
 
 use super::overview::{Actor, Lenient, login, query_pull};
-use super::{ApiError, RepoName, post};
-use crate::{DiffSide, Host, PullThreads, ReviewThread, ThreadComment, ThreadSubject, Token};
+use super::submit::{names_pending_review, side_name};
+use super::{ApiError, RepoName, api_error, client_retrying, post};
+use crate::{
+    CommentPlace, DiffSide, Host, NewReviewComment, PullThreads, ReviewThread, ThreadComment,
+    ThreadSubject, Token,
+};
 
 /// The query. It fetches the first 100 threads and the first 100 comments in
 /// each, GitHub's limit per connection.
@@ -164,4 +169,141 @@ pub(crate) async fn reply_to_thread(
         body: posted.body,
         at: posted.created_at,
     })
+}
+
+/// A comment on lines or a file, as the REST API takes it.
+#[derive(serde::Serialize)]
+struct CommentBody<'a> {
+    path: &'a str,
+    body: &'a str,
+    commit_id: &'a str,
+    #[serde(flatten)]
+    place: PlaceBody,
+}
+
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+enum PlaceBody {
+    File {
+        subject_type: &'static str,
+    },
+    Line {
+        side: &'static str,
+        line: u64,
+    },
+    Range {
+        start_side: &'static str,
+        start_line: u64,
+        side: &'static str,
+        line: u64,
+    },
+}
+
+impl From<CommentPlace> for PlaceBody {
+    fn from(place: CommentPlace) -> Self {
+        let CommentPlace::Lines { side, start, end } = place else {
+            return Self::File {
+                subject_type: "file",
+            };
+        };
+        let side = side_name(side);
+        if start == end {
+            Self::Line { side, line: end }
+        } else {
+            Self::Range {
+                start_side: side,
+                start_line: start,
+                side,
+                line: end,
+            }
+        }
+    }
+}
+
+/// A comment as the REST API returns it. Only what a thread can't do without
+/// is required: by the time this is read, the comment is posted.
+#[derive(Deserialize)]
+struct PostedComment {
+    id: u64,
+    user: Option<Actor>,
+    body: String,
+    created_at: String,
+    line: Option<u32>,
+    start_line: Option<u32>,
+    original_line: Option<u32>,
+    #[serde(default)]
+    diff_hunk: String,
+}
+
+impl PostedComment {
+    /// The thread this comment starts, having been sent as `sent`.
+    fn into_thread(self, sent: &NewReviewComment) -> ReviewThread {
+        let (side, subject) = match sent.place {
+            CommentPlace::File => (DiffSide::Right, ThreadSubject::File),
+            CommentPlace::Lines { side, .. } => (side, ThreadSubject::Line),
+        };
+        let on_lines = subject == ThreadSubject::Line;
+        ReviewThread {
+            reply_to: Some(self.id),
+            path: sent.path.clone(),
+            side,
+            line: self.line.filter(|_| on_lines),
+            start_line: self.start_line.filter(|_| on_lines),
+            original_line: self.original_line.filter(|_| on_lines),
+            subject,
+            resolved: false,
+            diff_hunk: self.diff_hunk,
+            comments: vec![ThreadComment {
+                author: login(self.user),
+                body: self.body,
+                at: self.created_at,
+            }],
+        }
+    }
+}
+
+/// Whether GitHub refused a comment because you have a pending review on the
+/// PR. Its message is only matched, never passed on.
+fn is_pending_review(err: &octocrab::Error) -> bool {
+    let octocrab::Error::GitHub { source, .. } = err else {
+        return false;
+    };
+    let details = source.errors.iter().flatten().map(ToString::to_string);
+    source.status_code.as_u16() == 422
+        && details
+            .chain([source.message.clone()])
+            .any(|text| names_pending_review(&text))
+}
+
+/// Posts `comment` on PR `number` in `repo`, written at the head
+/// `commit_sha`, and returns the thread it starts, or `None` if GitHub refused
+/// it because you have a pending review there. GitHub may have posted it even
+/// when it answers with an error, so it's never sent again.
+pub(crate) async fn post_comment(
+    host: &Host,
+    api_base: &str,
+    token: &Token,
+    repo: &RepoName,
+    number: u64,
+    commit_sha: &str,
+    comment: &NewReviewComment,
+) -> Result<Option<ReviewThread>, ApiError> {
+    let path = format!(
+        "/repos/{}/{}/pulls/{number}/comments",
+        repo.owner(),
+        repo.name()
+    );
+    let body = CommentBody {
+        path: &comment.path,
+        body: &comment.body,
+        commit_id: commit_sha,
+        place: comment.place.into(),
+    };
+    let client =
+        client_retrying(host, api_base, token, RetryConfig::None).map_err(ApiError::Connect)?;
+    match client.post::<_, PostedComment>(path, Some(&body)).await {
+        Ok(posted) => Ok(Some(posted.into_thread(comment))),
+        Err(err) if is_pending_review(&err) => Ok(None),
+        Err(err) => Err(api_error(host, err)),
+    }
 }

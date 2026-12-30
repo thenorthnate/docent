@@ -36,8 +36,8 @@ use command_error::CommandError;
 use data_folder::{DataAndStorage, DataFolder, SystemDirs};
 use docent_agents::{AcpBackend, AgentBackend, AgentInfo, RunEnd, RunningAgents, profiles};
 use docent_forge::{
-    AccountSummary, Accounts, GhCli, PullOverview, PullThreads, Section, SectionPulls,
-    ThreadComment,
+    AccountSummary, Accounts, GhCli, PullOverview, PullThreads, ReviewThread, Section,
+    SectionPulls, ThreadComment,
 };
 use docent_git::{ChangedFile, DiffOptions, FileDiff, Git, PrMovedBlock};
 use docent_store::{
@@ -422,6 +422,20 @@ async fn submit_review(
 ) -> Result<(), CommandError> {
     let accounts = state.accounts(&store).await;
     submit::submit_review(accounts, &store, &pr, review).await
+}
+
+/// Posts one comment on a PR right away, on its own, leaving its pending
+/// comments alone. Its lines were read at `head_sha`. Watched repos only.
+#[tauri::command]
+async fn post_comment(
+    pr: viewed::PullRef,
+    head_sha: String,
+    comment: drafts::DraftInput,
+    state: State<'_, AppState>,
+    store: State<'_, Store>,
+) -> Result<ReviewThread, CommandError> {
+    let accounts = state.accounts(&store).await;
+    submit::post_comment(accounts, &store, &pr, &head_sha, comment).await
 }
 
 /// The saved agent profiles, each with the known agent it starts, if any.
@@ -828,6 +842,7 @@ pub fn run() {
             set_repo_profile,
             pull_profile,
             submit_review,
+            post_comment,
             test_agent_profile,
             trust_repo,
             unwatch_repo,

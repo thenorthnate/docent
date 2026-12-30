@@ -64,6 +64,13 @@ async function insertSuggestion() {
     </p>
     <template v-if="target.refusal">
       <p>{{ REFUSALS[target.refusal] }} Comment on the whole file instead?</p>
+      <p
+        v-if="comment.error"
+        role="alert"
+        class="break-words text-destructive"
+      >
+        {{ comment.error }}
+      </p>
       <div class="flex gap-2">
         <Button
           size="xs"
@@ -75,6 +82,7 @@ async function insertSuggestion() {
         <Button
           variant="ghost"
           size="xs"
+          :disabled="comment.saving"
           @click="review.cancelComment()"
         >
           Cancel
@@ -145,13 +153,14 @@ async function insertSuggestion() {
       >
         {{ comment.error }}
       </p>
-      <div class="flex gap-2">
+      <div class="flex flex-wrap gap-2">
         <Button
           v-if="target.suggestionLines !== null && !comment.previewing"
           type="button"
           variant="outline"
           size="xs"
           data-testid="insert-suggestion"
+          :disabled="comment.saving"
           title="Suggest a change to these lines, which the author can apply on GitHub"
           @click="insertSuggestion"
         >
@@ -166,8 +175,20 @@ async function insertSuggestion() {
         </Button>
         <Button
           type="button"
+          variant="outline"
+          size="xs"
+          data-testid="comment-now"
+          title="Post this comment right away, without the rest of your review"
+          :disabled="comment.saving || !comment.body.trim()"
+          @click="review.postComment()"
+        >
+          Comment now
+        </Button>
+        <Button
+          type="button"
           variant="ghost"
           size="xs"
+          :disabled="comment.saving"
           @click="review.cancelComment()"
         >
           Cancel

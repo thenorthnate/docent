@@ -169,6 +169,19 @@ impl From<ApiError> for Failure {
     }
 }
 
+/// A side as GitHub names it.
+pub(super) fn side_name(side: DiffSide) -> &'static str {
+    match side {
+        DiffSide::Left => "LEFT",
+        DiffSide::Right => "RIGHT",
+    }
+}
+
+/// Whether GitHub's error `message` says you already have a pending review.
+pub(super) fn names_pending_review(message: &str) -> bool {
+    message.to_ascii_lowercase().contains("pending review")
+}
+
 fn event_name(event: ReviewEvent) -> &'static str {
     match event {
         ReviewEvent::Comment => "COMMENT",
@@ -182,10 +195,7 @@ fn line_thread(comment: &NewReviewComment) -> Option<LineThread<'_>> {
     let CommentPlace::Lines { side, start, end } = comment.place else {
         return None;
     };
-    let side = match side {
-        DiffSide::Left => "LEFT",
-        DiffSide::Right => "RIGHT",
-    };
+    let side = side_name(side);
     let range = start != end;
     Some(LineThread {
         path: &comment.path,
@@ -227,7 +237,7 @@ impl Api<'_> {
         let pending = response
             .errors
             .iter()
-            .any(|err| err.message.to_ascii_lowercase().contains("pending review"));
+            .any(|err| names_pending_review(&err.message));
         Err(Failure::Refused(if pending {
             Submitted::PendingReview
         } else {

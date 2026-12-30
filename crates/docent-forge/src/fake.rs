@@ -5,8 +5,9 @@ use std::sync::{Mutex, PoisonError};
 
 use crate::github::RepoName;
 use crate::{
-    Forge, ManualMove, NewReview, PullOrigin, PullOverview, PullRef, PullStates, PullThreads,
-    RepoError, Section, SectionPulls, ThreadComment,
+    CommentPlace, DiffSide, Forge, ManualMove, NewReview, NewReviewComment, PullOrigin,
+    PullOverview, PullRef, PullStates, PullThreads, RepoError, ReviewThread, Section, SectionPulls,
+    ThreadComment, ThreadSubject,
 };
 
 /// Answers [`Forge::search_sections`] with the same fixed value for every
@@ -15,6 +16,7 @@ use crate::{
 /// the PRs asked about, [`Forge::review_threads`] with fixed threads for any
 /// PR, [`Forge::pull_origin`] with a fixed origin for any PR,
 /// [`Forge::submit_review`] with success or a fixed error,
+/// [`Forge::post_comment`] with the thread `octocat` started or that error,
 /// [`Forge::reply_to_thread`] with the reply as `octocat` posted it, and
 /// records what was asked.
 #[derive(Debug, Default)]
@@ -32,6 +34,7 @@ pub struct FakeForge {
     threads_asked: Mutex<Vec<String>>,
     submit_error: Option<RepoError>,
     submitted: Mutex<Vec<(String, NewReview)>>,
+    posted: Mutex<Vec<(String, String, NewReviewComment)>>,
     replies_asked: Mutex<Vec<String>>,
 }
 
@@ -87,8 +90,8 @@ impl FakeForge {
         }
     }
 
-    /// A forge that refuses every review with `error`. Without one, every
-    /// review is accepted.
+    /// A forge that refuses every review and every comment posted on its own
+    /// with `error`. Without one, all are accepted.
     pub fn failing_submits(error: RepoError) -> Self {
         Self {
             submit_error: Some(error),
@@ -100,6 +103,15 @@ impl FakeForge {
     /// `host/owner/name#number`, whether accepted or not.
     pub fn submitted(&self) -> Vec<(String, NewReview)> {
         self.submitted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The comments posted on their own so far, each with its PR as
+    /// `host/owner/name#number` and its commit, whether accepted or not.
+    pub fn posted(&self) -> Vec<(String, String, NewReviewComment)> {
+        self.posted
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
@@ -245,6 +257,52 @@ impl Forge for FakeForge {
             .unwrap_or_else(PoisonError::into_inner)
             .push((format!("{host}/{repo}#{number}"), review.clone()));
         self.submit_error.clone().map_or(Ok(()), Err)
+    }
+
+    async fn post_comment(
+        &self,
+        host: &str,
+        repo: &RepoName,
+        number: u64,
+        commit_sha: &str,
+        comment: &NewReviewComment,
+    ) -> Result<ReviewThread, RepoError> {
+        self.posted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((
+                format!("{host}/{repo}#{number}"),
+                commit_sha.to_string(),
+                comment.clone(),
+            ));
+        if let Some(err) = &self.submit_error {
+            return Err(err.clone());
+        }
+        let (side, start_line, line, subject) = match comment.place {
+            CommentPlace::File => (DiffSide::Right, None, None, ThreadSubject::File),
+            CommentPlace::Lines { side, start, end } => (
+                side,
+                u32::try_from(start).ok().filter(|_| start != end),
+                u32::try_from(end).ok(),
+                ThreadSubject::Line,
+            ),
+        };
+        Ok(ReviewThread {
+            reply_to: Some(1),
+            path: comment.path.clone(),
+            side,
+            line,
+            start_line,
+            original_line: line,
+            subject,
+            resolved: false,
+            diff_hunk: String::new(),
+            comments: vec![ThreadComment {
+                author: "octocat".to_string(),
+                body: comment.body.clone(),
+                at: "2026-12-08T09:00:00Z".to_string(),
+            }],
+        })
     }
 
     async fn reply_to_thread(

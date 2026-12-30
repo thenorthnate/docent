@@ -5,7 +5,10 @@
 use std::future::Future;
 
 use crate::github::RepoName;
-use crate::{ConnectError, NewReview, PullOverview, PullThreads, RepoError, ThreadComment};
+use crate::{
+    ConnectError, NewReview, NewReviewComment, PullOverview, PullThreads, RepoError, ReviewThread,
+    ThreadComment,
+};
 
 /// An open pull request, as an inbox row shows it. Everything here came from
 /// the forge, so the UI shows it as text only.
@@ -245,6 +248,20 @@ pub trait Forge: Sync {
         number: u64,
         review: &NewReview,
     ) -> impl Future<Output = Result<(), RepoError>> + Send;
+
+    /// Posts `comment` on PR `number` in `repo` on `host` right away, on its
+    /// own rather than in a review with others, and returns the thread it
+    /// starts. Its lines were read at the head `commit_sha`. Never retried,
+    /// so it can't go out twice. Fails with [`RepoError::PendingReview`] if
+    /// the forge won't take it beside a pending review.
+    fn post_comment(
+        &self,
+        host: &str,
+        repo: &RepoName,
+        number: u64,
+        commit_sha: &str,
+        comment: &NewReviewComment,
+    ) -> impl Future<Output = Result<ReviewThread, RepoError>> + Send;
 
     /// Posts `body` as a reply to review comment `comment_id` on PR `number`
     /// in `repo` on `host`, right away rather than into a pending review,
