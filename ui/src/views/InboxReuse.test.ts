@@ -86,7 +86,7 @@ async function mountApp({ hold, searchFails, connectFails, submitFails, replyFai
       case "list_drafts":
         return [];
       case "review_threads":
-        return { threads: [thread], truncated: false };
+        return { head_sha: "a".repeat(40), threads: [thread], truncated: false };
       default:
         return null;
     }

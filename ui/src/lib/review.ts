@@ -139,6 +139,8 @@ export type ReplyToThread = (thread: ReviewThread, body: string) => Promise<Repl
 
 /** A PR's review threads, as `review_threads` reports them. */
 export type PullThreads = {
+  /** The PR's head when they were fetched, which their lines are counted at. */
+  head_sha: string;
   threads: ReviewThread[];
   /** There are more threads than Docent fetched. */
   truncated: boolean;

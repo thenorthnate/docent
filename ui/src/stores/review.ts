@@ -230,6 +230,10 @@ export const useReviewStore = defineStore("review", () => {
 
   /** The PR's review threads; `null` until they've loaded. */
   const threads = shallowRef<ReviewThread[] | null>(null);
+  /** The PR's head on the forge when `threads` were read. */
+  const threadsHead = ref<string | null>(null);
+  /** The forge counted the threads' lines at another head than the one shown, so they may be off. */
+  const threadsMisplaced = computed(() => threadsHead.value !== null && range.value !== null && threadsHead.value !== range.value.head_sha);
   /** The threads started by comments posted from here, which threads read before then lack. */
   let posted: ReviewThread[] = [];
   /** The forge has more threads than were fetched. */
@@ -340,6 +344,7 @@ export const useReviewStore = defineStore("review", () => {
     jump.value = null;
     oldTexts.clear();
     threads.value = null;
+    threadsHead.value = null;
     posted = [];
     threadsTruncated.value = false;
     threadsError.value = null;
@@ -391,6 +396,7 @@ export const useReviewStore = defineStore("review", () => {
       const found = await invoke<PullThreads>("review_threads", prOf(at));
       if (id !== latest) return;
       threads.value = withPosted(found.threads);
+      threadsHead.value = found.head_sha;
       threadsTruncated.value = found.truncated;
     } catch (err) {
       if (id === latest) threadsError.value = messageOf(err);
@@ -666,6 +672,8 @@ export const useReviewStore = defineStore("review", () => {
     viewed,
     viewedError,
     threads,
+    threadsHead,
+    threadsMisplaced,
     threadsTruncated,
     threadsError,
     outdated,

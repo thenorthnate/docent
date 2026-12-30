@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { EditorView } from "@codemirror/view";
-import { keepPlace, letPlaceGo, levelLines, type LinePair, rowSpacers } from "@/lib/wrapLines";
+import { defineComponent, h } from "vue";
+import { Decoration, EditorView, WidgetType } from "@codemirror/view";
+import { VueWidget } from "@/lib/vueWidget";
+import { keepPlace, letPlaceGo, levelLines, type LinePair, rowHeight, rowSpacers } from "@/lib/wrapLines";
 import { sideText } from "@/lib/threadWidgets";
 import type { Hunk } from "@/lib/review";
 
@@ -66,6 +68,30 @@ describe("rowSpacers", () => {
     const synced = [one, two, { ...three, synced: true }];
 
     expect(rowSpacers(synced, { first: 2, last: 2 }, heights([99, 99, 17]), () => 17, none)).toEqual(none);
+  });
+});
+
+describe("rowHeight", () => {
+  afterEach(() => document.body.replaceChildren());
+
+  it("counts the cards under a line, but not the spacers or what's above it", () => {
+    /** 50px high, once it has been drawn. */
+    const card = (): WidgetType => new VueWidget(defineComponent(() => () => h("p")), {}, "card", {});
+    const spacer = new (class extends WidgetType {
+      toDOM = () => document.createElement("div");
+      get estimatedHeight() {
+        return 30;
+      }
+    })();
+    vi.spyOn(VueWidget.prototype, "estimatedHeight", "get").mockReturnValue(50);
+    const at = (pos: number, side: number, widget: WidgetType) => Decoration.widget({ widget, block: true, side }).range(pos);
+    const decorations = Decoration.set([at(2, -1, card()), at(3, 0.5, spacer), at(3, 1, card()), at(3, 1, card())], true);
+    const view = new EditorView({ parent: document.body, doc: "a\nb\nc", extensions: EditorView.decorations.of(decorations) });
+
+    const line = rowHeight(view, 1)!;
+    expect(line).toBeGreaterThan(0);
+    expect(rowHeight(view, 2)).toBe(line + 100);
+    vi.restoreAllMocks();
   });
 });
 

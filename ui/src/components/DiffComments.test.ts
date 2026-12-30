@@ -44,7 +44,7 @@ async function mountApp(stored: Draft[] = [], { moves = [], diff = DIFF, waitFor
   const failing = new Set<string>();
   let threadsArrive = () => {};
   let movesArrive = () => {};
-  const threads = { threads: [], truncated: false };
+  const threads = { head_sha: HEAD, threads: [], truncated: false };
   mockIPC((cmd, args) => {
     if (failing.has(cmd)) throw { kind: "store", message: `${cmd} failed` };
     const input = args as { draft?: object; id?: number; body?: string; blobs?: { old_blob: string } };

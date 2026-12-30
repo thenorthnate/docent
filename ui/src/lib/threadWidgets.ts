@@ -4,17 +4,20 @@
  * In the split view each side shows its own threads under its own lines. In
  * the unified view CodeMirror owns the deleted lines' DOM, so a thread on a
  * deleted line sits under its whole deleted chunk, and one on an unchanged
- * old line sits under the same line on the new side.
+ * old line sits under the same line on the new side. With whitespace ignored,
+ * an old line that differs only in whitespace isn't drawn there at all, so a
+ * thread on it has no place.
  */
 import { Compartment, type Extension, Text } from "@codemirror/state";
 import { Decoration, EditorView } from "@codemirror/view";
 import ReviewThreadCard from "@/components/ReviewThreadCard.vue";
+import { fitToScreen } from "@/lib/fitToScreen";
 import { span } from "@/lib/gitChunks";
 import type { DiffSide, Hunk, ReplyToThread, ReviewThread } from "@/lib/review";
 import { VueWidget } from "@/lib/vueWidget";
 
 /** Something that goes under a line of the diff, such as a thread. */
-type OnLine = { side: DiffSide; line: number | null };
+export type OnLine = { side: DiffSide; line: number | null };
 
 /** Where the widget of `item` goes: a document position, and which side of it. */
 export type Placed<T> = { item: T; at: number; side: number };
@@ -47,15 +50,19 @@ export function placeOnSide<T extends OnLine>(items: readonly T[], doc: Text): P
   return items.flatMap((item) => underLine(item, doc, item.line ?? 0) ?? []);
 }
 
-/** Each of `items` in the unified view of `old` against `doc`, the new side, which git's `hunks` compare. */
-export function placeUnified<T extends OnLine>(items: readonly T[], old: Text, doc: Text, hunks: readonly Hunk[]): Placed<T>[] {
+/**
+ * Each of `items` that has a place in the unified view of `old` against
+ * `doc`, the new side. It shows git's `hunks`; `exact` are the ones that
+ * count whitespace, which differ when it's ignored.
+ */
+export function placeUnified<T extends OnLine>(items: readonly T[], old: Text, doc: Text, hunks: readonly Hunk[], exact = hunks): Placed<T>[] {
   return items.flatMap((item) => {
     const line = item.line ?? 0;
     if (item.side === "right") return underLine(item, doc, line) ?? [];
     if (!hasLine(old.lines, line)) return [];
     const deleted = deletedHunk(line, hunks);
     if (deleted) return { item, at: span(doc, deleted.new_start, deleted.new_lines)[0], side: UNDER_DELETED_CHUNK };
-    return underLine(item, doc, unchangedNewLine(line, hunks)) ?? [];
+    return deletedHunk(line, exact) ? [] : (underLine(item, doc, unchangedNewLine(line, exact)) ?? []);
   });
 }
 
@@ -74,19 +81,14 @@ export function unchangedNewLine(line: number, hunks: readonly Hunk[]): number {
   return line + shift;
 }
 
-/** The card reads as prose, not code, between the lines. */
-const threadTheme = EditorView.theme({
-  ".cm-review-thread": { whiteSpace: "normal", padding: "4px 8px", maxWidth: "48rem" },
-});
-
 /** Holds an editor's thread widgets, so threads can arrive without remaking it. */
 export const threadBlocks = new Compartment();
 
-/** Shows `placed` threads as block widgets, replied to with `reply`. The document never changes, so the set is fixed. */
-export function threadWidgets(placed: readonly Placed<ReviewThread>[], reply?: ReplyToThread): Extension {
+/** Shows `placed` threads as block widgets, replied to with `reply`, and marked when they `mayBeMisplaced`. The document never changes, so the set is fixed. */
+export function threadWidgets(placed: readonly Placed<ReviewThread>[], reply: ReplyToThread, mayBeMisplaced: boolean): Extension {
   const ranges = placed.map(({ item: thread, at, side }) => {
-    const widget = new VueWidget(ReviewThreadCard, { thread, reply }, "cm-review-thread", thread);
+    const widget = new VueWidget(ReviewThreadCard, { thread, reply, mayBeMisplaced }, "cm-review-thread cm-on-screen", thread);
     return Decoration.widget({ widget, block: true, side }).range(at);
   });
-  return [threadTheme, EditorView.decorations.of(Decoration.set(ranges, true))];
+  return [fitToScreen, EditorView.decorations.of(Decoration.set(ranges, true))];
 }

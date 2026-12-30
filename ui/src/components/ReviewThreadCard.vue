@@ -7,18 +7,21 @@ import type { ReplyToThread, ReviewThread, ThreadComment } from "@/lib/review";
 
 /**
  * A review thread's comments, and a Reply box that posts right away (PLAN
- * §5.8). A resolved thread starts collapsed. With `withLine`, the summary
- * names the thread's line even when it's one line. Without `reply`, or when
- * the forge gave no comment to reply under, there's no Reply box.
+ * §5.8). A resolved thread starts collapsed. With `withLine`, for one that
+ * isn't under its line, the summary names the line even when it's one line,
+ * and says if it's an old one. `mayBeMisplaced` marks one whose line was
+ * counted in another diff. Without `reply`, or when the forge gave no comment
+ * to reply under, there's no Reply box.
  */
-const props = defineProps<{ thread: ReviewThread; withLine?: boolean; reply?: ReplyToThread }>();
+const props = defineProps<{ thread: ReviewThread; withLine?: boolean; mayBeMisplaced?: boolean; reply?: ReplyToThread }>();
 
-/** "Lines 10–12" for a range thread, "Line 12" when asked for, or nothing. */
+/** "Lines 10–12" for a range thread, "Line 12" or "Old line 12" when asked for, or nothing. */
 const lines = computed(() => {
-  const { start_line: start, line } = props.thread;
+  const { start_line: start, line, side } = props.thread;
   if (line === null) return null;
-  if (start !== null && start !== line) return `Lines ${start}–${line}`;
-  return props.withLine ? `Line ${line}` : null;
+  const [one, several] = props.withLine && side === "left" ? ["Old line", "Old lines"] : ["Line", "Lines"];
+  if (start !== null && start !== line) return `${several} ${start}–${line}`;
+  return props.withLine ? `${one} ${line}` : null;
 });
 
 /** The comments, with replies posted from this card after them. */
@@ -78,6 +81,10 @@ async function send() {
         v-if="thread.resolved"
         class="ml-2 rounded-full border px-1.5 text-xs"
       >Resolved</span>
+      <span
+        v-if="mayBeMisplaced"
+        class="ml-2 rounded-full border border-amber-600/50 px-1.5 text-xs text-amber-700 dark:text-amber-400"
+      >Line may be wrong</span>
     </summary>
     <ol class="divide-y border-t">
       <li

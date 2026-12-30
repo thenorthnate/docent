@@ -82,7 +82,7 @@ async function mountApp({ pullProfile = () => {}, trust = () => TRUSTED, profile
       case "file_diff":
         return diff;
       case "review_threads":
-        return { threads: [], truncated: false };
+        return { head_sha: HEAD, threads: [], truncated: false };
       case "pull_trust":
         return trust();
       case "trust_repo":
