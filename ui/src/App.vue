@@ -21,7 +21,8 @@ const shell = useShellStore();
         <RouterView name="drawer" />
       </aside>
       <DrawerResizer v-if="shell.drawerOpen" />
-      <main class="min-w-0 flex-1 overflow-y-auto">
+      <!-- `relative`, so it clips `sr-only` elements, which are absolute: otherwise they stretch the page past the window. -->
+      <main class="relative min-w-0 flex-1 overflow-y-auto">
         <RouterView />
       </main>
     </div>

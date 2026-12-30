@@ -56,7 +56,8 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
 
 <template>
   <div class="flex h-full">
-    <div class="min-w-0 flex-1 space-y-4 overflow-y-auto p-6">
+    <!-- `relative`, so it clips the rows' `sr-only` labels, as `<main>` does in App.vue. -->
+    <div class="relative min-w-0 flex-1 space-y-4 overflow-y-auto p-6">
       <h1 class="text-lg font-semibold">
         Inbox
       </h1>
