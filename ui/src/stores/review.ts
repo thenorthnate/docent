@@ -600,6 +600,15 @@ export const useReviewStore = defineStore("review", () => {
     }
   }
 
+  /** Counts the worktrees removed, for Open reviews to reload after each. */
+  const worktreesRemoved = ref(0);
+
+  /** Removes `pr`'s worktree. Rejects with the core's error when it's refused. */
+  async function removeWorktree(pr: Omit<PullRange, "base_sha" | "head_sha">) {
+    await invoke("remove_pr_worktree", { pr });
+    worktreesRemoved.value++;
+  }
+
   /** The first unviewed file after `file` in tree order, wrapping round to the top. */
   function nextUnviewed(file: ChangedFile): ChangedFile | null {
     const inTree = fileTreeRows(files.value ?? []).flatMap((row) => (row.file ? [row.file] : []));
@@ -660,5 +669,7 @@ export const useReviewStore = defineStore("review", () => {
     select,
     stateOf,
     toggleViewed,
+    worktreesRemoved,
+    removeWorktree,
   };
 });

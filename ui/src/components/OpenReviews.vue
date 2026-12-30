@@ -40,6 +40,7 @@ watch(
     if (range) void load();
   },
 );
+watch(() => review.worktreesRemoved, load);
 
 /** The PR open in Review, keyed without case: forge names ignore it, and the URL may differ from the record. */
 const currentKey = computed(() => {
