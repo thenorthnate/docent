@@ -5,6 +5,7 @@ import { kindOf, messageOf } from "@/lib/ipc";
 import { fileTreeRows } from "@/lib/fileTree";
 import type { LineCommentRefusal } from "@/lib/commentable";
 import type { ChangedFile, Draft, DraftAnchor, FileDiff, LineAt, MovedBlock, MoveEnd, MoveSide, PullThreads, ReplyResult, ReviewEvent, ReviewThread, ThreadComment } from "@/lib/review";
+import type { PullRef } from "@/lib/pull";
 import { useInboxStore } from "@/stores/inbox";
 import { type ViewedFile, type ViewedState, viewedState } from "@/lib/viewed";
 
@@ -604,7 +605,7 @@ export const useReviewStore = defineStore("review", () => {
   const worktreesRemoved = ref(0);
 
   /** Removes `pr`'s worktree. Rejects with the core's error when it's refused. */
-  async function removeWorktree(pr: Omit<PullRange, "base_sha" | "head_sha">) {
+  async function removeWorktree(pr: PullRef) {
     await invoke("remove_pr_worktree", { pr });
     worktreesRemoved.value++;
   }

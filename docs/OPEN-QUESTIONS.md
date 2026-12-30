@@ -61,7 +61,7 @@ The design was stress-tested in November 2026. `PLAN.md` holds the result. This 
 | "Reviewed" | Submitting a review or clicking Mark reviewed, never opening |
 | MVP scope | Since-last-review moved into the MVP; poller and notifications stay in M5 |
 | Repos | Watched repos only; Bind or full Clone; diffs always from local git |
-| Worktrees | `refs/docent/*`, detached HEAD, removed on close, disk cap (default 10 GB) evicting the least recently opened, never the newest. Eviction keeps the PR's refs. The path isn't stored; the clone it came from is, so a rebound repo's worktrees can still be removed |
+| Worktrees | `refs/docent/*`, detached HEAD, removed on close, disk cap (default 10 GB) evicting the least recently opened, never the newest, or removed by the user from its review (#61). Neither of those drops the PR's refs. The path isn't stored; the clone it came from is, so a rebound repo's worktrees can still be removed |
 | Explain | Hover `?` only; ~~per hunk or symbol~~ **changed** in #144 (see below): a question about the line, with its hunk or symbol sent along; one at a time per PR |
 | Finding continuity | Fingerprints, interdiff re-runs, wider cache key, line validation |
 | Auto-run limits | Open, non-draft, review requested or pinned; 1,500 lines or 50 files |

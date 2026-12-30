@@ -225,14 +225,7 @@ impl Worktrees {
         number: u64,
     ) -> Result<u64, CommandError> {
         let repo = self.store.watched_repo_named(host, owner, name).await?;
-        let dest = WorktreesRoot::new(&self.root).pr(repo.id, number);
-        let measured = tauri::async_runtime::spawn_blocking(move || dest.disk_use()).await;
-        measured
-            .map_err(|err| CommandError {
-                kind: "measure_failed",
-                message: format!("Measuring the worktree stopped: {err}"),
-            })?
-            .map_err(CommandError::from)
+        evict::measure(&WorktreesRoot::new(&self.root), repo.id, number).await
     }
 
     /// Marks `number` of `host:owner/name`'s worktree as having an agent in

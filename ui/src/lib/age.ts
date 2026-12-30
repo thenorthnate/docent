@@ -17,7 +17,7 @@ const UNITS: Array<[number, string]> = [
 
 /**
  * How long ago `timestamp` was, compactly ("5m", "3h", "3d", "3w", "2mo", "1y"), as
- * an inbox row shows it. The timestamp comes from the forge, so one that
+ * an inbox row shows it. The timestamp may come from the forge, so one that
  * can't be read shows nothing, and one in the future (clock skew) reads as
  * "just now".
  */
