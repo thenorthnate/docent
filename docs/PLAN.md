@@ -189,7 +189,7 @@ GitHub's `review-requested:@me` drops a PR as soon as you submit any review, and
 
 Other reviewers' comments and approvals don't count. They show as review state on the row.
 
-**Moving a PR by hand.** Rows in Review requested and Could review have a **Waiting on author** button, for when the conversation happened offline or the author said "will do". Docent stores the time and head commit locally, per PR. It's never written to GitHub and doesn't sync between machines. A PR moved by hand shows **Back to inbox** in Waiting on author, which deletes the record. A PR waiting because of a real review has no such button: only the author acting brings it back.
+**Moving a PR by hand.** Rows in Review requested and Could review have a **Waiting on author** button, for when the conversation happened offline or the author said "will do". Docent stores the time and head commit locally, per PR. It's never written to GitHub and doesn't sync between machines. A PR moved by hand shows **Back to inbox** in Waiting on author, which deletes the record. Submitting a review from Docent deletes it too, as the review replaces it. A PR waiting because of a real review has no such button: only the author acting brings it back.
 
 Merged and closed PRs leave all three groups, since every search is `is:open`. Manual-move records for them can be pruned.
 
@@ -343,7 +343,7 @@ ACP gives Docent no way to read an agent's settings; Inherit mode works by not o
 - Fetch PR heads, including `refs/pull/N/head` for forks, into `refs/docent/*` only. Old SHAs stay reachable for interdiffs after a force-push.
 - A PR's diff runs from the merge base of its head and the base SHA the forge gives for it, not the base branch, whose tip contains the head once the PR merges. A base the clone lacks is fetched by SHA, also into `refs/docent/*`.
 - Check out in detached HEAD, so your branches stay clean.
-- Delete a worktree when its PR closes or merges, checked at startup and each time the inbox page loads (not when it reuses a recent load, see 5.3, nor when Review loads it, since the PR being read may be one) with one GraphQL query per host for up to 100 PRs, and enforce a disk cap (10 GB by default, configurable) with least-recently-used eviction. Each open, listing of a PR's files and file diff ends with a check in the background, and nothing is evicted during any of them; the worktree opened last is never evicted. Eviction keeps the PR's `refs/docent/*` refs; they go when it closes or merges.
+- Delete a worktree when its PR closes or merges, checked at startup and each time the inbox page loads (not when it reuses a recent load, see 5.3, nor when Review loads it, since the PR being read may be one; the inbox page does it on its next visit) with one GraphQL query per host for up to 100 PRs, and enforce a disk cap (10 GB by default, configurable) with least-recently-used eviction. Each open, listing of a PR's files and file diff ends with a check in the background, and nothing is evicted during any of them; the worktree opened last is never evicted. Eviction keeps the PR's `refs/docent/*` refs; they go when it closes or merges.
 
 ### 5.8 Commenting and submitting reviews (M1.5, M4)
 

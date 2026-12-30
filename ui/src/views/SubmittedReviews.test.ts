@@ -54,12 +54,13 @@ function fakeCore() {
     /** The inbox's searches don't answer until this does. */
     hold: undefined as Promise<void> | undefined,
     calls: [] as string[],
+    /** Commands that don't answer until these do. */
+    holds: {} as Record<string, Promise<void> | undefined>,
   };
 }
 
 async function mountApp(core: ReturnType<typeof fakeCore>, at = path(1347)) {
-  mockIPC((cmd, args) => {
-    core.calls.push(cmd);
+  const answer = (cmd: string, args: unknown): unknown => {
     switch (cmd) {
       case "list_open_reviews":
         return core.open;
@@ -93,6 +94,11 @@ async function mountApp(core: ReturnType<typeof fakeCore>, at = path(1347)) {
       default:
         return null;
     }
+  };
+  mockIPC((cmd, args) => {
+    core.calls.push(cmd);
+    const held = core.holds[cmd];
+    return held ? held.then(() => answer(cmd, args)) : answer(cmd, args);
   });
   const pinia = createPinia();
   const router = createAppRouter(createMemoryHistory());
@@ -212,6 +218,27 @@ describe("after submitting a review", () => {
     expect(wrapper.find("section[aria-label=Timeline]").exists()).toBe(true);
   });
 
+  it("still opens the PR if you left and came back before the submit finished", async () => {
+    const core = fakeCore();
+    const { wrapper, go, submit, yours } = await mountApp(core);
+    const release: Record<string, () => void> = {};
+    const hold = (cmd: string) => (core.holds[cmd] = new Promise((resolve) => (release[cmd] = resolve)));
+    hold("submit_review");
+    await submit();
+    await go(path(88));
+    hold("pull_overview");
+    await go(path(1347));
+
+    release.submit_review();
+    await flushPromises();
+    release.pull_overview();
+    await flushPromises();
+
+    expect(yours().text()).toBe("You approved just now");
+    expect(wrapper.find("section[aria-label=Timeline]").exists()).toBe(true);
+    expect(wrapper.findAll("[data-testid=file-name]")).toHaveLength(2);
+  });
+
   it("doesn't refresh after a submit that failed", async () => {
     const core = fakeCore();
     core.submitFails = { kind: "unreachable", message: "timed out" };
@@ -305,7 +332,13 @@ describe("Open reviews' Waiting on author group", () => {
     expect(count("list_sections")).toBeGreaterThan(0);
     expect(count("remove_closed_worktrees")).toBe(0);
 
-    wait(60);
+    // The inbox reuses that load, and catches up on the removal once.
+    const searches = count("list_sections");
+    await go("/inbox");
+    expect(count("list_sections")).toBe(searches);
+    expect(count("remove_closed_worktrees")).toBe(1);
+
+    await go("/review");
     await go("/inbox");
     expect(count("remove_closed_worktrees")).toBe(1);
   });

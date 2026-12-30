@@ -106,6 +106,21 @@ export const useInboxStore = defineStore("inbox", () => {
   /** When you submitted a review on each PR from here, as `Date.now()`, by `caselessKey`. */
   const reviewedAt = ref<ReadonlyMap<string, number>>(new Map());
 
+  /** The last load left closed PRs' worktrees in place. */
+  let removalDue = false;
+
+  /**
+   * Clears out the worktrees of PRs that closed or merged, in the background:
+   * the inbox never waits on it, and a failure only means it is tried again
+   * next time.
+   */
+  function removeClosedWorktrees() {
+    removalDue = false;
+    invoke("remove_closed_worktrees").catch((err: unknown) => {
+      console.warn("Could not remove closed PRs' worktrees:", messageOf(err));
+    });
+  }
+
   /**
    * Reads the watched repos, then, if there are any, every section at once,
    * so each count is current. Each section shows as soon as it answers, since
@@ -126,14 +141,8 @@ export const useInboxStore = defineStore("inbox", () => {
     };
     startedAt = asOf;
     loading.value = true;
-    // Clears out the worktrees of PRs that closed or merged, in the
-    // background: the inbox never waits on it, and a failure only means it
-    // is tried again next time.
-    if (!keepWorktrees) {
-      invoke("remove_closed_worktrees").catch((err: unknown) => {
-        console.warn("Could not remove closed PRs' worktrees:", messageOf(err));
-      });
-    }
+    if (keepWorktrees) removalDue = true;
+    else removeClosedWorktrees();
     try {
       const watched = await invoke<unknown[]>("list_watched_repos");
       if (!isLatest()) return;
@@ -165,12 +174,15 @@ export const useInboxStore = defineStore("inbox", () => {
    * Loads unless the last load is recent or still running, so going to a PR
    * and back doesn't repeat every search: GitHub allows 30 a minute. A load
    * that failed counts too, since asking again straight away would only add to
-   * a rate limit.
+   * a rate limit. Reusing a load from Review does the removal it left out.
    */
   async function loadIfStale(options?: { keepWorktrees: boolean }) {
     // `Math.abs`, so a clock set back doesn't keep a load for longer.
     const isRecent = (at: number) => Math.abs(Date.now() - at) < REUSE_FOR_MS;
-    if (startedAt !== null && (loading.value || isRecent(startedAt))) return;
+    if (startedAt !== null && (loading.value || isRecent(startedAt))) {
+      if (removalDue && !options?.keepWorktrees) removeClosedWorktrees();
+      return;
+    }
     await load(options);
   }
 

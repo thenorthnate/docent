@@ -92,6 +92,12 @@ pub async fn submit_review(
     forge
         .submit_review(&pr.host, &name, pr.number, &new)
         .await?;
+    // The review replaces a move to Waiting on author by hand, whose age would
+    // otherwise mark the PR as updated since. It went out, so failing to drop
+    // the move isn't a failed submit.
+    if let Err(err) = store.remove_waiting(repo.id, pr.number).await {
+        eprintln!("Could not drop the move of {name}#{}: {err}", pr.number);
+    }
     clear(store, &drafts).await
 }
 
@@ -233,6 +239,30 @@ mod tests {
             )]
         );
         assert_eq!(store.drafts(repo, 7).await.unwrap(), vec![]);
+    }
+
+    /// Left behind, the move would mark the PR as updated by its author.
+    #[tokio::test]
+    async fn a_submitted_review_replaces_a_move_by_hand_and_a_refused_one_does_not() {
+        let (store, repo) = watching_hello_world().await;
+        store.move_to_waiting(repo, 7, HEAD).await.unwrap();
+        store.move_to_waiting(repo, 8, HEAD).await.unwrap();
+        let refusing = FakeForge::failing_submits(RepoError::ReviewRejected("github.com".into()));
+        let approve = || input(ReviewEvent::Approve, "");
+        let moved = || async {
+            let moves = store.waiting_moves().await.unwrap();
+            moves.iter().map(|m| m.number).collect::<Vec<_>>()
+        };
+
+        submit_review(&refusing, &store, &pr("Hello-World"), approve())
+            .await
+            .unwrap_err();
+        assert_eq!(moved().await, vec![7, 8]);
+
+        submit_review(&FakeForge::default(), &store, &pr("Hello-World"), approve())
+            .await
+            .expect("submits");
+        assert_eq!(moved().await, vec![8]);
     }
 
     #[tokio::test]

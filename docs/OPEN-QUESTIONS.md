@@ -459,4 +459,5 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | Waiting on author in Open reviews | Read from the inbox's two lifecycle sections, not worked out again. A PR in neither stays in the main list, so nothing is hidden while they load or fail. The inbox keeps its own section, since Open reviews only has PRs with a worktree |
 | GitHub's search lag | A PR you just submitted a review on counts as waiting until a load that started 2 minutes later, unless a load after it says the author acted. Kept in memory, and only in Open reviews: the inbox shows what GitHub's search says |
 | Refreshing after a submit | Only the overview. The diff keeps the base it was opened on: a base branch that moved would reload the files and lose your place |
-| Loading the inbox from Review | Reuses a recent load, and doesn't remove closed PRs' worktrees, as the inbox page's loads do: the PR being read may be one of them |
+| Loading the inbox from Review | Reuses a recent load, and doesn't remove closed PRs' worktrees, as the inbox page's loads do: the PR being read may be one of them. The inbox page does it on its next visit |
+| A PR moved by hand, then reviewed | Submitting from Docent deletes the move. Left behind, it would mark the PR as updated by its author while the search lags |

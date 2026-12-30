@@ -43,6 +43,9 @@ const demo: Demo = {
     await shot("Collapsing Open reviews hides the group too, and the count includes it");
     await page.getByRole("button", { name: "Open reviews 3" }).click();
 
+    // Demos run at a fixed time, and a load in the same instant as the review would count as before it.
+    const now = await page.evaluate(() => Date.now());
+    await page.clock.setFixedTime(now + 5 * 60_000);
     await page.evaluate(() => dispatchEvent(new Event("demo:author-pushes")));
     await page.getByRole("button", { name: "Inbox" }).click();
     await page.getByRole("button", { name: "Refresh inbox" }).click();
