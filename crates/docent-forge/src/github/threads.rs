@@ -17,7 +17,7 @@ use crate::{
 /// The query. It fetches the first 100 threads and the first 100 comments in
 /// each, GitHub's limit per connection.
 const QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { \
-    repository(owner: $owner, name: $name) { pullRequest(number: $number) { \
+    repository(owner: $owner, name: $name) { pullRequest(number: $number) { headRefOid \
     reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { \
         path diffSide line startLine originalLine subjectType isResolved \
         comments(first: 100) { nodes { fullDatabaseId author { login } body createdAt diffHunk } } } } } } }";
@@ -25,6 +25,7 @@ const QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { \
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PullNode {
+    head_ref_oid: String,
     review_threads: Threads,
 }
 
@@ -120,6 +121,7 @@ pub(crate) async fn review_threads(
 ) -> Result<PullThreads, ApiError> {
     let pull = query_pull::<PullNode>(host, api_base, token, QUERY, repo, number).await?;
     Ok(PullThreads {
+        head_sha: pull.head_ref_oid,
         threads: pull
             .review_threads
             .nodes
