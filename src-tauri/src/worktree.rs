@@ -13,7 +13,13 @@ use crate::command_error::CommandError;
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum OpenedPr {
     /// The worktree is checked out at the PR's head.
-    Ready { path: String, head_sha: String },
+    Ready {
+        path: String,
+        head_sha: String,
+        /// When the PR was opened before this, in milliseconds since the Unix
+        /// epoch. `None` on a first visit.
+        last_opened: Option<i64>,
+    },
     /// The repo has no local clone yet, so the UI offers Bind or Clone.
     Unbound { repo: WatchedRepo },
 }
@@ -46,10 +52,11 @@ pub async fn open(
     let opened = git
         .open_pr_worktree(&clone.path, &clone.remote, &dest)
         .await?;
-    store.touch_worktree(repo.id, number).await?;
+    let last_opened = store.touch_worktree(repo.id, number).await?;
     Ok(OpenedPr::Ready {
         path: opened.path.display().to_string(),
         head_sha: opened.head_sha,
+        last_opened,
     })
 }
 

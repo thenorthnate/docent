@@ -259,10 +259,40 @@ async fn open_pr_worktree(
 }
 
 /// The PR worktrees on disk, most recently opened first, for the Review
-/// drawer's Open reviews. Read-only: removing one is Settings' job.
+/// drawer's Open reviews.
 #[tauri::command]
 async fn list_open_reviews(store: State<'_, Store>) -> Result<Vec<OpenReview>, CommandError> {
     Ok(store.open_reviews().await?)
+}
+
+/// Removes a PR's worktree, which takes it out of Open reviews. Refused while
+/// an agent is running in it. The UI names the PR, never a path.
+#[tauri::command]
+async fn remove_pr_worktree(
+    pr: viewed::PullRef,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    store: State<'_, Store>,
+) -> Result<(), CommandError> {
+    let worktrees = worktrees(&app, &state, &store).await?;
+    worktrees
+        .remove(&pr.host, &pr.owner, &pr.repo, pr.number)
+        .await
+}
+
+/// The bytes a PR's worktree takes up. Reads the whole worktree, so the UI
+/// asks for it on its own.
+#[tauri::command]
+async fn worktree_disk_use(
+    pr: viewed::PullRef,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    store: State<'_, Store>,
+) -> Result<u64, CommandError> {
+    let worktrees = worktrees(&app, &state, &store).await?;
+    worktrees
+        .disk_use(&pr.host, &pr.owner, &pr.repo, pr.number)
+        .await
 }
 
 /// The files a PR changes, from its merge base to its head, read from its
@@ -836,6 +866,7 @@ pub fn run() {
             review_threads,
             reply_to_thread,
             remove_closed_worktrees,
+            remove_pr_worktree,
             reveal_data_folder,
             set_account_profile,
             set_file_viewed,
@@ -849,7 +880,8 @@ pub fn run() {
             update_agent_profile,
             viewed_files,
             wait_on_author,
-            watch_repo
+            watch_repo,
+            worktree_disk_use
         ])
         .build(tauri::generate_context!())
         .expect("Tauri failed to start the app; nothing can run without it")

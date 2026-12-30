@@ -15,14 +15,14 @@ use crate::changed_files::{self, FileBlobs, PullRange};
 use crate::closed;
 use crate::command_error::CommandError;
 use crate::drafts::{self, DraftInput};
-use crate::evict::evict;
+use crate::evict::{self, evict};
 use crate::moves::MovesCache;
 use crate::reanchor;
 use crate::worktree::{self, OpenedPr};
 
 /// Read while a PR's worktree is being opened, its files listed, diffed or
 /// searched for moves, or its comments saved or re-anchored; written while worktrees
-/// are evicted or those of closed PRs removed. So one is never removed while
+/// are evicted, or removed by the user or once their PRs close. So one is never removed while
 /// it is in use.
 /// Whatever reads it must end with `evict_soon`.
 pub type InUse = Arc<RwLock<()>>;
@@ -188,6 +188,53 @@ impl Worktrees {
         closed::remove(&self.store, &self.git, &self.root, &done).await;
     }
 
+    /// Removes a PR's worktree because the user asked, as eviction does: its
+    /// pins, pending comments, Viewed ticks and Explain answers stay for when
+    /// it is opened again. Waits for any open, listing or eviction to finish.
+    /// Refused while an agent is in it; one already gone is fine.
+    pub async fn remove(
+        &self,
+        host: &str,
+        owner: &str,
+        name: &str,
+        number: u64,
+    ) -> Result<(), CommandError> {
+        let repo = self.store.watched_repo_named(host, owner, name).await?;
+        let _removing = self.in_use.write().await;
+        self.refuse_if_agent_running(repo.id, number, "removing its worktree")?;
+        let recorded = self.store.worktrees().await?;
+        let Some(worktree) = recorded
+            .iter()
+            .find(|w| w.repo_id == repo.id && w.number == number)
+        else {
+            return Ok(());
+        };
+        let root = WorktreesRoot::new(&self.root);
+        evict::remove(&self.store, &self.git, &root, worktree).await
+    }
+
+    /// The bytes a PR's worktree takes up. Takes no lock, as walking a big
+    /// worktree is slow: a removal or an agent would wait for it, and every
+    /// diff would wait behind them. A worktree that changes meanwhile only
+    /// makes the number wrong.
+    pub async fn disk_use(
+        &self,
+        host: &str,
+        owner: &str,
+        name: &str,
+        number: u64,
+    ) -> Result<u64, CommandError> {
+        let repo = self.store.watched_repo_named(host, owner, name).await?;
+        let dest = WorktreesRoot::new(&self.root).pr(repo.id, number);
+        let measured = tauri::async_runtime::spawn_blocking(move || dest.disk_use()).await;
+        measured
+            .map_err(|err| CommandError {
+                kind: "measure_failed",
+                message: format!("Measuring the worktree stopped: {err}"),
+            })?
+            .map_err(CommandError::from)
+    }
+
     /// Marks `number` of `host:owner/name`'s worktree as having an agent in
     /// it, until the returned `Held` is dropped. Until then it isn't evicted,
     /// removed or opened again, which could move it to another commit. Waits
@@ -241,12 +288,23 @@ impl Worktrees {
             // Opening says why.
             return Ok(());
         };
-        if self.busy_now().contains_key(&(repo.id, number)) {
+        self.refuse_if_agent_running(repo.id, number, "opening the PR again")
+    }
+
+    /// Refuses with "… before `doing`." if an agent is in the PR's worktree.
+    fn refuse_if_agent_running(
+        &self,
+        repo: RepoId,
+        number: u64,
+        doing: &str,
+    ) -> Result<(), CommandError> {
+        if self.busy_now().contains_key(&(repo, number)) {
             return Err(CommandError {
                 kind: "agent_running",
-                message: "An agent is working on this PR. Cancel it, or wait for it to \
-                          finish, before opening the PR again."
-                    .to_string(),
+                message: format!(
+                    "An agent is working on this PR. Cancel it, or wait for it to finish, \
+                     before {doing}."
+                ),
             });
         }
         Ok(())
@@ -392,6 +450,17 @@ mod tests {
         fn folder(&self, number: u64) -> PathBuf {
             let dest = WorktreesRoot::new(&self.worktrees.root).pr(self.repo, number);
             dest.path().to_path_buf()
+        }
+
+        /// The clone's `refs/docent/*` refs for a PR.
+        fn pins(&self, number: u64) -> String {
+            let refs = format!("refs/docent/origin/pull/{number}/");
+            let output = Command::new("git")
+                .args(["for-each-ref", &refs])
+                .current_dir(self.dir.path().join("clone"))
+                .output()
+                .expect("run git");
+            String::from_utf8(output.stdout).expect("UTF-8")
         }
 
         /// Opens a PR and waits for the eviction after it.
@@ -729,5 +798,170 @@ mod tests {
         assert!(!holding.is_finished(), "held during an open");
         drop(opening);
         holding.await.unwrap().expect("holds");
+    }
+
+    async fn remove(f: &Fixture, number: u64) -> Result<(), CommandError> {
+        f.worktrees
+            .remove("github.com", "octocat", "Hello-World", number)
+            .await
+    }
+
+    /// The numbers of the PRs in the Review drawer's Open reviews.
+    async fn open_reviews(f: &Fixture) -> Vec<u64> {
+        let reviews = f.worktrees.store.open_reviews().await.expect("lists");
+        reviews.iter().map(|r| r.number).collect()
+    }
+
+    /// Removing frees the disk only: opening the PR again picks up where the
+    /// user left off, with its old heads still there for interdiffs.
+    #[tokio::test]
+    async fn a_removed_pr_opens_again_with_its_comments_and_ticks() {
+        use docent_store::{Anchor, NewDraft};
+        let f = Fixture::new().await;
+        f.open(1).await.expect("opens");
+        f.open(2).await.expect("opens");
+        let store = &f.worktrees.store;
+        let draft = NewDraft {
+            path: "a.rs".into(),
+            anchor: Anchor::File,
+            body: "Why?".into(),
+            head_sha: "2".repeat(40),
+            merge_base_sha: None,
+        };
+        store.create_draft(f.repo, 1, &draft).await.unwrap();
+        store
+            .set_viewed(f.repo, 1, "a.rs", Some("blob"))
+            .await
+            .unwrap();
+        let pins = f.pins(1);
+        assert!(!pins.is_empty());
+
+        remove(&f, 1).await.expect("removes");
+
+        assert!(!f.folder(1).exists());
+        assert!(f.folder(2).exists(), "removed another PR's worktree");
+        assert_eq!(open_reviews(&f).await, [2]);
+        assert_eq!(f.pins(1), pins);
+
+        let opened = f.open(1).await.expect("opens again");
+
+        assert!(
+            matches!(
+                opened,
+                OpenedPr::Ready {
+                    last_opened: Some(_),
+                    ..
+                }
+            ),
+            "{opened:?}"
+        );
+        assert!(f.folder(1).exists());
+        assert_eq!(open_reviews(&f).await, [1, 2]);
+        assert_eq!(store.drafts(f.repo, 1).await.unwrap().len(), 1);
+        assert_eq!(store.viewed_files(f.repo, 1).await.unwrap().len(), 1);
+    }
+
+    /// The denial: the agent would lose the code it is reading.
+    #[tokio::test]
+    async fn a_worktree_with_an_agent_in_it_is_not_removed_by_the_user() {
+        let f = Fixture::new().await;
+        f.open(1).await.expect("opens");
+        f.open(2).await.expect("opens");
+        let held = hold(&f, 1).await.expect("holds");
+
+        let err = remove(&f, 1).await.expect_err("refused");
+
+        assert_eq!(err.kind, "agent_running");
+        assert!(err.message.contains("removing"), "{}", err.message);
+        assert!(f.folder(1).exists(), "removed with an agent in it");
+        assert_eq!(open_reviews(&f).await, [2, 1]);
+        remove(&f, 2).await.expect("other PRs' worktrees go");
+        drop(held);
+        remove(&f, 1).await.expect("goes once the agent is done");
+        assert!(!f.folder(1).exists());
+    }
+
+    /// The denial: a PR's folder swapped for a link would lead the delete to
+    /// the user's own files.
+    #[tokio::test]
+    async fn removing_never_follows_a_link_out_of_the_worktrees_folder() {
+        let f = Fixture::new().await;
+        f.open(1).await.expect("opens");
+        let mine = f.marker("mine");
+        std::fs::rename(f.folder(1), &mine).expect("move away");
+        std::fs::write(mine.join("notes"), "keep").expect("write");
+        std::os::unix::fs::symlink(&mine, f.folder(1)).expect("symlink");
+
+        let err = remove(&f, 1).await.expect_err("refused");
+
+        assert_eq!(err.kind, "outside_worktrees");
+        assert_eq!(std::fs::read(mine.join("notes")).unwrap(), b"keep");
+        assert!(f.folder(1).is_symlink());
+        assert_eq!(open_reviews(&f).await, [1], "it wasn't removed");
+    }
+
+    /// The denial: an open, a listing or a diff in progress is reading it.
+    #[tokio::test]
+    async fn removing_waits_for_work_in_progress() {
+        let f = Fixture::new().await;
+        f.open(1).await.expect("opens");
+        let reading = f.worktrees.in_use.read().await;
+        let worktrees = f.worktrees.clone();
+        let removing = tokio::spawn(async move {
+            worktrees
+                .remove("github.com", "octocat", "Hello-World", 1)
+                .await
+        });
+
+        tokio::time::sleep(Duration::from_millis(500)).await;
+
+        assert!(!removing.is_finished() && f.folder(1).exists());
+        drop(reading);
+        removing.await.unwrap().expect("removes");
+        assert!(!f.folder(1).exists());
+    }
+
+    /// Eviction may have got there first.
+    #[tokio::test]
+    async fn removing_a_worktree_that_is_already_gone_succeeds() {
+        let f = Fixture::new().await;
+        f.open(1).await.expect("opens");
+
+        remove(&f, 1).await.expect("removes");
+        remove(&f, 1).await.expect("nothing to remove");
+        remove(&f, 2).await.expect("nothing to remove");
+    }
+
+    async fn disk_use(f: &Fixture, number: u64) -> Result<u64, CommandError> {
+        f.worktrees
+            .disk_use("github.com", "octocat", "Hello-World", number)
+            .await
+    }
+
+    /// Measuring takes no lock: a remove queued behind it would hold up every
+    /// diff.
+    #[tokio::test]
+    async fn disk_use_is_measured_without_waiting() {
+        let f = Fixture::new().await;
+        f.open(1).await.expect("opens");
+        let empty = disk_use(&f, 1).await.expect("measures");
+        std::fs::write(f.folder(1).join("big"), vec![1; 1_000_000]).expect("write");
+        let _evicting = f.worktrees.in_use.write().await;
+
+        let used = disk_use(&f, 1).await.expect("measures");
+
+        let grown = used - empty;
+        assert!((1_000_000..1_100_000).contains(&grown), "{grown}");
+    }
+
+    #[tokio::test]
+    async fn disk_use_of_a_folder_that_is_a_link_is_refused() {
+        let f = Fixture::new().await;
+        f.open(1).await.expect("opens");
+        let mine = f.marker("mine");
+        std::fs::rename(f.folder(1), &mine).expect("move away");
+        std::os::unix::fs::symlink(&mine, f.folder(1)).expect("symlink");
+
+        assert_eq!(disk_use(&f, 1).await.unwrap_err().kind, "outside_worktrees");
     }
 }

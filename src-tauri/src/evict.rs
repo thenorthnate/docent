@@ -63,7 +63,9 @@ async fn disk_use(root: &WorktreesRoot, worktree: &RecordedWorktree) -> u64 {
     }
 }
 
-async fn remove(
+/// Removes `worktree` and marks it evicted. The caller makes sure that
+/// nothing is using it.
+pub async fn remove(
     store: &Store,
     git: &Git,
     root: &WorktreesRoot,
