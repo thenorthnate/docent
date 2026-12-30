@@ -15,19 +15,26 @@ concurrency:
 jobs:
   check:
     name: just check + build (macOS arm64)
-    runs-on: macos-latest
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version-file: .nvmrc
           cache: pnpm
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+      # Installs the version in rust-toolchain.toml
+      - run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@v2
       - uses: extractions/setup-just@v4
+        with:
+          just-version: 1.59.0
+      - name: Show tool versions
+        run: |
+          rustc --version
+          node --version
+          just --version
+          pnpm --version
       - run: just setup
       - run: just check
       - run: just build
@@ -41,6 +48,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev librsvg2-dev
-      - uses: dtolnay/rust-toolchain@stable
+      # Installs the version in rust-toolchain.toml
+      - run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@v2
+      - name: Show tool versions
+        run: rustc --version
       - run: cargo check --workspace --all-targets

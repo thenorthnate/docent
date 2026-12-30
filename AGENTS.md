@@ -58,6 +58,7 @@ These are already decided. Add a convention here in the PR that first settles it
 - Start a child process by its full path, found in the absolute folders of the `PATH` it is given. A bare name with a `PATH` of its own makes Rust fork instead of using `posix_spawn`, and macOS sometimes kills the forked child before it starts.
 - Treat agent output as untrusted input: validate it against its schema and check every reported line against the real file.
 - UI tests use Vitest and Vue Test Utils on happy-dom, next to the code as `*.test.ts`. Mock Tauri commands with `mockIPC` from `@tauri-apps/api/mocks`, never a hand-rolled `invoke` stub.
+- Tests for `justfile` recipes and other repo tooling go in `ui/tooling/`, so Vitest and `just check` run them.
 - Prefer the standard library and existing dependencies. A new dependency needs the justification described in [CONTRIBUTING.md](CONTRIBUTING.md#dependencies).
 
 ## When the design changes

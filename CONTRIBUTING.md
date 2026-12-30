@@ -88,9 +88,21 @@ One local command runs the same checks as CI:
 just check
 ```
 
-It runs `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, and the UI's lint (ESLint, no warnings allowed), typecheck (`vue-tsc`) and tests (Vitest). It must pass before a PR is opened. CI runs it on macOS arm64, along with a release build and a Linux `cargo check`.
+It checks the Node version, then runs `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, and the UI's lint (ESLint, no warnings allowed), typecheck (`vue-tsc`) and tests (Vitest). It must pass before a PR is opened. CI runs it on macOS arm64, along with a release build and a Linux `cargo check`.
 
-You need Rust (stable), Node 24 or later, pnpm (the version is pinned in `package.json`) and `just` (`brew install just`). Run `just setup` once to install dependencies, and `just dev` to run the app. Demos also need `just demo-setup` once.
+You need Rust (through [rustup](https://rustup.rs)), Node, pnpm and `just` (`brew install just`). CI and your machine use the same Rust, Node and pnpm versions. Each version is pinned in one place:
+
+| Tool | Pinned in | On your machine |
+|---|---|---|
+| Rust | `rust-toolchain.toml` | rustup switches to it by itself in this folder |
+| Node | `.nvmrc` | Run `nvm install`; `just check` fails if another version is running |
+| pnpm | `packageManager` in `package.json` | pnpm switches to it by itself |
+| `just` | `just-version` in `.github/workflows/ci.yml` | Not enforced; any recent version should work |
+| CI runners | `runs-on` in `.github/workflows/ci.yml` | CI only |
+
+To change a version, edit it there, in a PR of its own, and run `just check` with the new version first.
+
+Run `just setup` once to install dependencies, and `just dev` to run the app. Demos also need `just demo-setup` once.
 
 ## Review
 
