@@ -395,8 +395,22 @@ impl Store {
         Ok(())
     }
 
-    /// Marks a recorded worktree as opened now.
-    pub async fn touch_worktree(&self, repo: RepoId, number: u64) -> Result<(), StoreError> {
+    /// Marks a recorded worktree as opened now. Returns when it was last opened
+    /// before, in milliseconds since the Unix epoch, or `None` if it never was.
+    pub async fn touch_worktree(
+        &self,
+        repo: RepoId,
+        number: u64,
+    ) -> Result<Option<i64>, StoreError> {
+        let number = pr_number(number)?;
+        let before: Option<i64> = sqlx::query_scalar(
+            "SELECT last_opened FROM worktrees \
+             WHERE repo_id = ?1 AND number = ?2 AND last_opened > 0",
+        )
+        .bind(repo)
+        .bind(number)
+        .fetch_optional(&self.pool)
+        .await?;
         // Always later than every other row, even within a millisecond or
         // after the clock goes back, so the order is the order of use.
         sqlx::query(
@@ -406,10 +420,10 @@ impl Store {
              WHERE repo_id = ?1 AND number = ?2",
         )
         .bind(repo)
-        .bind(pr_number(number)?)
+        .bind(number)
         .execute(&self.pool)
         .await?;
-        Ok(())
+        Ok(before)
     }
 
     /// The recorded worktrees that haven't been evicted, least recently

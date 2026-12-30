@@ -300,3 +300,32 @@ async fn opening_again_keeps_the_title() {
 
     assert_eq!(open_reviews(&store).await[0].2.as_deref(), Some("Fix"));
 }
+
+/// The review page says when a PR was last opened, which this open is about
+/// to overwrite. Removing the worktree in between doesn't lose it.
+#[tokio::test]
+async fn opening_says_when_the_pr_was_opened_before() {
+    let store = Store::open_in_memory().await.unwrap();
+    let repo = watched(&store, "a").await;
+    let open = async || {
+        store
+            .record_worktree(repo, 7, "/code/x", "origin")
+            .await
+            .unwrap();
+        store.touch_worktree(repo, 7).await.expect("touches")
+    };
+    let now = || {
+        let since = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap();
+        i64::try_from(since.as_millis()).unwrap()
+    };
+
+    let before = now();
+    assert_eq!(open().await, None, "a first visit");
+    let after = now();
+
+    let first = open().await.expect("opened before");
+    assert!((before..=after).contains(&first), "{first} is not in ms");
+    store.mark_evicted(repo, 7).await.unwrap();
+    let second = open().await.expect("opened before");
+    assert!(second > first, "the visit before this one, not the first");
+}
