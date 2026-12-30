@@ -6,6 +6,7 @@ import process from "node:process";
 import { afterEach, beforeEach, expect, it } from "vitest";
 
 const repo = join(import.meta.dirname, "../..");
+const pinned = readFileSync(join(repo, ".nvmrc"), "utf8").trim();
 
 let bin: string;
 
@@ -27,8 +28,6 @@ function checkWithNode(version: string) {
 }
 
 it("fails and names both versions when Node isn't the pinned one", () => {
-  const pinned = readFileSync(join(repo, ".nvmrc"), "utf8").trim();
-
   const { status, stderr } = checkWithNode("v1.2.3");
 
   expect(status).not.toBe(0);
@@ -37,7 +36,5 @@ it("fails and names both versions when Node isn't the pinned one", () => {
 });
 
 it("passes on the pinned version", () => {
-  const pinned = readFileSync(join(repo, ".nvmrc"), "utf8").trim();
-
   expect(checkWithNode(`v${pinned}`).status).toBe(0);
 });

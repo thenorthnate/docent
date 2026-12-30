@@ -90,7 +90,7 @@ just check
 
 It checks the Node version, then runs `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, and the UI's lint (ESLint, no warnings allowed), typecheck (`vue-tsc`) and tests (Vitest). It must pass before a PR is opened. CI runs it on macOS arm64, along with a release build and a Linux `cargo check`.
 
-You need Rust (through [rustup](https://rustup.rs)), Node, pnpm and `just` (`brew install just`). CI and your machine use the same versions, each pinned in one place:
+You need Rust (through [rustup](https://rustup.rs)), Node, pnpm and `just` (`brew install just`). CI and your machine use the same Rust, Node and pnpm versions. Each version is pinned in one place:
 
 | Tool | Pinned in | On your machine |
 |---|---|---|
@@ -98,7 +98,7 @@ You need Rust (through [rustup](https://rustup.rs)), Node, pnpm and `just` (`bre
 | Node | `.nvmrc` | Run `nvm install`; `just check` fails if another version is running |
 | pnpm | `packageManager` in `package.json` | pnpm switches to it by itself |
 | `just` | `just-version` in `.github/workflows/ci.yml` | Not enforced; any recent version should work |
-| macOS runner | `runs-on` in `.github/workflows/ci.yml` | CI only |
+| CI runners | `runs-on` in `.github/workflows/ci.yml` | CI only |
 
 To change a version, edit it there, in a PR of its own, and run `just check` with the new version first.
 

@@ -13,7 +13,7 @@ node-version:
     pinned="v$(cat .nvmrc)"
     running="$(node --version || echo none)"
     if [ "$running" != "$pinned" ]; then
-        echo "This repo needs Node $pinned (from .nvmrc), but Node $running is running. With nvm, run: nvm install" >&2
+        echo "This repo needs Node $pinned (from .nvmrc), but found $running. With nvm, run: nvm install" >&2
         exit 1
     fi
 
