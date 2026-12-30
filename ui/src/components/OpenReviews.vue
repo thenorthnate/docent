@@ -6,10 +6,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { messageOf } from "@/lib/ipc";
 import { pullKey } from "@/lib/pull";
 import type { OpenReview } from "@/lib/review";
+import { SECTION_LABELS } from "@/lib/sections";
+import { useInboxStore } from "@/stores/inbox";
 import { useReviewStore } from "@/stores/review";
 import { useShellStore } from "@/stores/shell";
 
 const route = useRoute();
+const inbox = useInboxStore();
 const review = useReviewStore();
 const shell = useShellStore();
 
@@ -32,14 +35,31 @@ async function load() {
   }
 }
 
-onMounted(load);
+/** The groups below go by the inbox's sections. */
+const loadInbox = () => inbox.loadIfStale({ keepWorktrees: true });
+
+onMounted(() => {
+  void load();
+  void loadInbox();
+});
 // Once a review is ready, its worktree is the most recently opened and the forge has named it.
 watch(
   () => review.range,
   (range) => {
-    if (range) void load();
+    if (!range) return;
+    void load();
+    void loadInbox();
   },
 );
+
+/** The main list, then the PRs waiting on their author. Each keeps the core's order; one with no PRs is left out. */
+const groups = computed(() => {
+  const rows = (reviews.value ?? []).map((item) => ({ item, lifecycle: inbox.lifecycleOf(item) }));
+  return [
+    { testid: "open-reviews-list", waiting: false, rows: rows.filter(({ lifecycle }) => lifecycle !== "waiting") },
+    { testid: "open-reviews-waiting", waiting: true, rows: rows.filter(({ lifecycle }) => lifecycle === "waiting") },
+  ].filter((group) => group.rows.length);
+});
 
 /** The PR open in Review, keyed without case: forge names ignore it, and the URL may differ from the record. */
 const currentKey = computed(() => {
@@ -108,45 +128,66 @@ function reviewRoute(item: OpenReview) {
       >
         No open reviews.
       </p>
-      <ul
+      <div
+        v-for="group in groups"
         v-else
-        class="space-y-0.5 text-sm"
+        :key="group.testid"
+        :data-testid="group.testid"
+        :class="{ 'pl-3 text-muted-foreground': group.waiting }"
       >
-        <li
-          v-for="item in reviews"
-          :key="pullKey(item)"
+        <h4
+          v-if="group.waiting"
+          id="open-reviews-waiting-heading"
+          class="px-2 pt-1 text-xs font-medium"
         >
-          <RouterLink
-            v-slot="{ href, navigate }"
-            :to="reviewRoute(item)"
-            custom
+          {{ SECTION_LABELS.waiting_on_author }}
+          <span class="tabular-nums">{{ group.rows.length }}</span>
+        </h4>
+        <ul
+          class="space-y-0.5 text-sm"
+          :aria-labelledby="group.waiting ? 'open-reviews-waiting-heading' : 'open-reviews-heading'"
+        >
+          <li
+            v-for="{ item, lifecycle } in group.rows"
+            :key="pullKey(item)"
           >
-            <a
-              :href="href"
-              :aria-current="isCurrent(item) ? 'page' : undefined"
-              :title="pullKey(item)"
-              class="block rounded-md px-2 py-1 hover:bg-accent aria-[current=page]:bg-accent"
-              @click="navigate"
+            <RouterLink
+              v-slot="{ href, navigate }"
+              :to="reviewRoute(item)"
+              custom
             >
-              <span class="flex items-center gap-2 text-xs text-muted-foreground">
+              <a
+                :href="href"
+                :aria-current="isCurrent(item) ? 'page' : undefined"
+                :title="pullKey(item)"
+                class="block rounded-md px-2 py-1 hover:bg-accent aria-[current=page]:bg-accent"
+                @click="navigate"
+              >
+                <span class="flex items-center gap-2 text-xs text-muted-foreground">
+                  <span
+                    data-testid="review-repo"
+                    class="min-w-0 flex-1 truncate"
+                  >{{ item.owner }}/{{ item.repo }}</span>
+                  <span
+                    data-testid="review-number"
+                    class="shrink-0 tabular-nums"
+                  >#{{ item.number }}</span>
+                </span>
                 <span
-                  data-testid="review-repo"
-                  class="min-w-0 flex-1 truncate"
-                >{{ item.owner }}/{{ item.repo }}</span>
+                  v-if="item.title !== null"
+                  data-testid="review-title"
+                  class="block truncate"
+                >{{ item.title }}</span>
                 <span
-                  data-testid="review-number"
-                  class="shrink-0 tabular-nums"
-                >#{{ item.number }}</span>
-              </span>
-              <span
-                v-if="item.title !== null"
-                data-testid="review-title"
-                class="block truncate"
-              >{{ item.title }}</span>
-            </a>
-          </RouterLink>
-        </li>
-      </ul>
+                  v-if="lifecycle === 'updated'"
+                  data-testid="review-updated"
+                  class="text-xs font-medium text-primary"
+                >Updated since your review</span>
+              </a>
+            </RouterLink>
+          </li>
+        </ul>
+      </div>
     </template>
   </section>
 </template>

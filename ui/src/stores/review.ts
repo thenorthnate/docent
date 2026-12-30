@@ -551,6 +551,7 @@ export const useReviewStore = defineStore("review", () => {
       // have gone out, if only the forge's answer was lost.
       useInboxStore().markStale();
     }
+    useInboxStore().markReviewed(at);
     submitted.value = { ...at };
     if (range.value !== at) return true;
     await Promise.all([loadDrafts(latest, at), loadThreads(latest, at)]);

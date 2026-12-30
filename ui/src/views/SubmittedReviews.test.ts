@@ -312,13 +312,15 @@ describe("Open reviews' Waiting on author group", () => {
 
   describe("after submitting", () => {
     it("moves the PR there straight away, and keeps it there while GitHub's search lags", async () => {
-      const { submit, go, groups } = await mountApp(coreWith({ review_requested: [pull(1347, { updated_since_review: true })] }));
+      const core = coreWith({ review_requested: [pull(1347, { updated_since_review: true })] });
+      const { submit, go, groups } = await mountApp(core);
       expect(groups().updated).toEqual(["#1347"]);
 
       await submit();
       expect(groups()).toEqual({ main: ["#88", "#7"], waiting: ["#1347"], updated: [] });
 
       // The next load still finds the old request.
+      core.sections = { review_requested: [pull(1347)] };
       await go("/review");
       wait(10);
       await go(path(88));

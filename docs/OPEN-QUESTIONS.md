@@ -450,3 +450,13 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | Lines CodeMirror hasn't drawn | Not levelled one by one: their heights are guesses, which change when a spacer goes beside them, so the sides would never settle. One spacer just above the drawn lines makes up the difference. After a jump into the middle of a very long hunk, the sides can be a few pixels out |
 | A thread on one side of a hunk | Still pushes the rest of that side's hunk down, wrapped or not, as before |
 | Keeping your place | The first line starting in view stays put. The page scrolls, not the editor, so CodeMirror doesn't correct for it |
+
+### Added while showing submitted reviews (#202)
+
+| Topic | Decision |
+|---|---|
+| Your latest review | Asked for by your login, apart from the timeline, whose 100 events a busy PR can push it out of. A thread reply, which GitHub files as a review of its own, is skipped, so replying after you approve still shows the approval |
+| Waiting on author in Open reviews | Read from the inbox's two lifecycle sections, not worked out again. A PR in neither stays in the main list, so nothing is hidden while they load or fail. The inbox keeps its own section, since Open reviews only has PRs with a worktree |
+| GitHub's search lag | A PR you just submitted a review on counts as waiting until a load that started 2 minutes later, unless a load after it says the author acted. Kept in memory, and only in Open reviews: the inbox shows what GitHub's search says |
+| Refreshing after a submit | Only the overview. The diff keeps the base it was opened on: a base branch that moved would reload the files and lose your place |
+| Loading the inbox from Review | Reuses a recent load, and doesn't remove closed PRs' worktrees, as the inbox page's loads do: the PR being read may be one of them |

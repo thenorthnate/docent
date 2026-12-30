@@ -2,6 +2,7 @@ import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { messageOf } from "@/lib/ipc";
+import { pullKey } from "@/lib/pull";
 import { SECTION_FETCHES, SECTIONS, type Section } from "@/lib/sections";
 
 export type { Section };
@@ -53,6 +54,7 @@ export type HostFailure = { host: string; error: { kind: string; message: string
  * One section's last answer. `incomplete` names the hosts that answered but
  * had more results than Docent fetches. `loaded` is false until a load has
  * answered for it, and `error` is set when the whole section couldn't be read.
+ * `asOf` is when that load started, as `Date.now()`.
  */
 export type SectionState = {
   pulls: PullSummary[];
@@ -60,16 +62,26 @@ export type SectionState = {
   incomplete: string[];
   error: string | null;
   loaded: boolean;
+  asOf: number | null;
 };
+
+/** A PR by where it lives. */
+type PullRef = Pick<PullSummary, "host" | "owner" | "repo" | "number">;
 
 type SectionPulls = { pulls: PullSummary[]; failures: HostFailure[]; incomplete: string[] };
 
 function sectionState(answer: Partial<SectionState> = {}): SectionState {
-  return { pulls: [], failures: [], incomplete: [], error: null, loaded: false, ...answer };
+  return { pulls: [], failures: [], incomplete: [], error: null, loaded: false, asOf: null, ...answer };
 }
 
 /** How long a load's answers are reused when the inbox is opened again. */
 const REUSE_FOR_MS = 60_000;
+
+/** How long GitHub's search may go on listing a PR as it was before your review. */
+const SEARCH_LAG_MS = 120_000;
+
+/** `pr`'s key without case: forge names ignore it, and a worktree's record may differ from the forge's answer. */
+const caselessKey = (pr: PullRef) => pullKey(pr).toLowerCase();
 
 /** The inbox's sections, which one the list shows, and the row selected in it. */
 export const useInboxStore = defineStore("inbox", () => {
@@ -91,28 +103,37 @@ export const useInboxStore = defineStore("inbox", () => {
   /** When the last load started, as `Date.now()`; `null` before the first, or once it is out of date. */
   let startedAt: number | null = null;
 
+  /** When you submitted a review on each PR from here, as `Date.now()`, by `caselessKey`. */
+  const reviewedAt = ref<ReadonlyMap<string, number>>(new Map());
+
   /**
    * Reads the watched repos, then, if there are any, every section at once,
    * so each count is current. Each section shows as soon as it answers, since
    * a slow host can take its whole timeout; the review lifecycle's groups
    * share one call, so they answer together. If another load starts meanwhile,
    * the older one's answers are dropped.
+   *
+   * It also has closed PRs' worktrees removed, unless `keepWorktrees`, for a
+   * load from Review: one of them may be the PR being read.
    */
-  async function load() {
+  async function load({ keepWorktrees = false } = {}) {
     const id = ++latest;
     const isLatest = () => id === latest;
+    const asOf = Date.now();
     // Rows from an earlier load may no longer be right, so a failure clears them.
     const write = (section: Section, answer: Partial<SectionState>) => {
-      if (isLatest()) sections.value[section] = sectionState({ ...answer, loaded: true });
+      if (isLatest()) sections.value[section] = sectionState({ ...answer, loaded: true, asOf });
     };
-    startedAt = Date.now();
+    startedAt = asOf;
     loading.value = true;
     // Clears out the worktrees of PRs that closed or merged, in the
     // background: the inbox never waits on it, and a failure only means it
     // is tried again next time.
-    invoke("remove_closed_worktrees").catch((err: unknown) => {
-      console.warn("Could not remove closed PRs' worktrees:", messageOf(err));
-    });
+    if (!keepWorktrees) {
+      invoke("remove_closed_worktrees").catch((err: unknown) => {
+        console.warn("Could not remove closed PRs' worktrees:", messageOf(err));
+      });
+    }
     try {
       const watched = await invoke<unknown[]>("list_watched_repos");
       if (!isLatest()) return;
@@ -146,16 +167,41 @@ export const useInboxStore = defineStore("inbox", () => {
    * that failed counts too, since asking again straight away would only add to
    * a rate limit.
    */
-  async function loadIfStale() {
+  async function loadIfStale(options?: { keepWorktrees: boolean }) {
     // `Math.abs`, so a clock set back doesn't keep a load for longer.
     const isRecent = (at: number) => Math.abs(Date.now() - at) < REUSE_FOR_MS;
     if (startedAt !== null && (loading.value || isRecent(startedAt))) return;
-    await load();
+    await load(options);
   }
 
   /** Says something changed what the inbox lists, so opening it next loads again however recent the last load. */
   function markStale() {
     startedAt = null;
+  }
+
+  /** Records that you just submitted a review on `pr`, which GitHub's search may not know for a while. */
+  function markReviewed(pr: PullRef) {
+    reviewedAt.value = new Map(reviewedAt.value).set(caselessKey(pr), Date.now());
+  }
+
+  /**
+   * Where the review lifecycle has `pr`: waiting on its author, or updated
+   * since your review. `null` for anything else, including when the sections
+   * are loading or couldn't be read. A review submitted from here counts
+   * straight away, over sections read before it or too soon after it for the
+   * search to have caught up. The author acting since isn't read from the
+   * search, so that is believed at once.
+   */
+  function lifecycleOf(pr: PullRef): "waiting" | "updated" | null {
+    const key = caselessKey(pr);
+    const listed = (section: Section) => sections.value[section].pulls.find((pull) => caselessKey(pull) === key);
+    const asOf = sections.value.review_requested.asOf ?? -Infinity;
+    // Your own PR never waits on its author.
+    const reviewed = listed("authored") ? undefined : reviewedAt.value.get(key);
+    if (reviewed !== undefined && asOf <= reviewed) return "waiting";
+    if (listed("review_requested")?.updated_since_review) return "updated";
+    if (listed("waiting_on_author")) return "waiting";
+    return reviewed !== undefined && asOf < reviewed + SEARCH_LAG_MS ? "waiting" : null;
   }
 
   function select(section: Section) {
@@ -198,6 +244,8 @@ export const useInboxStore = defineStore("inbox", () => {
     load,
     loadIfStale,
     markStale,
+    markReviewed,
+    lifecycleOf,
     select,
     waitOnAuthor,
     backToInbox,
