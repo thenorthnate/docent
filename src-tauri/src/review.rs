@@ -119,6 +119,7 @@ mod tests {
             checks: vec![],
             timeline: vec![],
             timeline_truncated: false,
+            your_review: None,
         }
     }
 

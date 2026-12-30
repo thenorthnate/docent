@@ -22,6 +22,17 @@ pub struct PullOverview {
     pub timeline: Vec<TimelineItem>,
     /// There are earlier timeline items than Docent fetched.
     pub timeline_truncated: bool,
+    /// The connected account's latest submitted review, or `None` when it
+    /// has none. Replies in threads don't count.
+    pub your_review: Option<SubmittedReview>,
+}
+
+/// A review as it was submitted.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SubmittedReview {
+    pub verdict: ReviewVerdict,
+    /// When it was submitted, as the forge's RFC 3339 timestamp.
+    pub at: String,
 }
 
 /// One check on the head commit: a check run or a commit status.
