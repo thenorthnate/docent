@@ -456,6 +456,8 @@ mod tests {
                 author: "mona".into(),
                 body: Some("Words are slow to read.".into()),
                 base_sha: f.sh_git(&["rev-parse", "main"]),
+                is_open: true,
+                is_draft: false,
                 ci: CiStatus::Passing,
                 checks: vec![],
                 timeline: vec![],

@@ -26,6 +26,7 @@ async fn overview_answer(server: &MockServer, graphql_path: &str, response: Resp
         })))
         // Without this in the query, GitHub wouldn't send it.
         .and(body_string_contains("baseRefOid"))
+        .and(body_string_contains("state isDraft"))
         .respond_with(response)
         .mount(server)
         .await;
@@ -74,6 +75,8 @@ async fn the_overview_carries_description_checks_and_timeline() {
             author: "mona".to_string(),
             body: Some("Say hello **properly**.\n\nFixes #12.".to_string()),
             base_sha: "762941318ee16e59dabbacb1b4049eec22f0d303".to_string(),
+            is_open: true,
+            is_draft: true,
             ci: CiStatus::Failing,
             checks: vec![
                 check("build", CheckState::Passing),
@@ -122,6 +125,18 @@ async fn the_overview_carries_description_checks_and_timeline() {
             }),
         }
     );
+}
+
+#[tokio::test]
+async fn only_a_pr_github_calls_open_is_open() {
+    for state in ["CLOSED", "MERGED", "SOMETHING_NEW"] {
+        let api = github_for(TOKEN, "octocat").await;
+        let mut body: serde_json::Value = serde_json::from_str(OVERVIEW_JSON).unwrap();
+        body["data"]["repository"]["pullRequest"]["state"] = state.into();
+        overview_answer(&api, "/graphql", ok(&body.to_string())).await;
+
+        assert!(!overview(&api).await.unwrap().is_open, "{state}");
+    }
 }
 
 /// `your_review` when GitHub lists `reviews`, oldest first, as octocat's.
@@ -293,6 +308,8 @@ async fn a_long_timeline_is_marked_truncated_and_unknown_events_are_skipped() {
         "title": "Fix the greeting",
         "body": "",
         "author": null,
+        "state": "OPEN",
+        "isDraft": false,
         "baseRefOid": "762941318ee16e59dabbacb1b4049eec22f0d303",
         "commits": { "nodes": [{ "commit": { "statusCheckRollup": null } }] },
         "timelineItems": {

@@ -17,7 +17,7 @@ use crate::{
 /// the PR; 20, since each reply they make in a thread is one too.
 const QUERY: &str = "query($owner: String!, $name: String!, $number: Int!, $login: String!) { \
     repository(owner: $owner, name: $name) { pullRequest(number: $number) { \
-    title body baseRefOid author { login } \
+    title body baseRefOid state isDraft author { login } \
     mine: reviews(author: $login, last: 20, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) { \
         nodes { state body submittedAt comments(first: 1) { nodes { replyTo { id } } } } } \
     commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { nodes { \
@@ -73,6 +73,8 @@ struct PullNode {
     title: String,
     body: String,
     base_ref_oid: String,
+    state: String,
+    is_draft: bool,
     author: Option<Actor>,
     /// The user's own latest reviews, oldest first.
     mine: Option<Nodes<OwnReview>>,
@@ -344,6 +346,8 @@ impl PullNode {
             author: login(self.author),
             body: non_blank(self.body),
             base_sha: self.base_ref_oid,
+            is_open: self.state == "OPEN",
+            is_draft: self.is_draft,
             ci,
             checks,
             timeline: self
