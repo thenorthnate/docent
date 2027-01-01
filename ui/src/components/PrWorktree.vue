@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from "vue";
-import { useRouter } from "vue-router";
+import { ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import CloneButton from "@/components/CloneButton.vue";
 import { Button } from "@/components/ui/button";
@@ -8,7 +7,6 @@ import { formatAge } from "@/lib/age";
 import { formatBytes } from "@/lib/bytes";
 import { messageOf } from "@/lib/ipc";
 import { useClonesStore } from "@/stores/clones";
-import { useReviewStore } from "@/stores/review";
 
 const props = defineProps<{ host: string; owner: string; repo: string; number: number }>();
 const emit = defineEmits<{ ready: [headSha: string] }>();
@@ -27,13 +25,8 @@ type State = { status: "preparing" } | Opened | { status: "error"; message: stri
 const state = ref<State>({ status: "preparing" });
 const binding = ref(false);
 const clones = useClonesStore();
-const review = useReviewStore();
-const router = useRouter();
 /** The bytes the worktree takes up; `null` until measured, or if it can't be. */
 const diskUse = ref<number | null>(null);
-const removing = ref(false);
-/** Why the worktree was not removed. */
-const removeError = ref<string | null>(null);
 /** Counts requests, so an answer for a PR we've navigated away from is dropped. */
 let latest = 0;
 
@@ -42,8 +35,6 @@ async function open() {
   const clonesBefore = clones.finished;
   state.value = { status: "preparing" };
   diskUse.value = null;
-  removing.value = false;
-  removeError.value = null;
   try {
     const opened = await invoke<Opened>("open_pr_worktree", {
       host: props.host,
@@ -73,24 +64,6 @@ async function measure(request: number) {
     // The line does without it.
   }
 }
-
-/** Removes the worktree and leaves the PR, as staying on it would open it again. */
-async function remove() {
-  const request = latest;
-  removing.value = true;
-  removeError.value = null;
-  try {
-    await review.removeWorktree({ ...props });
-    if (request === latest) await router.replace({ name: "review" });
-  } catch (err) {
-    if (request === latest) removeError.value = messageOf(err);
-  } finally {
-    if (request === latest) removing.value = false;
-  }
-}
-
-/** Leaving the page drops what is still being asked for. */
-onBeforeUnmount(() => latest++);
 
 /** How long ago `time` was, like `3d ago`. */
 function ago(time: number): string {
@@ -155,22 +128,6 @@ watch(
         :title="new Date(state.last_opened).toLocaleString()"
       >
         Last opened {{ ago(state.last_opened) }}
-      </p>
-      <Button
-        variant="outline"
-        size="xs"
-        title="Free the disk space. Your comments and Viewed ticks stay for when you open the PR again."
-        :disabled="removing"
-        @click="remove"
-      >
-        {{ removing ? "Removing…" : "Remove" }}
-      </Button>
-      <p
-        v-if="removeError"
-        role="alert"
-        class="text-destructive"
-      >
-        {{ removeError }}
       </p>
     </div>
     <div

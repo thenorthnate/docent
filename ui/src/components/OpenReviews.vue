@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef, watch } from "vue";
-import { RouterLink, useRoute } from "vue-router";
-import { ChevronDown, ChevronRight } from "@lucide/vue";
+import { RouterLink, useRoute, useRouter } from "vue-router";
+import { ChevronDown, ChevronRight, LoaderCircle, X } from "@lucide/vue";
 import { invoke } from "@tauri-apps/api/core";
+import { Button } from "@/components/ui/button";
 import { messageOf } from "@/lib/ipc";
 import { pullKey } from "@/lib/pull";
 import type { OpenReview } from "@/lib/review";
@@ -12,6 +13,7 @@ import { useReviewStore } from "@/stores/review";
 import { useShellStore } from "@/stores/shell";
 
 const route = useRoute();
+const router = useRouter();
 const inbox = useInboxStore();
 const review = useReviewStore();
 const shell = useShellStore();
@@ -71,6 +73,24 @@ const currentKey = computed(() => {
 
 function isCurrent(item: OpenReview) {
   return pullKey(item).toLowerCase() === currentKey.value;
+}
+
+/**
+ * Removes `item`'s worktree. If it's the PR in view, leaves it, as staying
+ * would open it again; not if you've moved meanwhile, perhaps back to it.
+ */
+async function remove(item: OpenReview) {
+  let moved = false;
+  const stopWatching = router.afterEach(() => {
+    moved = true;
+  });
+  const removed = await review.removeWorktree(item);
+  stopWatching();
+  if (removed && !moved && isCurrent(item)) await router.replace({ name: "review" });
+}
+
+function isRemoving(item: OpenReview) {
+  return review.removals.get(pullKey(item)) === null;
 }
 
 function reviewRoute(item: OpenReview) {
@@ -151,6 +171,7 @@ function reviewRoute(item: OpenReview) {
           <li
             v-for="{ item, lifecycle } in group.rows"
             :key="pullKey(item)"
+            class="group/row relative"
           >
             <RouterLink
               v-slot="{ href, navigate }"
@@ -161,7 +182,7 @@ function reviewRoute(item: OpenReview) {
                 :href="href"
                 :aria-current="isCurrent(item) ? 'page' : undefined"
                 :title="pullKey(item)"
-                class="block rounded-md px-2 py-1 hover:bg-accent aria-[current=page]:bg-accent"
+                class="block rounded-md px-2 py-1 group-hover/row:bg-accent aria-[current=page]:bg-accent"
                 @click="navigate"
               >
                 <span class="flex items-center gap-2 text-xs text-muted-foreground">
@@ -186,6 +207,30 @@ function reviewRoute(item: OpenReview) {
                 >Updated since your review</span>
               </a>
             </RouterLink>
+            <!-- Over the end of the title, so the PR's number stays in view. An entry with no title has only the number's line. -->
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              class="absolute right-1 bg-accent opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 disabled:opacity-100"
+              :class="item.title === null ? 'top-0' : 'top-6'"
+              :aria-label="`Remove worktree of ${item.owner}/${item.repo}#${item.number}`"
+              title="Remove worktree. Your comments and Viewed ticks stay for when you open the PR again."
+              :disabled="isRemoving(item)"
+              @click="remove(item)"
+            >
+              <component
+                :is="isRemoving(item) ? LoaderCircle : X"
+                :class="{ 'animate-spin': isRemoving(item) }"
+                aria-hidden="true"
+              />
+            </Button>
+            <p
+              v-if="review.removals.get(pullKey(item))"
+              role="alert"
+              class="px-2 pb-1 text-xs break-words text-destructive"
+            >
+              {{ review.removals.get(pullKey(item)) }}
+            </p>
           </li>
         </ul>
       </div>

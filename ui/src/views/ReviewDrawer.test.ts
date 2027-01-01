@@ -364,11 +364,100 @@ describe("Open reviews", () => {
     expect(current.map((a) => a.get("[data-testid=review-number]").text())).toEqual(["#1347"]);
   });
 
-  it("offers no way to remove a worktree", async () => {
-    const { openReviews } = await mountApp(PR_PATH, undefined, { list_open_reviews: () => REVIEWS });
+  describe("removing a worktree", () => {
+    const label = "Remove worktree of octocat/Hello-World#1347";
+    const PR = { host: "github.com", owner: "octocat", repo: "Hello-World", number: 1347 };
+    const AGENT = { kind: "agent_running", message: "An agent is working on this PR." };
 
-    expect(openReviews().findAll("button").map((b) => b.text())).toEqual(["Open reviews 2"]);
-    expect(openReviews().text()).not.toMatch(/remove/i);
+    /** The app at `path` with `REVIEWS` open, where `remove` answers each removal, after which the PR leaves the list. */
+    async function mountRemovable(path: string, remove: () => unknown = () => null) {
+      let open = REVIEWS;
+      const asked: Args[] = [];
+      const app = await mountApp(path, undefined, {
+        list_open_reviews: () => open,
+        remove_pr_worktree: async (args) => {
+          asked.push(args);
+          await remove();
+          open = open.filter((item) => item.number !== (args.pr as typeof PR).number);
+          return null;
+        },
+      });
+      const button = () => app.openReviews().get<HTMLButtonElement>(`button[aria-label="${label}"]`);
+      const numbers = () => app.openReviews().findAll("[data-testid=review-number]").map((el) => el.text());
+      return { ...app, asked, button, numbers };
+    }
+
+    it("removes the PR in view, and goes to the empty Review page", async () => {
+      const { button, asked, numbers, router } = await mountRemovable(PR_PATH);
+
+      await button().trigger("click");
+      await flushPromises();
+
+      expect(asked).toEqual([{ pr: PR }]);
+      expect(numbers()).toEqual(["#7"]);
+      expect(router.currentRoute.value.fullPath).toBe("/review");
+    });
+
+    it("removes another PR without leaving the one in view", async () => {
+      const { button, numbers, router } = await mountRemovable(OTHER_PATH);
+
+      await button().trigger("click");
+      await flushPromises();
+
+      expect(numbers()).toEqual(["#7"]);
+      expect(router.currentRoute.value.fullPath).toBe(OTHER_PATH);
+    });
+
+    it("can't be asked twice while it is being removed", async () => {
+      const { button } = await mountRemovable(PR_PATH, () => new Promise(() => {}));
+
+      await button().trigger("click");
+
+      expect(button().element.disabled).toBe(true);
+    });
+
+    it("says under the entry why it was refused, until it is tried again", async () => {
+      const answers = [() => Promise.reject(AGENT), () => new Promise(() => {})];
+      const { button, openReviews, numbers, router } = await mountRemovable(PR_PATH, () => answers.shift()!());
+
+      await button().trigger("click");
+      await flushPromises();
+
+      const entry = openReviews().findAll("li")[0];
+      expect(entry.get("[role=alert]").text()).toBe(AGENT.message);
+      expect(numbers()).toEqual(["#1347", "#7"]);
+      expect(router.currentRoute.value.fullPath).toBe(PR_PATH);
+
+      await button().trigger("click");
+      expect(entry.find("[role=alert]").exists()).toBe(false);
+    });
+
+    it("still says why after the page was left while it waited", async () => {
+      let refuse!: (why: unknown) => void;
+      const { button, openReviews, router } = await mountRemovable(PR_PATH, () => new Promise((_, r) => (refuse = r)));
+
+      await button().trigger("click");
+      await router.push("/settings");
+      refuse(AGENT);
+      await flushPromises();
+      await router.push("/review");
+      await flushPromises();
+
+      expect(openReviews().get("li [role=alert]").text()).toBe(AGENT.message);
+    });
+
+    it("stays on the PR if it was left and opened again meanwhile", async () => {
+      let removed!: (answer: null) => void;
+      const { button, router } = await mountRemovable(PR_PATH, () => new Promise((r) => (removed = r)));
+
+      await button().trigger("click");
+      await router.push(OTHER_PATH);
+      await router.push(PR_PATH);
+      removed(null);
+      await flushPromises();
+
+      expect(router.currentRoute.value.fullPath).toBe(PR_PATH);
+    });
   });
 
   it("asks again once the opened review is ready, as it is now the most recent", async () => {
