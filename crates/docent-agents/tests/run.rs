@@ -370,7 +370,6 @@ async fn an_agent_that_refuses_the_session_is_quoted() {
 async fn cancelling_before_the_prompt_ends_the_run_at_once() {
     let mock = Mock::new();
     let cancel = CancellationToken::new();
-    let started = std::time::Instant::now();
 
     // Never answers `initialize`.
     let run = mock.run_as(
@@ -378,11 +377,15 @@ async fn cancelling_before_the_prompt_ends_the_run_at_once() {
         json!(["read", "child", "hang"]),
         cancel.clone(),
     );
-    let ((ended, _), ()) = tokio::join!(run, mock.cancel_once_sent("initialize", &cancel));
+    let cancelling = async {
+        mock.cancel_once_sent("initialize", &cancel).await;
+        std::time::Instant::now()
+    };
+    let ((ended, _), cancelled) = tokio::join!(run, cancelling);
 
     assert_eq!(ended.expect("stops"), RunEnd::Cancelled);
     assert!(
-        started.elapsed() < Duration::from_secs(4),
+        cancelled.elapsed() < Duration::from_secs(4),
         "waited for the cancel limit"
     );
     mock.assert_gone("pid").await;
