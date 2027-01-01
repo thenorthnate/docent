@@ -240,20 +240,20 @@ Settings' drawer lists its sections as tabs, each with its own route: **Accounts
 
 GitHub's `review-requested:@me` drops a PR as soon as you submit any review, and only brings it back on an explicit **Re-request review**. So Docent works out for itself when a PR you reviewed needs you again. This covers the PRs in Open reviews. One you reviewed only on the forge, and never opened in Docent, doesn't come back when its author replies.
 
-- **Waiting on author**: you reviewed it (approve, request changes, or comment) and the author hasn't acted since, **or** you moved it here by hand and the author hasn't acted since.
+- **Waiting on author**: you reviewed it (approve, request changes, or comment), the author hasn't acted since, and your review isn't currently requested, **or** you moved it here by hand and the author hasn't acted since.
 - **The main list**: every other PR. One you reviewed whose author has acted since is marked **"Updated since your review"**. In M4 the marker gains counts (`+3 commits · 5 comments`), from the review state in 5.3.
 
 **The author has acted** means at least one of these happened after your latest review (or after you moved the PR by hand):
 
 - the head commit is not the one your latest review was on (`commit_id` of the review), or new commits arrived after the manual move;
 - the author commented or replied on the PR;
-- for a manual move only: a review request to you or your team made after the move (GraphQL `ReviewRequestedEvent.createdAt`). For a submitted review this is already covered, since GitHub cleared the old request.
+- for a manual move only: a review request to you or your team made after the move (GraphQL `ReviewRequestedEvent.createdAt`). After a submitted review, any current request is a new one, since GitHub cleared the old one, so it brings the PR back without the marker.
 
 Other reviewers' comments and approvals don't count. Your own PRs never wait because of a review.
 
 **Moving a PR by hand.** The review page's header has a **Waiting on author** button, for when the conversation happened offline or the author said "will do". Docent stores the time and head commit locally, per PR. It's never written to GitHub and doesn't sync between machines. While the PR waits because of the move, the header shows **Undo**, which deletes the record. Submitting a review from Docent deletes it too, as the review replaces it. A PR waiting because of a real review has no such button: only the author acting brings it back. Records for merged and closed PRs can be pruned.
 
-**Asking GitHub.** Docent asks about the PRs in Open reviews by repo and number, with no search: your latest review's commit and time, the head commit, the author's latest comment time and, for a manual move, the latest review request. Answers are reused for 60 seconds, as the inbox's are, and read again after you submit a review or move a PR by hand.
+**Asking GitHub.** Docent asks about the PRs in Open reviews by repo and number, with no search: your latest review's commit and time, the head commit, the author's latest comment time, whether you or one of your teams is currently requested and, for a manual move, when that was last asked for. Answers are reused for 60 seconds, as the inbox's are, and read again after you submit a review or move a PR by hand.
 
 **Until [#216](https://github.com/thenorthnate/docent/issues/216) lands**, the two groups come from the inbox's Review requested and Waiting on author sections, and the manual move is on the inbox's rows. GitHub's search can lag behind a review you just submitted, so a PR you submitted a review on from Docent counts as waiting straight away, and goes on doing so until a load that started at least 2 minutes after it, or until a load after it says the author has acted.
 

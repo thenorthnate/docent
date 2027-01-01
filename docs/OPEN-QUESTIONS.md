@@ -475,7 +475,7 @@ Decided after using the app. The review lifecycle is easier to follow in Review,
 | Fetching | GraphQL, repo by repo, up to 1,000 PRs each, instead of five searches per host. One search stays, `review-requested:@me`, since the forge knows your teams without Docent needing `read:org` |
 | Filters | Title, repo, author, review requested from me and hide drafts, run locally and remembered. Counts read "4 of 31" while any is set, so a forgotten filter can't quietly hide PRs. Saved views are dropped; CI, size and assignee can come later |
 | Where the list is kept | In memory, with the 60-second reuse. Not on disk: a stale list at startup isn't worth it |
-| Review lifecycle | In Open reviews, for PRs opened in Docent, asked about by number rather than searched for. The cost: a PR reviewed only on the forge no longer comes back when its author replies |
+| Review lifecycle | In Open reviews, for PRs opened in Docent, asked about by number rather than searched for. A fresh review request still brings a PR back, even if the author did nothing else. The cost: a PR reviewed only on the forge no longer comes back when its author replies |
 | Manual "Waiting on author" | On the review page's header, with **Undo**. Moves on PRs never opened in Docent are dropped, since nothing could undo them |
 | Review requests in unwatched repos | No longer mentioned (#45, closed) |
 | Auto-running lenses on a pinned PR | Goes with Pinned (#44, closed): lenses auto-run only on PRs that request your review, and on demand elsewhere. Look at this again when M3 is planned |
