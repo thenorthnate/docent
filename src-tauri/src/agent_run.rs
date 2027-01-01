@@ -65,20 +65,26 @@ pub async fn run_agent(
             ),
         })?;
     let (tx, mut rx) = unbounded_channel();
-    let recording = async {
+    let recorder = &mut transcript;
+    let recording = async move {
         while let Some(event) = rx.recv().await {
-            transcript.event(&event);
+            recorder.event(&event);
             // The run is recorded to its end, even if no one is listening.
             let _ = events.send(event);
         }
-        // Whoever is listening waits for this.
-        drop(events);
+        // Whoever is listening waits for the drop that comes with this. They
+        // stop sooner only on an answer that is too long.
+        events.is_closed()
     };
-    let (ended, ()) = tokio::join!(
+    let (ended, too_long) = tokio::join!(
         backend.run(&profile, held.path(), prompt, tx, cancel),
         recording
     );
     let (state, error) = match &ended {
+        Ok(_) if too_long => {
+            let why = "The agent's answer was too long, so Docent stopped it.";
+            (RunState::Failed, Some(why.to_string()))
+        }
         Ok(end) => ((*end).into(), None),
         Err(err) => (RunState::Failed, Some(err.to_string())),
     };
@@ -480,6 +486,31 @@ mod tests {
         let (run, entries) = pr.transcript();
         assert_eq!(run.state, RunState::Cancelled);
         assert_eq!(entries.last(), Some(&ended(RunState::Cancelled)));
+    }
+
+    /// Docent stopped it, not the user.
+    #[tokio::test]
+    async fn a_run_whose_answer_is_too_long_says_so() {
+        let long = "x".repeat(crate::agent_answer::MAX_ANSWER_BYTES + 1);
+        let pr = Pr::new([
+            says(&long),
+            serde_json::json!("read"),
+            end_turn("cancelled"),
+        ])
+        .await;
+
+        let err = pr.ask(pr.request(), |_| {}).await.expect_err("too long");
+
+        assert_eq!(err.kind, "answer_too_long");
+        let (run, entries) = pr.transcript();
+        assert_eq!(run.state, RunState::Failed);
+        let Some(Entry::Ended {
+            error: Some(error), ..
+        }) = entries.last()
+        else {
+            panic!("{:?}", entries.last())
+        };
+        assert!(error.contains("too long"), "{error}");
     }
 
     /// The denial: a forge token in Docent's own environment stays out, even

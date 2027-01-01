@@ -16,10 +16,10 @@ use serde::{Deserialize, Serialize};
 use crate::command_error::CommandError;
 use crate::viewed::PullRef;
 
-/// How much of a run's text and tool calls is kept. A long answer is well
-/// under it. Permission requests and the ending are kept whatever came
+/// How much of a run's text and tool calls is kept. The longest answer shown
+/// is well under it, even in small pieces. Permission requests and the ending are kept whatever came
 /// before, so an agent can't hide a refusal behind noise.
-const MAX_BYTES: usize = 1024 * 1024;
+const MAX_BYTES: usize = 4 * 1024 * 1024;
 
 /// The runs this process has written or read to the end, by file. What it
 /// says is running is; a file with no end that isn't in it was cut off.
@@ -148,7 +148,6 @@ impl Transcripts {
             kept: 0,
             warned: false,
         };
-        recorder.write(&started)?;
         let run = Run {
             id,
             title: title.to_string(),
@@ -156,7 +155,10 @@ impl Transcripts {
             state: RunState::Running,
             refused: 0,
         };
+        // Before there is anything to read, or it could be listed as
+        // interrupted.
         lock(&self.known).insert(recorder.path.clone(), run);
+        recorder.write(&started)?;
         Ok(recorder)
     }
 
@@ -188,11 +190,7 @@ impl Transcripts {
     /// What happened in run `id` on a PR. Text that came in pieces is one
     /// entry, and so is a tool call with its changes.
     pub fn read(&self, repo: RepoId, number: u64, id: u64) -> std::io::Result<Vec<Entry>> {
-        let mut entries = Vec::new();
-        for entry in lines(&self.file(repo, number, id))? {
-            merge(&mut entries, entry);
-        }
-        Ok(entries)
+        Ok(merged(lines(&self.file(repo, number, id))?))
     }
 
     /// The run in `path`, which this process isn't running. `None` if the
@@ -281,34 +279,36 @@ fn lines(path: &Path) -> std::io::Result<Vec<Entry>> {
         .collect())
 }
 
-/// Adds `entry` to `entries`, or to the one it carries on.
-fn merge(entries: &mut Vec<Entry>, entry: Entry) {
-    match &entry {
-        Entry::Text { text } => {
-            if let Some(Entry::Text { text: so_far }) = entries.last_mut() {
-                return so_far.push_str(text);
-            }
+/// `lines` with each entry that carries on an earlier one added to it.
+fn merged(lines: Vec<Entry>) -> Vec<Entry> {
+    let mut entries: Vec<Entry> = Vec::new();
+    // Where each tool call is in `entries`.
+    let mut calls = HashMap::new();
+    for entry in lines {
+        if let (Entry::Text { text }, Some(Entry::Text { text: so_far })) =
+            (&entry, entries.last_mut())
+        {
+            so_far.push_str(text);
+            continue;
         }
-        Entry::Tool { id, title, status } => {
-            let call = entries.iter_mut().rev().find_map(|entry| match entry {
-                Entry::Tool {
-                    id: of,
-                    title,
-                    status,
-                } if of == id => Some((title, status)),
-                _ => None,
-            });
-            if let Some((old_title, old_status)) = call {
+        if let Entry::Tool { id, title, status } = &entry {
+            let at = *calls.entry(id.clone()).or_insert(entries.len());
+            if let Some(Entry::Tool {
+                title: old_title,
+                status: old_status,
+                ..
+            }) = entries.get_mut(at)
+            {
                 if title.is_some() {
                     old_title.clone_from(title);
                 }
                 *old_status = status.or(*old_status);
-                return;
+                continue;
             }
         }
-        _ => {}
+        entries.push(entry);
     }
-    entries.push(entry);
+    entries
 }
 
 fn lock(known: &Known) -> std::sync::MutexGuard<'_, HashMap<PathBuf, Run>> {
@@ -523,6 +523,23 @@ mod tests {
             kinds,
             ["started", "text", "truncated", "permission", "ended"]
         );
+    }
+
+    /// Each piece costs more than its own length.
+    #[test]
+    fn the_longest_answer_fits_however_small_its_pieces() {
+        let f = Fixture::new();
+        let mut recorder = f.start(7);
+        let pieces = crate::agent_answer::MAX_ANSWER_BYTES / 4;
+        for _ in 0..pieces {
+            recorder.event(&text("word"));
+        }
+        recorder.end(RunState::Finished, None);
+
+        let entries = f.entries(&f.transcripts);
+
+        assert_eq!(entries[1]["text"].as_str().unwrap().len(), pieces * 4);
+        assert_eq!(entries[2]["kind"], "ended");
     }
 
     #[test]

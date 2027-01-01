@@ -44,7 +44,7 @@ async function refresh() {
     if (id !== latest) return;
     runs.value = found;
     const run = found.find((run) => run.id === chosen) ?? found[0];
-    if (run && run.id !== complete) {
+    if (run && (run.id !== complete || run.state === "running")) {
       const read = await invoke<TranscriptEntry[]>("agent_transcript", { pr, run: run.id });
       if (id !== latest) return;
       entries.value = read;
@@ -92,7 +92,7 @@ watch(
 );
 onBeforeUnmount(stop);
 
-const TOOL_STATUS = { pending: "", in_progress: "Running", completed: "Done", failed: "Failed" };
+const TOOL_STATUS = { pending: "", in_progress: "", completed: "Done", failed: "Failed" };
 
 const startedAt = (run: AgentRun) => new Date(run.id).toISOString();
 </script>

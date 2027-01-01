@@ -123,6 +123,19 @@ describe("AgentActivity", () => {
     expect(count("agent_transcript")).toBe(reads);
   });
 
+  it("goes on reading a run that was first listed as interrupted but is running", async () => {
+    const id = run().id;
+    const core = { runs: [run({ state: "interrupted" })], transcripts: { [id]: [STARTED] as TranscriptEntry[] } };
+    const { toggle, transcript } = mountBar(core);
+    await toggle();
+
+    core.runs = [run({ state: "running" })];
+    core.transcripts[id] = [STARTED, { kind: "text", text: "It counts." }];
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(transcript().text()).toContain("It counts.");
+  });
+
   it("moves to a new run, unless another was chosen", async () => {
     const [first, second, third] = [run({ id: 1 }), run({ id: 2 }), run({ id: 3 })];
     const core = { runs: [first] };
