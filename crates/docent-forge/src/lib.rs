@@ -25,7 +25,7 @@ pub use forge::{
 };
 pub use gh::GhCli;
 pub use host::Host;
-pub use overview::{Check, CheckState, PullOverview, ReviewVerdict, TimelineItem};
+pub use overview::{Check, CheckState, PullOverview, ReviewVerdict, SubmittedReview, TimelineItem};
 pub use repo::{ForgeRepo, RepoError};
 pub use review::{CommentPlace, NewReview, NewReviewComment, ReviewEvent};
 pub use threads::{DiffSide, PullThreads, ReviewThread, ThreadComment, ThreadSubject};

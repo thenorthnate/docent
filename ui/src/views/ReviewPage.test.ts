@@ -39,6 +39,7 @@ function overview(overrides: Partial<PullOverview> = {}): PullOverview {
       },
     ],
     timeline_truncated: false,
+    your_review: null,
     ...overrides,
   };
 }

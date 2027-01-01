@@ -59,6 +59,7 @@ const OVERVIEW: PullOverview = {
     { kind: "comment", author: "lin-demo", body: "This matches what the drivers told us.", at: "2026-01-14T13:10:00Z" },
   ],
   timeline_truncated: false,
+  your_review: null,
 };
 
 const FILES: ChangedFile[] = [

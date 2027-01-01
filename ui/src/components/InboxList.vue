@@ -43,7 +43,7 @@ watch(selectedIndex, async (index) => {
   document.getElementById(rowId(index))?.scrollIntoView({ block: "nearest" });
 }, { immediate: true });
 
-onMounted(inbox.loadIfStale);
+onMounted(() => inbox.loadIfStale());
 </script>
 
 <template>
@@ -63,7 +63,7 @@ onMounted(inbox.loadIfStale);
         size="xs"
         aria-label="Refresh inbox"
         :disabled="loading"
-        @click="inbox.load"
+        @click="inbox.load()"
       >
         {{ loading ? "Refreshing…" : "Refresh" }}
       </Button>
