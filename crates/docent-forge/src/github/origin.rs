@@ -9,7 +9,7 @@ use crate::{HeadRepo, Host, PullOrigin, Token};
 
 const QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { \
     repository(owner: $owner, name: $name) { pullRequest(number: $number) { \
-    isCrossRepository baseRepository { id } headRepository { id } } } }";
+    isCrossRepository baseRepository { id } headRepository { id } headRefName } } }";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -18,6 +18,7 @@ struct PullNode {
     base_repository: Repo,
     /// `null` when it was deleted, or the token can't see it.
     head_repository: Option<Repo>,
+    head_ref_name: String,
 }
 
 #[derive(Deserialize)]
@@ -40,5 +41,9 @@ pub(crate) async fn pull_origin(
         (Some(true), Some(_)) => HeadRepo::Fork,
         _ => HeadRepo::Unknown,
     };
-    Ok(PullOrigin { repo_id, head_repo })
+    Ok(PullOrigin {
+        repo_id,
+        head_repo,
+        branch: pull.head_ref_name,
+    })
 }

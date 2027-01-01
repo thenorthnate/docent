@@ -4,7 +4,8 @@
       "pullRequest": {
         "isCrossRepository": false,
         "baseRepository": { "id": "MDEwOlJlcG9zaXRvcnkxMjk2MjY5" },
-        "headRepository": { "id": "MDEwOlJlcG9zaXRvcnkxMjk2MjY5" }
+        "headRepository": { "id": "MDEwOlJlcG9zaXRvcnkxMjk2MjY5" },
+        "headRefName": "fix-typo"
       }
     }
   }

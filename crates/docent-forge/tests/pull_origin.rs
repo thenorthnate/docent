@@ -28,6 +28,7 @@ async fn origin(response: ResponseTemplate) -> Result<PullOrigin, RepoError> {
         .and(body_string_contains("isCrossRepository"))
         .and(body_string_contains("baseRepository"))
         .and(body_string_contains("headRepository"))
+        .and(body_string_contains("headRefName"))
         .respond_with(response)
         .mount(&api)
         .await;
@@ -45,17 +46,19 @@ fn from(head_repo: HeadRepo) -> Result<PullOrigin, RepoError> {
     Ok(PullOrigin {
         repo_id: REPO_ID.to_string(),
         head_repo,
+        branch: "fix-typo".to_string(),
     })
 }
 
-/// GitHub's answer with `pull` as the PR, in octocat/Hello-World unless it
-/// says otherwise.
+/// GitHub's answer with `pull` as the PR, in octocat/Hello-World and from
+/// branch `fix-typo` unless it says otherwise.
 fn answer(pull: &Value) -> ResponseTemplate {
     let mut pull = pull.clone();
     if let Some(fields) = pull.as_object_mut() {
         fields
             .entry("baseRepository")
             .or_insert(json!({ "id": REPO_ID }));
+        fields.entry("headRefName").or_insert(json!("fix-typo"));
     }
     let body = json!({ "data": { "repository": { "pullRequest": pull } } });
     ResponseTemplate::new(200).set_body_json(body)
@@ -110,6 +113,15 @@ async fn an_answer_without_the_repos_id_is_an_error() {
     let pull = json!({
         "baseRepository": null, "isCrossRepository": false, "headRepository": { "id": REPO_ID }
     });
+
+    assert!(origin(answer(&pull)).await.is_err());
+}
+
+/// Denial: without the branch's name, trust in a branch can't be matched to it.
+#[tokio::test]
+async fn an_answer_without_the_branchs_name_is_an_error() {
+    let head = json!({ "id": REPO_ID });
+    let pull = json!({ "isCrossRepository": false, "headRepository": head, "headRefName": null });
 
     assert!(origin(answer(&pull)).await.is_err());
 }

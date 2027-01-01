@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use docent_git::{Git, PrWorktreePath, WorktreesRoot};
+use docent_git::{Git, GitError, PrWorktreePath, WorktreesRoot};
 
 fn git() -> Git {
     Git::new(std::env::var_os("PATH").expect("tests run with a PATH"))
@@ -1006,4 +1006,54 @@ async fn evicting_refuses_any_path_outside_the_worktrees_folder() {
     }
 
     assert!(mine.join("README").exists());
+}
+
+/// What trust is tied to (PLAN §5.6): what is checked out, not what was last
+/// fetched or what the forge has now.
+#[tokio::test]
+async fn a_worktrees_head_is_the_commit_checked_out_in_it() {
+    let f = Fixture::new();
+    let first = f.commit("feature.txt", "first\n");
+    f.publish_pr(7, &first);
+    let open = async || {
+        let dest = f.dest(7);
+        let git = git();
+        let opened = git.open_pr_worktree(&f.clone, "origin", &dest).await;
+        opened.expect("opens");
+    };
+    let head = async || git().pr_worktree_head(&f.clone, &f.dest(7)).await.unwrap();
+    open().await;
+
+    let pushed = f.commit("feature.txt", "second\n");
+    f.publish_pr(7, &pushed);
+
+    assert_eq!(head().await, first);
+    open().await;
+    assert_eq!(head().await, pushed);
+    sh_git(&f.worktree(7), &["checkout", "--quiet", &first]);
+    assert_eq!(head().await, first);
+}
+
+/// Denial: a folder that isn't the PR's worktree has no head, rather than
+/// that of some repo around it.
+#[tokio::test]
+async fn a_missing_or_unlinked_worktree_has_no_head() {
+    let f = Fixture::new();
+    let sha = f.commit("feature.txt", "new\n");
+    f.publish_pr(7, &sha);
+    let head = async || git().pr_worktree_head(&f.clone, &f.dest(7)).await;
+    let missing = Err(GitError::WorktreeMissing(
+        f.worktree(7).display().to_string(),
+    ));
+    assert_eq!(head().await, missing);
+    git()
+        .open_pr_worktree(&f.clone, "origin", &f.dest(7))
+        .await
+        .expect("opens");
+    sh_git(&f.data, &["init", "--quiet"]);
+    sh_git(&f.data, &["commit", "--quiet", "--allow-empty", "-m", "x"]);
+
+    std::fs::remove_file(f.worktree(7).join(".git")).unwrap();
+
+    assert_eq!(head().await, missing);
 }

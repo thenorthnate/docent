@@ -81,6 +81,18 @@ impl Git {
         })
     }
 
+    /// The commit checked out in `dest`, an open worktree of `clone`.
+    pub async fn pr_worktree_head(
+        &self,
+        clone: &Path,
+        dest: &PrWorktreePath,
+    ) -> Result<String, GitError> {
+        let worktree = self.checked_worktree(clone, dest).await?;
+        let args = ["rev-parse", "--verify", "HEAD^{commit}"];
+        let sha = self.run_hardened(worktree, &args, TIMEOUT).await?;
+        Ok(sha.trim().to_string())
+    }
+
     /// Removes the worktree at `dest` and its PR's
     /// `refs/docent/<remote>/pull/<number>/*` pins, for a PR that is done.
     pub async fn remove_pr_worktree(
