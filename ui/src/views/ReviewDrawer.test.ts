@@ -432,6 +432,36 @@ describe("Open reviews", () => {
       expect(entry.find("[role=alert]").exists()).toBe(false);
     });
 
+    it.each([
+      ["another PR", OTHER_PATH, OTHER_PATH],
+      ["the PR in view", PR_PATH, "/review"],
+    ])("isn't undone by a double click, which lands on the entry, on %s", async (_, from, to) => {
+      let removed!: (answer: null) => void;
+      const { button, openReviews, numbers, router } = await mountRemovable(from, () => new Promise((r) => (removed = r)));
+
+      await button().trigger("click");
+      await openReviews().findAll("a")[0].trigger("click");
+      await flushPromises();
+      expect(router.currentRoute.value.fullPath).toBe(from);
+      removed(null);
+      await flushPromises();
+
+      expect(numbers()).toEqual(["#7"]);
+      expect(router.currentRoute.value.fullPath).toBe(to);
+    });
+
+    it("stops saying why once you go to another PR, as the agent may be done", async () => {
+      const { button, openReviews, router } = await mountRemovable(PR_PATH, () => Promise.reject(AGENT));
+      await button().trigger("click");
+      await flushPromises();
+      expect(openReviews().find("li [role=alert]").exists()).toBe(true);
+
+      await router.push(OTHER_PATH);
+      await flushPromises();
+
+      expect(openReviews().find("li [role=alert]").exists()).toBe(false);
+    });
+
     it("still says why after the page was left while it waited", async () => {
       let refuse!: (why: unknown) => void;
       const { button, openReviews, router } = await mountRemovable(PR_PATH, () => new Promise((_, r) => (refuse = r)));

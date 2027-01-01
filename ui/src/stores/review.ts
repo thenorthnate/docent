@@ -615,6 +615,11 @@ export const useReviewStore = defineStore("review", () => {
    */
   const removals = reactive(new Map<string, string | null>());
 
+  /** Forgets why worktrees weren't removed, as that may no longer hold. */
+  function forgetRefusals() {
+    for (const [key, why] of removals) if (why !== null) removals.delete(key);
+  }
+
   /** Removes `pr`'s worktree. Resolves whether it went. */
   async function removeWorktree(pr: PullRef): Promise<boolean> {
     const key = pullKey(pr);
@@ -694,6 +699,7 @@ export const useReviewStore = defineStore("review", () => {
     toggleViewed,
     worktreesRemoved,
     removals,
+    forgetRefusals,
     removeWorktree,
   };
 });

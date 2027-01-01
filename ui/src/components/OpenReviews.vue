@@ -71,6 +71,8 @@ const currentKey = computed(() => {
   return pullKey({ host, owner, repo, number: Number(number) }).toLowerCase();
 });
 
+watch(currentKey, review.forgetRefusals);
+
 function isCurrent(item: OpenReview) {
   return pullKey(item).toLowerCase() === currentKey.value;
 }
@@ -81,8 +83,8 @@ function isCurrent(item: OpenReview) {
  */
 async function remove(item: OpenReview) {
   let moved = false;
-  const stopWatching = router.afterEach(() => {
-    moved = true;
+  const stopWatching = router.afterEach((_to, _from, failure) => {
+    if (!failure) moved = true;
   });
   const removed = await review.removeWorktree(item);
   stopWatching();
@@ -91,6 +93,12 @@ async function remove(item: OpenReview) {
 
 function isRemoving(item: OpenReview) {
   return review.removals.get(pullKey(item)) === null;
+}
+
+/** Opens `item` with `navigate`, unless it's being removed: a double click on its button lands here, and would undo it. */
+function open(item: OpenReview, event: MouseEvent, navigate: (event: MouseEvent) => unknown) {
+  if (isRemoving(item)) event.preventDefault();
+  else void navigate(event);
 }
 
 function reviewRoute(item: OpenReview) {
@@ -183,7 +191,7 @@ function reviewRoute(item: OpenReview) {
                 :aria-current="isCurrent(item) ? 'page' : undefined"
                 :title="pullKey(item)"
                 class="block rounded-md px-2 py-1 group-hover/row:bg-accent aria-[current=page]:bg-accent"
-                @click="navigate"
+                @click="open(item, $event, navigate)"
               >
                 <span class="flex items-center gap-2 text-xs text-muted-foreground">
                   <span
@@ -211,8 +219,8 @@ function reviewRoute(item: OpenReview) {
             <Button
               variant="ghost"
               size="icon-xs"
-              class="absolute right-1 bg-accent opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 disabled:opacity-100"
-              :class="item.title === null ? 'top-0' : 'top-6'"
+              class="absolute right-1 bg-accent opacity-0 hover:bg-background dark:hover:bg-background group-hover/row:opacity-100 focus-visible:opacity-100 disabled:opacity-100"
+              :class="item.title === null ? 'top-0' : 'top-4.5'"
               :aria-label="`Remove worktree of ${item.owner}/${item.repo}#${item.number}`"
               title="Remove worktree. Your comments and Viewed ticks stay for when you open the PR again."
               :disabled="isRemoving(item)"
