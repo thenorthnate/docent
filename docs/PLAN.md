@@ -50,7 +50,7 @@
 | Steering | Rules drawn from your submitted comments, **staged** for your approval, per repo or global |
 | Verification | Opt-in per trusted repo; separate verify worktree; allowlisted commands; never installs toolchains; never on fork PRs |
 | Moved code | Detected in `docent-git`, within and across files |
-| Auto-run | Trusted, open, non-draft PRs that request your review or that you pinned, up to a size limit |
+| Auto-run | Trusted, open, non-draft PRs that request your review, up to a size limit |
 | Findings | Private. No auto-post in v1 |
 | Audience | Open source (MIT), no telemetry by default |
 | Identifiers | `com.thenorthnate.docent`, crates `docent-*`, repo config in `.docent/` |
@@ -163,51 +163,31 @@ Apps launched from Finder don't inherit your shell's `PATH`, so Docent reads `PA
 
 ### 5.2 Inbox (M1)
 
-- Layout: mail split. Sections in the drawer (see 5.4), the PR list in the middle, and a preview of the selected PR on the right: what changed since your last review, the AI summary, lens results, and trust. **Open review** or a double-click opens it ([UI mockups](spikes/ui-mockups.md)).
-- Sections: **Review requested**, **Assigned**, **Authored by me**, **Mentioned**, **Pinned**, all limited to watched repos.
-- Two quiet groups sit under Review requested: **Waiting on author** and **Could review**. Together with Review requested they make the **review lifecycle** below, and each PR is in exactly one of the three. The other sections are separate views and may repeat a PR.
-- One quiet line for what's filtered out, e.g. "2 review requests in unwatched repos", with a **Watch** button.
+The inbox shows every open PR in your watched repos and says which ones you've opened. Where each review stands belongs to Review (see 5.4). This design replaces the first one, whose sections followed the review lifecycle. It is built in [#217](https://github.com/thenorthnate/docent/issues/217) (the fetch), [#218](https://github.com/thenorthnate/docent/issues/218) (the sections and rows) and [#26](https://github.com/thenorthnate/docent/issues/26) (the filters); until #218 lands, the app has the earlier sections.
+
+- Layout: mail split. Filters in the drawer (see 5.4), the PR list in the middle, and a preview of the selected PR on the right: what changed since your last review, the AI summary, lens results, and trust. **Open review** or a double-click opens it ([UI mockups](spikes/ui-mockups.md)).
+- Two sections in one list, each with a count, collapsible and sorted by newest created. Every open PR in a watched repo is in exactly one, including drafts and your own:
+  - **New**: you've never opened it in Docent.
+  - **Opened**: you have. It stays here until it closes, even if its worktree is evicted or removed, since its pending comments and Viewed ticks are kept. A PR whose worktree never became ready is still New.
+- Opening a PR moves it to Opened straight away. There's no way to dismiss a PR from New; filters are the way to narrow it.
 - Watched repos are managed in **Settings → Repositories** (M1.5): watch and unwatch, and **Bind** and **Clone** for a repo with no local clone. With no watched repos, the inbox shows an empty state linking there.
 - The preview renders the PR description as Markdown (M1.5), as the Overview tab does.
-- Per row: title, repo, author, CI status, review state, size and age, laid out as in the mockup. The first line has a CI icon, then the repo, the author and the age. The title is on the second line. The third line holds chips: the review state, and the size as a bucket with its changed lines (`M · 305 lines`). Buckets, by lines added plus deleted: **XS** under 10, **S** under 100, **M** under 500, **L** 500 and over. The CI icon and the size chip explain themselves in tooltips (the size tooltip gives `+added −deleted · N files`).
-- **M4**: an **"updated since your last review"** badge with counts (`+3 commits · 5 comments`). It needs the review state from 5.3, which arrives in M4.
-- Filters and saved views. Keyboard navigation (j/k, enter).
+- Per row: title, repo, author, CI status, review state, size and age, laid out as in the mockup. The first line has a CI icon, then the repo, the author and the age. The title is on the second line. The third line holds chips: **Draft**, **Review requested** (you or one of your teams), **You reviewed** (here or on the forge), the review state, and the size as a bucket with its changed lines (`M · 305 lines`). Buckets, by lines added plus deleted: **XS** under 10, **S** under 100, **M** under 500, **L** 500 and over. The CI icon and the size chip explain themselves in tooltips (the size tooltip gives `+added −deleted · N files`).
+- Filters, in the drawer, apply to both sections and run locally, with no request to the forge: title text, repo, author, **Review requested from me** and **Hide drafts**. A PR shows if it matches all of them; Repo and Author take several choices. None are set at first. They're remembered across restarts, and while any is set the counts read "4 of 31" and **Clear filters** shows.
+- Keyboard navigation (j/k, enter) runs through both sections, skipping a collapsed one.
 
-#### Review lifecycle (M1)
+#### Fetching open PRs (M1)
 
-GitHub's `review-requested:@me` drops a PR as soon as you submit any review, and only brings it back on an explicit **Re-request review**. Team requests vanish when a teammate reviews or auto-assignment picks someone else. So Docent doesn't trust the request alone. Every open PR in a watched repo that you didn't author goes in the first group that fits:
-
-1. **Review requested**: you or one of your teams is currently requested, **or** you reviewed it and the **author has acted since**. A PR that's here because the author acted, not because of a request, shows an **"updated since your review"** marker (the M4 badge adds the counts).
-2. **Waiting on author**: you reviewed it (approve, request changes, or comment) and the author hasn't acted since, **or** you moved it here by hand and the author hasn't acted since.
-3. **Could review**: every other open, non-draft PR.
-
-**The author has acted** means at least one of these happened after your latest review (or after you moved the PR by hand):
-
-- the head commit is not the one your latest review was on (`commit_id` of the review), or new commits arrived after the manual move;
-- the author commented or replied on the PR;
-- for a manual move only: a review request to you or your team made after the move (GraphQL `ReviewRequestedEvent.createdAt`). For a submitted review this is already covered, since GitHub cleared the old request.
-
-Other reviewers' comments and approvals don't count. They show as review state on the row.
-
-**Moving a PR by hand.** Rows in Review requested and Could review have a **Waiting on author** button, for when the conversation happened offline or the author said "will do". Docent stores the time and head commit locally, per PR. It's never written to GitHub and doesn't sync between machines. A PR moved by hand shows **Back to inbox** in Waiting on author, which deletes the record. Submitting a review from Docent deletes it too, as the review replaces it. A PR waiting because of a real review has no such button: only the author acting brings it back.
-
-Merged and closed PRs leave all three groups, since every search is `is:open`. Manual-move records for them can be pruned.
-
-**Queries, per host** (all paginated as in #36):
-
-- `is:pr is:open archived:false review-requested:@me` (already in place)
-- `is:pr is:open archived:false reviewed-by:@me -author:@me`
-- `is:pr is:open archived:false draft:false -author:@me repo:…` over the watched repos on that host, for Could review
-
-**In Review** (M1.5), Open reviews groups its PRs by the same results (see 5.4). GitHub's search can lag behind a review you just submitted, so there a PR you submitted a review on from Docent counts as waiting straight away, and goes on doing so until a load that started at least 2 minutes after it, or until a load after it says the author has acted. Your own PRs never wait.
-
-For PRs in the second search, Docent fetches your latest review's commit and time, the head commit, and the author's latest comment time, to apply the rule above.
+- One GraphQL query per watched repo for each 100 open PRs, most recently updated first. It brings the details a row shows, so there's no second fetch for them. Docent stops at 1,000 PRs per repo and names any repo with more.
+- One search per host, `is:pr is:open archived:false review-requested:@me`, to mark review requests. The forge works out your teams there, so Docent doesn't need permission to read them.
+- A repo or host that fails doesn't hide the others. If the search fails, the PRs still show, with a note that review requests are unknown.
+- The list is kept in memory only, and reused as 5.3 describes.
 
 ### 5.3 Change tracking
 
 **In the MVP (M1–M4), refreshed when you open a PR, and when you open the inbox unless its last load is recent:**
 
-- **The inbox reuses its last load for 60 seconds**, counted from when the load started, so going to a PR and back doesn't repeat every search. GitHub allows 30 searches a minute, shared with `gh` and anything else on the account. **Refresh** always loads. So do moving a PR by hand and watching or unwatching a repo. After submitting a review, replying to a thread or connecting a host, the next visit to the inbox loads. Opening Review, or a PR in it, follows the same rule: it loads the inbox only if the last load isn't recent (M1.5).
+- **The inbox reuses its last load for 60 seconds**, counted from when the load started, so going to a PR and back doesn't fetch every PR again. GitHub allows 30 searches a minute, shared with `gh` and anything else on the account, and limits GraphQL by the hour. **Refresh** always loads. So does watching or unwatching a repo. After submitting a review, replying to a thread or connecting a host, the next visit to the inbox loads. Until #216, moving a PR by hand also loads, and opening Review, or a PR in it, loads the inbox if the last load isn't recent.
 
 - **"Reviewed" means** you submitted a review or clicked **Mark reviewed**. Opening a PR never counts.
 - On first sight of a PR, `last_reviewed_sha` comes from the commit of your latest submitted review on GitHub, so existing PRs and other machines start correctly.
@@ -239,7 +219,7 @@ Settings' drawer lists its sections as tabs, each with its own route: **Accounts
  Bottom: Agent activity drawer · Verify
 ```
 
-- Drawer (M1.5): **Open reviews** lists every PR worktree on disk that has opened at least once, most recently opened first, with repo, number and title; clicking one opens it. Its heading shows how many there are and collapses the whole list, leaving more room for the changed files; it starts expanded, the choice is remembered across restarts, and an error loading the list shows either way. PRs waiting on their author (see 5.2) go in a muted **Waiting on author** group at the bottom, which collapses with the list and is in its count; one whose author has acted is back in the main list, marked "Updated since your review". While the inbox is loading or can't be read, every PR stays in the main list. Removing worktrees stays in Settings → Data & storage. The changed-files tree sits below it.
+- Drawer (M1.5): **Open reviews** lists every PR worktree on disk that has opened at least once, most recently opened first, with repo, number and title; clicking one opens it. Its heading shows how many there are and collapses the whole list, leaving more room for the changed files; it starts expanded, the choice is remembered across restarts, and an error loading the list shows either way. PRs waiting on their author (see the review lifecycle below) go in a muted **Waiting on author** group at the bottom, which collapses with the list and is in its count; one whose author has acted is back in the main list, marked "Updated since your review". While the lifecycle is loading, or for a host that can't be read, PRs stay in the main list. Removing worktrees stays in Settings → Data & storage. The changed-files tree sits below it.
 - Header (M1.5): your latest submitted review and its age, such as "You approved 5m ago", beside the CI status. Replies in threads, which GitHub files as reviews, don't count. After you submit, the header and Timeline are read again in place; the diff keeps the base it was opened on, so your file and place stay.
 - Overview tab: description, checks, timeline, and an AI summary from the explainer lens.
 - Diff modes: unified or split, full PR or since-last-review, ignore-whitespace, and **collapse unchanged** or full file (M1.5). Collapsed is the default: each unchanged stretch keeps 3 lines of context beside a change, and the rest folds into a clickable "⋯ N unchanged lines" bar if that hides 4 lines or more. Moved code shows as moved (see 5.14).
@@ -255,6 +235,27 @@ Settings' drawer lists its sections as tabs, each with its own route: **Accounts
 - **Your review**, above the lens groups, lists every pending comment with its place, first line and stale flag. Clicking one goes to it in the diff. On an untrusted PR the list stays visible, and the trust card takes the place of the lens groups.
 - Explain's questions and answers are in the diff itself, in an orange box under the line they're about (see 5.5).
 - You can click and move the cursor anywhere freely. Agents are only triggered by the `?` and the box it opens. From the keyboard, the `?` is one tab stop in the diff, and the up and down arrows move it between hunks.
+
+#### Review lifecycle (M1, M1.5)
+
+GitHub's `review-requested:@me` drops a PR as soon as you submit any review, and only brings it back on an explicit **Re-request review**. So Docent works out for itself when a PR you reviewed needs you again. This covers the PRs in Open reviews. One you reviewed only on the forge, and never opened in Docent, doesn't come back when its author replies.
+
+- **Waiting on author**: you reviewed it (approve, request changes, or comment) and the author hasn't acted since, **or** you moved it here by hand and the author hasn't acted since.
+- **The main list**: every other PR. One you reviewed whose author has acted since is marked **"Updated since your review"**. In M4 the marker gains counts (`+3 commits · 5 comments`), from the review state in 5.3.
+
+**The author has acted** means at least one of these happened after your latest review (or after you moved the PR by hand):
+
+- the head commit is not the one your latest review was on (`commit_id` of the review), or new commits arrived after the manual move;
+- the author commented or replied on the PR;
+- for a manual move only: a review request to you or your team made after the move (GraphQL `ReviewRequestedEvent.createdAt`). For a submitted review this is already covered, since GitHub cleared the old request.
+
+Other reviewers' comments and approvals don't count. Your own PRs never wait because of a review.
+
+**Moving a PR by hand.** The review page's header has a **Waiting on author** button, for when the conversation happened offline or the author said "will do". Docent stores the time and head commit locally, per PR. It's never written to GitHub and doesn't sync between machines. While the PR waits because of the move, the header shows **Undo**, which deletes the record. Submitting a review from Docent deletes it too, as the review replaces it. A PR waiting because of a real review has no such button: only the author acting brings it back. Records for merged and closed PRs can be pruned.
+
+**Asking GitHub.** Docent asks about the PRs in Open reviews by repo and number, with no search: your latest review's commit and time, the head commit, the author's latest comment time and, for a manual move, the latest review request. Answers are reused for 60 seconds, as the inbox's are, and read again after you submit a review or move a PR by hand.
+
+**Until [#216](https://github.com/thenorthnate/docent/issues/216) lands**, the two groups come from the inbox's Review requested and Waiting on author sections, and the manual move is on the inbox's rows. GitHub's search can lag behind a review you just submitted, so a PR you submitted a review on from Docent counts as waiting straight away, and goes on doing so until a load that started at least 2 minutes after it, or until a load after it says the author has acted.
 
 ### 5.5 Agents ("lenses") (M2–M3)
 
@@ -282,7 +283,7 @@ Each review lens also receives its steering rules and the General rules (see 5.1
 **Auto-run rules**: lenses run when you open a PR at a new head SHA, if all of these hold:
 - The repo, branch or PR is trusted.
 - The PR is open and not a draft.
-- It requests your review or you pinned it.
+- It requests your review.
 - It's within 1,500 changed lines and 50 files (configurable), not counting lockfiles and generated files.
 
 Otherwise lenses are on demand. Each lens uses one session per PR on the whole diff.
@@ -343,7 +344,7 @@ ACP gives Docent no way to read an agent's settings; Inherit mode works by not o
 - Fetch PR heads, including `refs/pull/N/head` for forks, into `refs/docent/*` only. Old SHAs stay reachable for interdiffs after a force-push.
 - A PR's diff runs from the merge base of its head and the base SHA the forge gives for it, not the base branch, whose tip contains the head once the PR merges. A base the clone lacks is fetched by SHA, also into `refs/docent/*`.
 - Check out in detached HEAD, so your branches stay clean.
-- Delete a worktree when its PR closes or merges, checked at startup and each time the inbox page loads (not when it reuses a recent load, see 5.3, nor when Review loads it, since the PR being read may be one; the inbox page does it on its next visit) with one GraphQL query per host for up to 100 PRs, and enforce a disk cap (10 GB by default, configurable) with least-recently-used eviction. Each open, listing of a PR's files and file diff ends with a check in the background, and nothing is evicted during any of them; the worktree opened last is never evicted. Eviction keeps the PR's `refs/docent/*` refs; they go when it closes or merges.
+- Delete a worktree when its PR closes or merges, checked at startup and each time the inbox page loads (not when it reuses a recent load, see 5.3, nor, until #216, when Review loads it, since the PR being read may be one; the inbox page does it on its next visit) with one GraphQL query per host for up to 100 PRs, and enforce a disk cap (10 GB by default, configurable) with least-recently-used eviction. Each open, listing of a PR's files and file diff ends with a check in the background, and nothing is evicted during any of them; the worktree opened last is never evicted. Eviction keeps the PR's `refs/docent/*` refs; they go when it closes or merges.
 
 ### 5.8 Commenting and submitting reviews (M1.5, M4)
 
@@ -480,7 +481,7 @@ trust(id, repo_id, scope, forge_repo_id, granted_at)           -- scope: repo | 
 pull_requests(id, repo_id, number, title, author, state, is_draft, is_fork, head_sha, base_sha, updated_at, raw_json)
 review_state(pr_id, last_reviewed_sha, last_seen_event_at)
 viewed_files(repo_id, number, path, blob_id NULL, viewed_at)   -- local Viewed (5.4); viewed while blob_id matches the head; NULL = deleted
-waiting_on_author(repo_id, number, moved_at, head_sha)        -- manual "Waiting on author" (5.2); local only
+waiting_on_author(repo_id, number, moved_at, head_sha)        -- manual "Waiting on author" (5.4); local only
 events(id, pr_id, kind, actor, created_at, seen BOOL)          -- commits, comments, reviews, CI
 agent_profiles(id, name, command, args_json, env_json, mcp_allowlist_json,
                permission_mode, allow_writes BOOL, allow_shell BOOL, allow_web_search BOOL, allow_web_fetch BOOL)
@@ -523,11 +524,11 @@ Each milestone is a set of short-lived branches off `main`.
 | **M0.5** | **Work-laptop proof** (gate) | A plain Tauri window, built from source on the work laptop: token from `gh`, one watched repo's PRs, worktree, plain diff, one Explain through `kiro-cli acp`. Also tests a malicious `.kiro/` folder, Jira tools under the restricted Kiro agent, MCP injection (for information only), and whether a restricted Kiro agent can run one allowlisted shell command. **Done: go** ([write-up](spikes/work-laptop-proof.md)). The restricted-agent questions moved to M2 and are answered in [round 2](spikes/work-laptop-proof.md#round-2-kiro-lockdown). |
 | **M0** | **Viewer spike** | Monaco vs CodeMirror 6 on macOS: gutter decorations, hover `?` at the far right, large-file performance, rendering moved blocks (within and across files), plus a one-off WebKitGTK load test. Pick one. **Done: CodeMirror 6** ([write-up](spikes/viewer-choice.md)). |
 | **UI** | **UI mockups** | Throwaway mockups of the shell, inbox, PR view, Explore, Projects and Settings, to fix the layout before M1. **Done: activity bar, mail-split inbox, three-pane review** ([write-up](spikes/ui-mockups.md)). |
-| **M1** | GitHub inbox + read-only PR view | Auth via `gh`, watched repos, Bind/Clone, inbox with review lifecycle, PR overview, diff viewer, worktree lifecycle, CSP. Tracked in [#10](https://github.com/thenorthnate/docent/issues/10) |
+| **M1** | GitHub inbox + read-only PR view | Auth via `gh`, watched repos, Bind/Clone, inbox of every open PR (New and Opened) with local filters, review lifecycle in Open reviews, PR overview, diff viewer, worktree lifecycle, CSP. Tracked in [#10](https://github.com/thenorthnate/docent/issues/10) |
 | **M1.5** | Manual reviews and readable diffs | Brought forward from M3, M4 and later: commenting and submitting reviews without agents, existing threads, moved-code detection and display, syntax highlighting, local Viewed checkboxes, collapse unchanged; Settings tabs, watched repos in Settings, Open reviews in the Review drawer, Markdown in the inbox preview. Tracked in [#79](https://github.com/thenorthnate/docent/issues/79) |
 | **M2** | Explain + trust + agent settings | Trust model, profiles and detection, tool policy, Explain, PR summary, Chat, activity drawer. Tracked in [#131](https://github.com/thenorthnate/docent/issues/131) |
 | **M3** | Review lenses | Bugs, Style, Modernize & lint; findings in gutter and file tree; fingerprints; caching; lens files; lens management (global library, repo lens sets, custom lenses, tombstones, toggles, Run anyway); moved lines left out of lens prompts |
-| **M4** | Since-last-review and steering | Promote finding, comment kinds, review state, "updated since your last review" inbox badge, interdiff/range-diff, new-comment highlighting, steering (staging, scope, UI, citations). Basic commenting, reviews and moved code landed in M1.5 |
+| **M4** | Since-last-review and steering | Promote finding, comment kinds, review state, "updated since your last review" counts in Open reviews, interdiff/range-diff, new-comment highlighting, steering (staging, scope, UI, citations). Basic commenting, reviews and moved code landed in M1.5 |
 | **M4b** | Verification + permission modes | Docent-managed and Inherit modes, Trust + allow verification, verify worktree, command detection and allowlist, limits |
 | **M5** | Background tracking | Poller, tray, OS notifications, syncing the local Viewed checkboxes with GitHub |
 | **M6** | Explore | Any-ref worktrees, file browser, code navigation (Cmd+click to a definition), on-demand lenses, saved findings, self-review, Trace, bookmarks |
