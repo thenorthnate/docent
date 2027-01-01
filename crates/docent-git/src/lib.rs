@@ -6,6 +6,7 @@ mod clone;
 mod clone_repo;
 mod error;
 mod file_diff;
+mod generated;
 mod moved;
 mod pr_moves;
 mod remote;

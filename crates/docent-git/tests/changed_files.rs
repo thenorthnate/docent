@@ -882,3 +882,118 @@ async fn a_base_fetched_by_several_at_once_fails_none_of_them() {
         }
     }
 }
+
+/// The paths of `f`'s PR that count as generated.
+async fn generated(f: &Fixture, head: &str) -> Vec<String> {
+    let files = f.listed(&f.main(), head).await.expect("lists");
+    let marks = git().generated(&f.clone, &f.dest(), &files).await;
+    let marks = marks.expect("looks");
+    assert_eq!(marks.len(), files.len());
+    let marked = files.into_iter().zip(marks);
+    marked.filter(|(_, is)| *is).map(|(f, _)| f.path).collect()
+}
+
+#[tokio::test]
+async fn lockfiles_and_files_named_as_generated_are_found_in_any_folder() {
+    let f = Fixture::new(&[("a.txt", b"a\n")]);
+    let by_name = [
+        "Cargo.lock",
+        "api/thing.pb.go",
+        "api/thing_pb2.py",
+        "ui/app.min.js",
+        "ui/pnpm-lock.yaml",
+        "ui/schema.generated.ts",
+    ];
+    let by_hand = ["ui/clock.rs", "ui/lock.ts", "ui/generated.md", "a.txt"];
+    for path in by_name.iter().chain(&by_hand) {
+        f.write(path, b"changed\n");
+    }
+    let head = f.open_pr().await;
+
+    assert_eq!(generated(&f, &head).await, by_name);
+}
+
+/// The attribute GitHub reads, which also overrules the name.
+#[tokio::test]
+async fn the_linguist_generated_attribute_says_what_is_generated() {
+    let f = Fixture::new(&[("a.txt", b"a\n")]);
+    let attributes = "bindings/** linguist-generated\n\
+                      \"odd name\\303\\251.ts\" linguist-generated=true\n\
+                      Cargo.lock -linguist-generated\n\
+                      yarn.lock linguist-generated=false\n";
+    f.write(".gitattributes", attributes.as_bytes());
+    for path in ["bindings/a.ts", "odd nameé.ts", "Cargo.lock", "yarn.lock"] {
+        f.write(path, b"changed\n");
+    }
+    let head = f.open_pr().await;
+
+    assert_eq!(
+        generated(&f, &head).await,
+        ["bindings/a.ts", "odd nameé.ts"]
+    );
+}
+
+async fn patch(f: &Fixture, head: &str, path: &str) -> String {
+    let (git, dest, main) = (git(), f.dest(), f.main());
+    let files = f.listed(&main, head).await.expect("lists");
+    let file = files.iter().find(|file| file.path == path).expect(path);
+    let base = git.merge_base(&f.clone, "origin", &dest, &main, head).await;
+    let base = base.expect("a merge base");
+    let patch = git.file_patch(&f.clone, &dest, &base, head, file).await;
+    patch.expect("diffs")
+}
+
+#[tokio::test]
+async fn a_files_patch_has_that_file_only_with_its_rename() {
+    let f = Fixture::new(&[("old.txt", b"1\n2\n3\n4\n5\n"), ("b.txt", b"b\n")]);
+    std::fs::remove_file(f.work.join("old.txt")).unwrap();
+    f.write("new.txt", b"1\n2\n3\n4\nfive\n");
+    f.write("b.txt", b"B\n");
+    // Not a pattern: it would match the others.
+    f.write("*.txt", b"star\n");
+    let head = f.open_pr().await;
+
+    let renamed = patch(&f, &head, "new.txt").await;
+    assert!(renamed.contains("rename from old.txt"), "{renamed}");
+    assert!(renamed.contains("-5\n+five\n"), "{renamed}");
+    assert_eq!(renamed.matches("diff --git").count(), 1, "{renamed}");
+
+    let star = patch(&f, &head, "*.txt").await;
+    assert!(star.contains("+star\n"), "{star}");
+    assert_eq!(star.matches("diff --git").count(), 1, "{star}");
+}
+
+/// Git takes a path for everything under it too.
+#[tokio::test]
+async fn a_file_replaced_by_a_folder_has_a_patch_without_the_folders_files() {
+    let f = Fixture::new(&[("vendor", b"file\n")]);
+    std::fs::remove_file(f.work.join("vendor")).unwrap();
+    f.write("vendor/big.txt", b"big\n");
+    let head = f.open_pr().await;
+
+    let file = patch(&f, &head, "vendor").await;
+    assert!(file.contains("-file\n"), "{file}");
+    assert!(!file.contains("big"), "{file}");
+
+    let inside = patch(&f, &head, "vendor/big.txt").await;
+    assert!(inside.contains("+big\n"), "{inside}");
+}
+
+/// The denial: the PR's attributes can't pick out a diff command that the
+/// user's config defines.
+#[tokio::test]
+async fn a_patch_runs_no_configured_diff_command() {
+    let f = Fixture::new(&[("a.txt", b"a\n")]);
+    let marker = f.root.path().join("ran");
+    let run = format!("touch {}; cat", marker.display());
+    sh_git(&f.clone, &["config", "diff.evil.command", &run]);
+    sh_git(&f.clone, &["config", "diff.evil.textconv", &run]);
+    f.write(".gitattributes", b"*.txt diff=evil\n");
+    f.write("a.txt", b"b\n");
+    let head = f.open_pr().await;
+
+    let patch = patch(&f, &head, "a.txt").await;
+
+    assert!(patch.contains("-a\n+b\n"), "{patch}");
+    assert!(!marker.exists());
+}
