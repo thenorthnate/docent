@@ -55,8 +55,8 @@ function answered(question: string, answer: string, about: Partial<KeptAnswer> =
   return { path: "src/greet.rs", hunk: { old_start: 2, old_lines: 1, new_start: 2, new_lines: 1 }, line: { side: "new", line: 2 }, question, answer, ...about };
 }
 
-const TRUSTED: PullTrust = { trusted: true, head_repo: "same" };
-const UNTRUSTED: PullTrust = { trusted: false, head_repo: "same" };
+const TRUSTED: PullTrust = { trusted: true, head_repo: "same", branch: "fix-typo", head_sha: null, reset: false };
+const UNTRUSTED: PullTrust = { ...TRUSTED, trusted: false };
 const CLAUDE = { id: 4, name: "Claude Code" };
 
 /** The app at the PR with its file open, over a fake core. By default the PR is trusted and its repo uses Claude Code. */
@@ -651,8 +651,17 @@ describe("Explain on an untrusted PR", () => {
     expect(button().attributes("aria-label")).toBe("Ask about old line 4");
   });
 
+  it("opens the trust dialog on a fork PR, offering only the PR", async () => {
+    const { pick } = await mountApp({ trust: () => ({ ...UNTRUSTED, head_repo: "fork", head_sha: "a".repeat(40) }) });
+
+    await pick("new line");
+
+    expect(dialog()?.textContent).toContain("Trust this PR");
+    expect(dialog()?.textContent).not.toContain("Trust repo");
+  });
+
   it.each([
-    ["a fork PR", (): PullTrust => ({ trusted: false, head_repo: "fork" }), "comes from a fork"],
+    ["a fork PR whose worktree isn't open", (): PullTrust => ({ ...UNTRUSTED, head_repo: "fork" }), "comes from a fork"],
     [
       "a PR whose trust can't be checked",
       (): PullTrust => {
