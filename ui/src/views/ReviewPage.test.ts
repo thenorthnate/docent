@@ -368,4 +368,18 @@ describe("ReviewPage worktree", () => {
     expect(calls.filter((c) => c.cmd === "open_pr_worktree")).toHaveLength(1);
     expect(status.text()).toContain("isn't bound to a local clone");
   });
+
+  it("has the opened PR's agent activity in a bar under the diff", async () => {
+    const asked: unknown[] = [];
+    const { wrapper } = await mountPage(PR_PATH, undefined, (cmd, args) => {
+      if (cmd !== "agent_activity") return preparing(cmd, args);
+      asked.push(args);
+      return [];
+    });
+
+    await section(wrapper, "Agent activity").get("button").trigger("click");
+    await flushPromises();
+
+    expect(asked).toEqual([{ pr: { host: "github.com", owner: "octocat", repo: "Hello-World", number: 1347 } }]);
+  });
 });

@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import { invoke } from "@tauri-apps/api/core";
 import { PanelRightClose, PanelRightOpen } from "@lucide/vue";
+import AgentActivity from "@/components/AgentActivity.vue";
 import DiffViewer from "@/components/DiffViewer.vue";
 import PrWorktree from "@/components/PrWorktree.vue";
 import PullOverview from "@/components/PullOverview.vue";
@@ -293,6 +294,7 @@ watch(
           :overview="overview"
         />
       </div>
+      <AgentActivity :pr="pr" />
     </div>
     <ReviewPanel
       v-show="shell.reviewPanelOpen"
