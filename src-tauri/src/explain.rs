@@ -1,31 +1,19 @@
 //! Explain (PLAN §5.5): asks the repo's agent the user's question about one
 //! hunk of a PR, and streams its answer. One runs at a time per PR.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
-
-use docent_agents::{AgentBackend, CancellationToken, Lens, RunEnd, RunEvent, profiles};
+use docent_agents::{AgentBackend, Lens, RunEnd, profiles};
 use docent_forge::Forge;
 use docent_git::{DiffOptions, FileDiff, Hunk};
 use docent_store::{AnswerScope, ExplainAnswer, LineChange, ProfileId, RepoId, Store};
-use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
-use tokio::time::{MissedTickBehavior, interval};
 
-use crate::agent_run::{RunRequest, run_agent};
+use crate::agent_answer::{Answered, Turn, ask};
+use crate::agent_run::RunRequest;
 use crate::changed_files::{FileBlobs, PullRange};
 use crate::command_error::CommandError;
 use crate::explain_prompt::{LineAt, Side, Subject, explain_prompt, hunk_text, line_text};
 use crate::pull_profile::pull_profile;
 use crate::review;
-use crate::viewed::PullRef;
 use crate::worktrees::Worktrees;
-
-/// How often the webview gets what the agent has said since.
-const BATCH_EVERY: Duration = Duration::from_millis(50);
-
-/// The longest answer shown. A good one is a few thousand bytes.
-const MAX_ANSWER_BYTES: usize = 256 * 1024;
 
 /// The longest question sent: a few pages, for one with code pasted in.
 const MAX_QUESTION_BYTES: usize = 16 * 1024;
@@ -147,55 +135,6 @@ fn to_keep(request: &ExplainRequest, answer: String) -> ExplainAnswer {
     }
 }
 
-/// Each PR's latest Explain, running or not.
-#[derive(Default)]
-pub struct Explains(Mutex<HashMap<(String, u64), Turn>>);
-
-/// One Explain's go at running, after the PR's others.
-#[derive(Clone, Default)]
-pub struct Turn {
-    cancel: CancellationToken,
-    /// Shared by the PR's Explains, and locked by the one that is running.
-    running: Arc<tokio::sync::Mutex<()>>,
-}
-
-impl Explains {
-    /// Cancels the PR's Explain, if there is one, and takes its place.
-    pub fn start(&self, pr: &PullRef) -> Turn {
-        let mut latest = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let turn = latest.entry(key(pr)).or_default();
-        turn.cancel.cancel();
-        turn.cancel = CancellationToken::new();
-        turn.clone()
-    }
-
-    /// Asks the PR's Explain to stop.
-    pub fn cancel(&self, pr: &PullRef) {
-        if let Some(turn) = self.latest(pr) {
-            turn.cancel.cancel();
-        }
-    }
-
-    /// Cancels the PR's Explain and waits until it has stopped.
-    pub async fn stop(&self, pr: &PullRef) {
-        if let Some(turn) = self.latest(pr) {
-            turn.cancel.cancel();
-            drop(turn.running.lock().await);
-        }
-    }
-
-    fn latest(&self, pr: &PullRef) -> Option<Turn> {
-        let latest = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        latest.get(&key(pr)).cloned()
-    }
-}
-
-/// A PR, however its URL spells it.
-fn key(pr: &PullRef) -> (String, u64) {
-    let repo = format!("{}/{}/{}", pr.host, pr.owner, pr.repo);
-    (repo.to_ascii_lowercase(), pr.number)
-}
-
 /// Asks the PR's agent about `request`'s hunk, and gives `on_text` the answer
 /// a piece at a time. Waits for the PR's last Explain to stop first. A
 /// finished answer is kept for [`kept_answers`].
@@ -216,29 +155,9 @@ pub async fn explain(
     let (repo, run) = prepare(forge, worktrees, request, &lens).await?;
     // Changed in Settings while the agent runs, it's no longer what answered.
     let ran = profiles::find(&worktrees.store, run.profile).await?;
-    let (tx, rx) = unbounded_channel();
-    let (ended, answer) = tokio::join!(
-        run_agent(forge, worktrees, backend, &run, tx, cancel.clone()),
-        stream(rx, on_text, &cancel),
-    );
-    let failed = |kind, message: &str| {
-        let message = message.to_string();
-        Err(CommandError { kind, message })
-    };
-    // However the run ended, this is why.
-    if let Answer::TooLong = answer {
-        let message = "The agent's answer was too long to show, so it was stopped.";
-        return failed("answer_too_long", message);
-    }
-    match (ended?, answer) {
-        (RunEnd::Unfinished, _) => failed(
-            "answer_unfinished",
-            "The agent stopped before its answer was finished.",
-        ),
-        (RunEnd::Finished, Answer::Blank) => {
-            failed("no_answer", "The agent finished without an answer.")
-        }
-        (RunEnd::Finished, Answer::Text(answer)) => {
+    match ask(forge, worktrees, backend, &run, cancel, on_text).await? {
+        Answered::Cancelled => Ok(RunEnd::Cancelled),
+        Answered::Finished(answer) => {
             let scope = scope(&request.range, repo, run.profile, &lens);
             let answer = to_keep(request, answer);
             let kept = worktrees.store.keep_answer(&scope, &ran, &answer).await;
@@ -248,7 +167,6 @@ pub async fn explain(
             }
             Ok(RunEnd::Finished)
         }
-        (ended, _) => Ok(ended),
     }
 }
 
@@ -278,12 +196,7 @@ async fn prepare(
     let (host, owner, repo) = (&*range.host, &*range.owner, &*range.repo);
     let pr = range.pr();
     let used = pull_profile(&worktrees.store, &pr).await?;
-    let profile = used.profile_id.ok_or_else(|| CommandError {
-        kind: "no_profile",
-        message: format!(
-            "{owner}/{repo} has no agent profile. Choose one in Settings → Repositories."
-        ),
-    })?;
+    let profile = used.chosen(&pr)?;
     // The evictions carry on in the background.
     let (overview, (files, _), (diff, _)) = tokio::join!(
         review::pull_overview(forge, &worktrees.store, host, owner, repo, range.number),
@@ -327,156 +240,18 @@ async fn prepare(
     Ok((used.repo_id, run))
 }
 
-/// What an agent's answer came to.
-enum Answer {
-    Blank,
-    /// All of it.
-    Text(String),
-    TooLong,
-}
-
-/// Gives `on_text` what the agent says, a batch at a time. Reads each event
-/// as soon as it comes, so none pile up, and cancels the run if the agent
-/// says too much.
-async fn stream(
-    mut events: UnboundedReceiver<RunEvent>,
-    on_text: impl Fn(String),
-    cancel: &CancellationToken,
-) -> Answer {
-    let mut answer = String::new();
-    let mut batch = String::new();
-    let mut send = interval(BATCH_EVERY);
-    send.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    loop {
-        tokio::select! {
-            event = events.recv() => match event {
-                Some(RunEvent::Text { text }) => {
-                    if answer.len() + text.len() > MAX_ANSWER_BYTES {
-                        cancel.cancel();
-                        return Answer::TooLong;
-                    }
-                    answer.push_str(&text);
-                    batch.push_str(&text);
-                }
-                Some(RunEvent::Permission { .. }) => {}
-                None => break,
-            },
-            _ = send.tick(), if !batch.is_empty() => on_text(std::mem::take(&mut batch)),
-        }
-    }
-    if !batch.is_empty() {
-        on_text(batch);
-    }
-    if answer.trim().is_empty() {
-        return Answer::Blank;
-    }
-    Answer::Text(answer)
-}
-
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::pr_fixture::Fixture;
-    use crate::worktrees::{Busy, InUse};
+    use crate::agent_answer::{MAX_ANSWER_BYTES, Turns};
+    use crate::pr_fixture::{Pr, end_turn, pull_ref, says, soon};
+    use crate::viewed::PullRef;
     use docent_agents::{AcpBackend, RunningAgents};
-    use docent_forge::{CiStatus, FakeForge, HeadRepo, PullOrigin, PullOverview};
-    use docent_store::NewAgentProfile;
+    use docent_forge::{HeadRepo, PullOrigin};
     use serde_json::{Value, json};
-    use std::path::{Path, PathBuf};
-    use std::sync::LazyLock;
-
-    /// The mock agent, which `cargo test --workspace` builds. Built here when
-    /// only this crate's tests run. How deep under it this test's own program
-    /// is depends on cargo's version, so each folder above is looked in.
-    fn mock_agent() -> PathBuf {
-        static MOCK: LazyLock<PathBuf> = LazyLock::new(|| {
-            let test = std::env::current_exe().unwrap();
-            let find = || {
-                let mocks = test.ancestors().map(|dir| dir.join("mock-acp-agent"));
-                mocks.into_iter().find(|mock| mock.is_file())
-            };
-            find().unwrap_or_else(|| {
-                let built = std::process::Command::new(env!("CARGO"))
-                    .args(["build", "-p", "docent-agents", "--bin", "mock-acp-agent"])
-                    .status();
-                assert!(built.unwrap().success(), "the mock agent doesn't build");
-                find().expect("the mock agent is built above this test's program")
-            })
-        });
-        MOCK.clone()
-    }
-
-    /// PR 7, which changes line 2 of `a.txt`, in a trusted repo whose profile
-    /// is the mock agent playing a script.
-    struct Pr {
-        f: Fixture,
-        head: String,
-        worktrees: Worktrees,
-        forge: FakeForge,
-        explains: Explains,
-    }
+    use std::sync::Mutex;
 
     impl Pr {
-        async fn new(after_prompt: impl IntoIterator<Item = Value>) -> Self {
-            let f = Fixture::new(&[("a.txt", "one\ntwo\nthree\n")]).await;
-            let head = f.push(&[("a.txt", "one\n2\nthree\n")]).await;
-            let mut script = vec![
-                json!("read"),
-                json!({ "reply": { "protocolVersion": 1 } }),
-                json!("read"),
-                json!({ "reply": { "sessionId": "s1" } }),
-                json!("read"),
-            ];
-            script.extend(after_prompt);
-            let file = f.data.path().join("script");
-            std::fs::write(&file, Value::Array(script).to_string()).unwrap();
-            let arg = |path: &Path| path.to_str().unwrap().to_string();
-            let profile = NewAgentProfile {
-                name: "Mock".into(),
-                command: arg(&mock_agent()),
-                args: vec![arg(&file), arg(&f.data.path().join("log"))],
-                env: vec![],
-            };
-            profiles::create(&f.store, profile).await.unwrap();
-            let profile = f.store.agent_profiles().await.unwrap()[0].id;
-            f.store
-                .set_repo_profile(f.repo, Some(profile))
-                .await
-                .unwrap();
-            f.store.trust_repo(f.repo, "R_hello").await.unwrap();
-            let worktrees = Worktrees {
-                in_use: InUse::default(),
-                busy: Busy::default(),
-                store: f.store.clone(),
-                git: f.git.clone(),
-                root: f.data.path().to_path_buf(),
-            };
-            let forge = FakeForge::with_overview(PullOverview {
-                title: "Use digits".into(),
-                author: "mona".into(),
-                body: Some("Words are slow to read.".into()),
-                base_sha: f.sh_git(&["rev-parse", "main"]),
-                is_open: true,
-                is_draft: false,
-                ci: CiStatus::Passing,
-                checks: vec![],
-                timeline: vec![],
-                timeline_truncated: false,
-                your_review: None,
-            })
-            .and_origin(PullOrigin {
-                repo_id: "R_hello".into(),
-                head_repo: HeadRepo::Same,
-            });
-            Self {
-                f,
-                head,
-                worktrees,
-                forge,
-                explains: Explains::default(),
-            }
-        }
-
         /// The PR's one hunk.
         fn request(&self) -> ExplainRequest {
             let blob = |rev: &str| Some(self.f.sh_git(&["rev-parse", &format!("{rev}:a.txt")]));
@@ -526,48 +301,6 @@ mod tests {
             let kept = kept_answers(&self.f.store, &self.request().range).await;
             serde_json::to_value(kept.unwrap()).unwrap()
         }
-
-        fn agent_started(&self) -> bool {
-            self.f.data.path().join("log").exists()
-        }
-
-        /// The prompt the agent got.
-        fn prompt(&self) -> String {
-            let log = std::fs::read_to_string(self.f.data.path().join("log")).unwrap();
-            log.lines()
-                .map(|line| serde_json::from_str::<Value>(line).unwrap())
-                .find(|line| line["received"]["method"] == "session/prompt")
-                .expect("a prompt")["received"]["params"]["prompt"][0]["text"]
-                .as_str()
-                .unwrap()
-                .to_string()
-        }
-    }
-
-    /// Waits for `work`, but fails rather than hanging if it never comes.
-    async fn soon<T>(work: impl Future<Output = T>) -> T {
-        let waited = tokio::time::timeout(Duration::from_secs(20), work).await;
-        waited.expect("took over 20 seconds")
-    }
-
-    fn pull_ref() -> PullRef {
-        PullRef {
-            host: "github.com".into(),
-            owner: "octocat".into(),
-            repo: "Hello-World".into(),
-            number: 7,
-        }
-    }
-
-    fn says(text: &str) -> Value {
-        json!({ "notify": { "method": "session/update", "params": {
-            "sessionId": "s1",
-            "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": text } },
-        } } })
-    }
-
-    fn end_turn(reason: &str) -> Value {
-        json!({ "reply": { "stopReason": reason } })
     }
 
     #[tokio::test]
@@ -667,7 +400,7 @@ mod tests {
     /// Explain is left alone.
     #[tokio::test]
     async fn only_the_same_prs_explain_is_cancelled() {
-        let explains = Explains::default();
+        let explains = Turns::default();
         let turn = explains.start(&pull_ref());
 
         explains.cancel(&PullRef {
