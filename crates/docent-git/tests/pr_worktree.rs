@@ -1057,3 +1057,42 @@ async fn a_missing_or_unlinked_worktree_has_no_head() {
 
     assert_eq!(head().await, missing);
 }
+
+/// Denial: git writes files before it moves HEAD, so after a checkout that
+/// stopped partway HEAD still names the old commit, over the new one's files.
+#[tokio::test]
+async fn a_worktree_whose_checkout_stopped_partway_has_no_head_until_it_is_made_again() {
+    let f = Fixture::new();
+    let open = async || git().open_pr_worktree(&f.clone, "origin", &f.dest(7)).await;
+    let head = async || git().pr_worktree_head(&f.clone, &f.dest(7)).await;
+    let first = f.commit("feature.txt", "first\n");
+    f.publish_pr(7, &first);
+    open().await.expect("opens");
+    f.commit("a-hook.json", "hostile\n");
+    let pushed = f.commit("z.bin", "large\n");
+    f.publish_pr(7, &pushed);
+    // As Git LFS does when a download fails.
+    let attributes = f.clone.join(".git/info/attributes");
+    std::fs::create_dir_all(attributes.parent().unwrap()).unwrap();
+    std::fs::write(&attributes, "z.bin filter=broken\n").unwrap();
+    for (key, value) in [("smudge", "false"), ("required", "true")] {
+        sh_git(
+            &f.clone,
+            &["config", &format!("filter.broken.{key}"), value],
+        );
+    }
+
+    open().await.expect_err("the checkout stops partway");
+
+    let leftover = f.worktree(7).join("a-hook.json");
+    assert!(leftover.exists(), "the checkout wrote nothing first");
+    assert_eq!(sh_git(&f.worktree(7), &["rev-parse", "HEAD"]), first);
+    assert!(matches!(head().await, Err(GitError::WorktreeMissing(_))));
+
+    // Back at the first commit, nothing of the other one is left.
+    std::fs::remove_file(&attributes).unwrap();
+    f.publish_pr(7, &first);
+    open().await.expect("opens again");
+    assert_eq!(head().await, Ok(first));
+    assert!(!leftover.exists());
+}

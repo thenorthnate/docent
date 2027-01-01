@@ -328,6 +328,7 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | Topic | Decision |
 |---|---|
 | Which commit is trusted | The one the dialog named, and only if the PR's worktree is at it when you answer. The core reads the worktree's `HEAD` each time; neither the forge nor the webview says what it is |
+| A checkout that stops partway | Git writes files before it moves `HEAD`, so the worktree would pass off the new commit's files as the trusted one. Docent marks the worktree while it moves; a marked one has no commit to trust, and is made afresh the next time the PR opens |
 | A PR with no open worktree | Only repo trust can cover it or be given: there is no commit to trust |
 | Branch or PR | The core chooses, from where the forge says the branch is. Trust in a branch covers every PR from it at that commit; trust in a fork PR covers that PR alone |
 | Trusting again after a push | Replaces the old commit, so going back to it asks again |
