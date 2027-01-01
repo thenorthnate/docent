@@ -64,7 +64,7 @@ The design was stress-tested in November 2026. `PLAN.md` holds the result. This 
 | Worktrees | `refs/docent/*`, detached HEAD, removed on close, disk cap (default 10 GB) evicting the least recently opened, never the newest. Eviction keeps the PR's refs. The path isn't stored; the clone it came from is, so a rebound repo's worktrees can still be removed |
 | Explain | Hover `?` only; ~~per hunk or symbol~~ **changed** in #144 (see below): a question about the line, with its hunk or symbol sent along; one at a time per PR |
 | Finding continuity | Fingerprints, interdiff re-runs, wider cache key, line validation |
-| Auto-run limits | Open, non-draft, review requested or pinned; 1,500 lines or 50 files |
+| Auto-run limits | Open, non-draft, review requested ~~or pinned~~ (pins were dropped in the inbox redesign, see below); 1,500 lines or 50 files |
 | Why context | Docent looks up blamed PRs and puts them in the prompt; JSON output; no MCP server in the MVP |
 | Trace | Agent-generated, validated steps, M6 |
 | Bookmarks | Re-located by snippet, M6 |
@@ -157,7 +157,7 @@ See [`spikes/ui-mockups.md`](spikes/ui-mockups.md).
 |---|---|
 | App shell | Activity bar with drawers (VS Code style), over browser-style tabs. Steering and Bookmarks on the rail |
 | Drawer width | Set by dragging the drawer's edge (#172). One width for every area, so the drawer doesn't jump when switching, remembered across restarts |
-| Inbox layout | Mail split: sections in the drawer, PR list, preview pane |
+| Inbox layout | Mail split: ~~sections in the drawer~~, PR list, preview pane. **Changed** by the inbox redesign (see below): filters in the drawer, sections in the list |
 | PR view layout | Three panes: file tree in the drawer, diff, agent panel. Findings only in the agent panel |
 | Findings in the agent panel | Grouped by lens, each with an on/off switch; expanded by default, collapsible |
 | Comment kind | New: you pick General or a lens for each comment; steering files the candidate under it instead of guessing |
@@ -171,7 +171,7 @@ From the M1 breakdown ([#10](https://github.com/thenorthnate/docent/issues/10)) 
 | Topic | Decision |
 |---|---|
 | PAT fallback | Moved from M1 to M8, alongside device flow. The first target has `gh` |
-| "Updated since your last review" badge | Moved from M1 to M4, where review state arrives |
+| "Updated since your last review" badge | Moved from M1 to M4, where review state arrives. Now in Open reviews, not the inbox (see the inbox redesign below) |
 | Clone credentials | Clone uses your existing git credentials; Docent never hands a forge token to git |
 | Hunk fidelity | The M1 viewer stops CodeMirror's `makePresentable` from sliding or merging git's hunks |
 | Content Security Policy | A real CSP replaces `csp: null` with the first M1 slice that renders forge or agent content |
@@ -232,18 +232,18 @@ From the M1 breakdown ([#10](https://github.com/thenorthnate/docent/issues/10)) 
 
 ### Added while designing the review lifecycle
 
-GitHub's `review-requested:@me` drops a PR once you review it, and team requests vanish when a teammate picks them up, so PRs disappeared from the inbox while still needing you. See the review lifecycle in `PLAN.md` 5.2.
+GitHub's `review-requested:@me` drops a PR once you review it, and team requests vanish when a teammate picks them up, so PRs disappeared from the inbox while still needing you. See the review lifecycle in `PLAN.md` 5.4. The inbox redesign (see below) moved it from the inbox to Open reviews: the rule for when the author has acted stands, but the inbox's groups don't.
 
 | Topic | Decision |
 |---|---|
-| Reviewed PRs | Tracked with a second search, `reviewed-by:@me -author:@me`. They wait in **Waiting on author** and come back to Review requested when the author acts, re-request or not |
+| Reviewed PRs | ~~Tracked with a second search, `reviewed-by:@me -author:@me`. They wait in **Waiting on author** and come back to Review requested when the author acts, re-request or not~~ **Superseded** by the inbox redesign (see below): only PRs opened in Docent, asked about by number |
 | "Author acted" | New commits since your latest review's commit, or an author comment or reply after it. Other reviewers' activity doesn't count |
 | Your approval | Counts as a review: the PR waits, and comes back if the author acts afterward |
 | Other people's approvals | Don't move a PR. They show as review state on the row |
-| Team PRs nobody asked you for | A quiet **Could review** group: every open, non-draft PR in a watched repo you didn't author and haven't reviewed. Reviewing one moves it to Waiting on author |
-| Precedence | Review requested, then Waiting on author, then Could review. Each PR in exactly one; other sections may repeat it |
+| Team PRs nobody asked you for | ~~A quiet **Could review** group: every open, non-draft PR in a watched repo you didn't author and haven't reviewed. Reviewing one moves it to Waiting on author~~ **Superseded** by the inbox redesign (see below): they're in New, with every other open PR |
+| Precedence | ~~Review requested, then Waiting on author, then Could review. Each PR in exactly one; other sections may repeat it~~ **Superseded** by the inbox redesign (see below) |
 | Merged or closed | Leaves every group |
-| Manual "Waiting on author" | Local only, never written to GitHub. Comes back on author commits, author comments, or a fresh review request after the move. **Back to inbox** undoes it |
+| Manual "Waiting on author" | Local only, never written to GitHub. Comes back on author commits, author comments, or a fresh review request after the move. ~~**Back to inbox** undoes it~~ **Changed** by the inbox redesign (see below): the button and its **Undo** are on the review page |
 | Manual move record (#40) | Keyed by repo and number, like `viewed_files`, not a `pull_requests` row, which doesn't exist yet. Pruned at startup once the PR is closed or merged |
 | Manual move time (#40) | Docent's own clock, compared with GitHub's timestamps. A skewed clock can shift what counts as "after the move" by that much; accepted rather than asking GitHub for the time |
 | "Your team" for a fresh request (#40) | A team that has a member with your login, found with `members(query: <login>)`. Without `read:org` the team can't be seen, so only requests to you count |
@@ -282,7 +282,7 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | Viewed files | A local checkbox, stored per PR, path and head blob ID, so a changed file is unticked. Counters for files and lines viewed. Sync with GitHub stays in M5 |
 | Collapse unchanged | A toggle in the diff toolbar, collapsed by default with 3 context lines, remembered across restarts |
 | Settings layout | One drawer tab and route per section: Accounts, Repositories, Appearance, Data & storage |
-| Watched repos | Managed in Settings → Repositories, not the inbox drawer. The inbox keeps an empty state and the inline **Watch** on the unwatched line |
+| Watched repos | Managed in Settings → Repositories, not the inbox drawer. The inbox keeps an empty state ~~and the inline **Watch** on the unwatched line~~ (the line was dropped in the inbox redesign, see below) |
 | Open reviews | The Review drawer lists every PR worktree on disk, read-only; removal stays in Settings → Data & storage. Its heading collapses the list, expanded by default and remembered across restarts (#203) |
 
 ### Added while building syntax highlighting (#86)
@@ -456,8 +456,26 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | Topic | Decision |
 |---|---|
 | Your latest review | Asked for by your login, apart from the timeline, whose 100 events a busy PR can push it out of. A thread reply, which GitHub files as a review of its own, is skipped, so replying after you approve still shows the approval |
-| Waiting on author in Open reviews | Read from the inbox's two lifecycle sections, not worked out again. A PR in neither stays in the main list, so nothing is hidden while they load or fail. The inbox keeps its own section, since Open reviews only has PRs with a worktree |
-| GitHub's search lag | A PR you just submitted a review on counts as waiting until a load that started 2 minutes later, unless a load after it says the author acted. Kept in memory, and only in Open reviews: the inbox shows what GitHub's search says |
+| Waiting on author in Open reviews | **Changes** with #216 (see the inbox redesign below). Until then: read from the inbox's two lifecycle sections, not worked out again. A PR in neither stays in the main list, so nothing is hidden while they load or fail. The inbox keeps its own section, since Open reviews only has PRs with a worktree |
+| GitHub's search lag | Until #216, which asks about each PR rather than searching: a PR you just submitted a review on counts as waiting until a load that started 2 minutes later, unless a load after it says the author acted. Kept in memory, and only in Open reviews: the inbox shows what GitHub's search says |
 | Refreshing after a submit | Only the overview. The diff keeps the base it was opened on: a base branch that moved would reload the files and lose your place |
-| Loading the inbox from Review | Reuses a recent load, and doesn't remove closed PRs' worktrees, as the inbox page's loads do: the PR being read may be one of them. The inbox page does it on its next visit |
+| Loading the inbox from Review | Until #216, after which Review doesn't load it: reuses a recent load, and doesn't remove closed PRs' worktrees, as the inbox page's loads do: the PR being read may be one of them. The inbox page does it on its next visit |
 | A PR moved by hand, then reviewed | Submitting from Docent deletes the move. Left behind, it would mark the PR as updated by its author while the search lags |
+
+### Added while redesigning the inbox
+
+Decided after using the app. The review lifecycle is easier to follow in Review, so the inbox becomes a plain list of what's open. Built in [#216](https://github.com/thenorthnate/docent/issues/216), [#217](https://github.com/thenorthnate/docent/issues/217), [#218](https://github.com/thenorthnate/docent/issues/218) and [#26](https://github.com/thenorthnate/docent/issues/26); see `PLAN.md` 5.2 and 5.4.
+
+| Topic | Decision |
+|---|---|
+| Sections | **New** (never opened in Docent) and **Opened**, in one list. They replace Review requested, Waiting on author, Could review, Assigned, Authored by me, Mentioned and Pinned |
+| What counts as opened | Opened in Docent at least once, until the PR closes. Not "has a worktree now": an evicted PR still has its pending comments and Viewed ticks. Not "reviewed on the forge" either: that shows as a chip |
+| What's listed | Every open PR in a watched repo, including drafts and your own. Nothing is hidden until you set a filter |
+| Dismissing a PR from New | Not for now. Filters come first; add it if New is still noisy in use |
+| Fetching | GraphQL, repo by repo, up to 1,000 PRs each, instead of five searches per host. One search stays, `review-requested:@me`, since the forge knows your teams without Docent needing `read:org` |
+| Filters | Title, repo, author, review requested from me and hide drafts, run locally and remembered. Counts read "4 of 31" while any is set, so a forgotten filter can't quietly hide PRs. Saved views are dropped; CI, size and assignee can come later |
+| Where the list is kept | In memory, with the 60-second reuse. Not on disk: a stale list at startup isn't worth it |
+| Review lifecycle | In Open reviews, for PRs opened in Docent, asked about by number rather than searched for. A fresh review request still brings a PR back, even if the author did nothing else. The cost: a PR reviewed only on the forge no longer comes back when its author replies |
+| Manual "Waiting on author" | On the review page's header, with **Undo**. Moves on PRs never opened in Docent are dropped, since nothing could undo them |
+| Review requests in unwatched repos | No longer mentioned (#45, closed) |
+| Auto-running lenses on a pinned PR | Goes with Pinned (#44, closed): lenses auto-run only on PRs that request your review, and on demand elsewhere. Look at this again when M3 is planned |
