@@ -451,6 +451,14 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | A thread on one side of a hunk | Still pushes the rest of that side's hunk down, wrapped or not, as before |
 | Keeping your place | The first line starting in view stays put. The page scrolls, not the editor, so CodeMirror doesn't correct for it |
 
+### Added while building the PR summary (#152)
+
+| Topic | Decision |
+|---|---|
+| Generated files | Known names, plus the repo's `linguist-generated` attribute, which overrules them. Contents aren't read for marks such as `@generated`. A PR can mark its own files, so they are still named to the agent |
+| Stored against | Head and **merge base**, not the base branch's tip: that moves with every merge, and would run the agent again on each open |
+| How many are kept | One per PR, the latest. An older head's is of no use |
+
 ### Added while showing submitted reviews (#202)
 
 | Topic | Decision |

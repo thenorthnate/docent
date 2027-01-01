@@ -476,7 +476,7 @@ Built from the start so this doesn't need a rework: `AgentBackend` takes multipl
 accounts(id, forge, host, login, auth_source, keychain_ref NULL)   -- one login per host; never a token
 repos(id, account_id, owner, name, default_branch, local_path NULL, watched BOOL, profile_id NULL)
 worktrees(repo_id, number, clone_path, remote, last_opened, title NULL)   -- PR worktrees; the path follows from repo_id + number; title for Open reviews (5.4)
-settings(key, value)                                          -- worktree_cap_bytes
+settings(key, value)                                          -- worktree_cap_bytes, auto_summary (on | off)
 trust(id, repo_id, scope, forge_repo_id, granted_at)           -- scope: repo | branch | pr; forge_repo_id: see 5.6; the branch, PR number and head commit
                                                                 -- are added with branch and PR trust (#135)
 pull_requests(id, repo_id, number, title, author, state, is_draft, is_fork, head_sha, base_sha, updated_at, raw_json)
@@ -503,6 +503,7 @@ lens_runs(id, lens, lens_hash, profile_id, pr_id NULL, project_id NULL, repo_id,
 explain_answers(id, repo_id, number, base_sha, head_sha, profile_id, prompt, path, old_start, old_lines, new_start, new_lines,
                 side NULL, line NULL, question, answer_md)      -- finished answers (5.5); line NULL = the whole hunk; prompt is the lens's
                                                                 -- own, whole; added only while the PR has a worktrees row
+pull_summaries(repo_id, number, merge_base_sha, head_sha, profile_id, prompt, summary_md)   -- the latest finished PR summary (5.5), one per PR
 findings(id, lens_run_id, repo_id, fingerprint, file, line_start, line_end, anchored BOOL, severity, category,
          title, body_md, suggestion, steering_rule_id NULL, test_code NULL, dismissed BOOL, saved BOOL)
 pending_comments(id, repo_id, number, path, side NULL, line NULL, line_start NULL, body_md, head_sha,
