@@ -189,7 +189,7 @@ GitHub's `review-requested:@me` drops a PR as soon as you submit any review, and
 
 Other reviewers' comments and approvals don't count. They show as review state on the row.
 
-**Moving a PR by hand.** Rows in Review requested and Could review have a **Waiting on author** button, for when the conversation happened offline or the author said "will do". Docent stores the time and head commit locally, per PR. It's never written to GitHub and doesn't sync between machines. A PR moved by hand shows **Back to inbox** in Waiting on author, which deletes the record. A PR waiting because of a real review has no such button: only the author acting brings it back.
+**Moving a PR by hand.** Rows in Review requested and Could review have a **Waiting on author** button, for when the conversation happened offline or the author said "will do". Docent stores the time and head commit locally, per PR. It's never written to GitHub and doesn't sync between machines. A PR moved by hand shows **Back to inbox** in Waiting on author, which deletes the record. Submitting a review from Docent deletes it too, as the review replaces it. A PR waiting because of a real review has no such button: only the author acting brings it back.
 
 Merged and closed PRs leave all three groups, since every search is `is:open`. Manual-move records for them can be pruned.
 
@@ -199,13 +199,15 @@ Merged and closed PRs leave all three groups, since every search is `is:open`. M
 - `is:pr is:open archived:false reviewed-by:@me -author:@me`
 - `is:pr is:open archived:false draft:false -author:@me repo:…` over the watched repos on that host, for Could review
 
+**In Review** (M1.5), Open reviews groups its PRs by the same results (see 5.4). GitHub's search can lag behind a review you just submitted, so there a PR you submitted a review on from Docent counts as waiting straight away, and goes on doing so until a load that started at least 2 minutes after it, or until a load after it says the author has acted. Your own PRs never wait.
+
 For PRs in the second search, Docent fetches your latest review's commit and time, the head commit, and the author's latest comment time, to apply the rule above.
 
 ### 5.3 Change tracking
 
 **In the MVP (M1–M4), refreshed when you open a PR, and when you open the inbox unless its last load is recent:**
 
-- **The inbox reuses its last load for 60 seconds**, counted from when the load started, so going to a PR and back doesn't repeat every search. GitHub allows 30 searches a minute, shared with `gh` and anything else on the account. **Refresh** always loads. So do moving a PR by hand and watching or unwatching a repo. After submitting a review, replying to a thread or connecting a host, the next visit to the inbox loads.
+- **The inbox reuses its last load for 60 seconds**, counted from when the load started, so going to a PR and back doesn't repeat every search. GitHub allows 30 searches a minute, shared with `gh` and anything else on the account. **Refresh** always loads. So do moving a PR by hand and watching or unwatching a repo. After submitting a review, replying to a thread or connecting a host, the next visit to the inbox loads. Opening Review, or a PR in it, follows the same rule: it loads the inbox only if the last load isn't recent (M1.5).
 
 - **"Reviewed" means** you submitted a review or clicked **Mark reviewed**. Opening a PR never counts.
 - On first sight of a PR, `last_reviewed_sha` comes from the commit of your latest submitted review on GitHub, so existing PRs and other machines start correctly.
@@ -237,8 +239,9 @@ Settings' drawer lists its sections as tabs, each with its own route: **Accounts
  Bottom: Agent activity drawer · Verify
 ```
 
-- Drawer (M1.5): **Open reviews** lists every PR worktree on disk that has opened at least once, most recently opened first, with repo, number and title; clicking one opens it. Its heading shows how many there are and collapses the whole list, leaving more room for the changed files; it starts expanded, the choice is remembered across restarts, and an error loading the list shows either way. The changed-files tree sits below it.
-- **Worktree line** (M1): at the top of the review page, the commit the worktree is at, the disk space it uses, when the PR was last opened before this visit, and **Remove**. Disk use is measured on its own, so the diff doesn't wait for it, and is left out if that fails. Remove works like eviction (see 5.7): pending comments, Viewed ticks, Explain answers and the PR's refs stay for when it is opened again. It goes to the empty Review page, and is refused while an agent is running in the worktree.
+- Drawer (M1.5): **Open reviews** lists every PR worktree on disk that has opened at least once, most recently opened first, with repo, number and title; clicking one opens it. Its heading shows how many there are and collapses the whole list, leaving more room for the changed files; it starts expanded, the choice is remembered across restarts, and an error loading the list shows either way. PRs waiting on their author (see 5.2) go in a muted **Waiting on author** group at the bottom, which collapses with the list and is in its count; one whose author has acted is back in the main list, marked "Updated since your review". While the inbox is loading or can't be read, every PR stays in the main list. Each entry's **Remove worktree** button, shown on hover or keyboard focus, works like eviction (see 5.7): pending comments, Viewed ticks, Explain answers and the PR's refs stay for when it is opened again. It works for a PR that can't be opened, such as one whose repo is no longer watched. Removing the PR in view goes to the empty Review page. It is refused while an agent is running in the worktree, with the reason under the entry. The changed-files tree sits below it.
+- Header (M1.5): your latest submitted review and its age, such as "You approved 5m ago", beside the CI status. Replies in threads, which GitHub files as reviews, don't count. After you submit, the header and Timeline are read again in place; the diff keeps the base it was opened on, so your file and place stay.
+- **Worktree line** (M1): at the top of the review page, the commit the worktree is at, the disk space it uses, and when the PR was last opened before this visit. Disk use is measured on its own, so the diff doesn't wait for it, and is left out if that fails.
 - Overview tab: description, checks, timeline, and an AI summary from the explainer lens.
 - Diff modes: unified or split, full PR or since-last-review, ignore-whitespace, and **collapse unchanged** or full file (M1.5). Collapsed is the default: each unchanged stretch keeps 3 lines of context beside a change, and the rest folds into a clickable "⋯ N unchanged lines" bar if that hides 4 lines or more. Moved code shows as moved (see 5.14).
 - **Wrap lines** (M1.5): a checkbox, off by default, that continues long lines on the next row instead of scrolling them sideways, in both layouts. In split view the shorter of two matching lines gets a spacer under it, so rows stay level. Toggling it keeps your place in the file.
@@ -341,7 +344,7 @@ ACP gives Docent no way to read an agent's settings; Inherit mode works by not o
 - Fetch PR heads, including `refs/pull/N/head` for forks, into `refs/docent/*` only. Old SHAs stay reachable for interdiffs after a force-push.
 - A PR's diff runs from the merge base of its head and the base SHA the forge gives for it, not the base branch, whose tip contains the head once the PR merges. A base the clone lacks is fetched by SHA, also into `refs/docent/*`.
 - Check out in detached HEAD, so your branches stay clean.
-- Delete a worktree when its PR closes or merges, checked at startup and each time the inbox loads (not when it reuses a recent load, see 5.3) with one GraphQL query per host for up to 100 PRs, and enforce a disk cap (10 GB by default, configurable) with least-recently-used eviction. Each open, listing of a PR's files and file diff ends with a check in the background, and nothing is evicted during any of them; the worktree opened last is never evicted. Eviction keeps the PR's `refs/docent/*` refs, as does **Remove** on the review page (see 5.4); they go when it closes or merges.
+- Delete a worktree when its PR closes or merges, checked at startup and each time the inbox page loads (not when it reuses a recent load, see 5.3, nor when Review loads it, since the PR being read may be one; the inbox page does it on its next visit) with one GraphQL query per host for up to 100 PRs, and enforce a disk cap (10 GB by default, configurable) with least-recently-used eviction. Each open, listing of a PR's files and file diff ends with a check in the background, and nothing is evicted during any of them; the worktree opened last is never evicted. Eviction keeps the PR's `refs/docent/*` refs, as does **Remove worktree** in Open reviews (see 5.4); they go when it closes or merges.
 
 ### 5.8 Commenting and submitting reviews (M1.5, M4)
 

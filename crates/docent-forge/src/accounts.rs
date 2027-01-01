@@ -330,8 +330,10 @@ impl Forge for Accounts {
         repo: &RepoName,
         number: u64,
     ) -> Result<PullOverview, RepoError> {
+        let (account, _) = self.connected(&Host::parse(host)?)?;
+        let login = account.login.as_str();
         self.ask_about_pull(host, repo, number, |host, api_base, token| async move {
-            github::pull_overview(&host, &api_base, &token, repo, number).await
+            github::pull_overview(&host, &api_base, &token, login, repo, number).await
         })
         .await
     }

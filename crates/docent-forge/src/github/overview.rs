@@ -7,15 +7,19 @@ use serde::de::{DeserializeOwned, IgnoredAny};
 
 use super::{ApiError, RepoName, ci_status, graphql_base, post};
 use crate::{
-    Check, CheckState, ConnectError, Host, PullOverview, ReviewVerdict, TimelineItem, Token,
+    Check, CheckState, ConnectError, Host, PullOverview, ReviewVerdict, SubmittedReview,
+    TimelineItem, Token,
 };
 
 /// The query. It fetches up to 100 checks and the latest 100 timeline items,
 /// GitHub's limit per connection: on a long PR, the newest reviews and
-/// comments matter most.
-const QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { \
+/// comments matter most. `mine` is the user's own latest reviews, however busy
+/// the PR; 20, since each reply they make in a thread is one too.
+const QUERY: &str = "query($owner: String!, $name: String!, $number: Int!, $login: String!) { \
     repository(owner: $owner, name: $name) { pullRequest(number: $number) { \
     title body baseRefOid author { login } \
+    mine: reviews(author: $login, last: 20, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) { \
+        nodes { state body submittedAt comments(first: 1) { nodes { replyTo { id } } } } } \
     commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { nodes { \
         __typename ... on CheckRun { name status conclusion } ... on StatusContext { context state } } } } } } } \
     timelineItems(last: 100, itemTypes: [PULL_REQUEST_COMMIT, PULL_REQUEST_REVIEW, ISSUE_COMMENT]) { \
@@ -38,6 +42,9 @@ struct Variables<'a> {
     owner: &'a str,
     name: &'a str,
     number: u64,
+    /// Only for a query that takes `$login`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    login: Option<&'a str>,
 }
 
 #[derive(Deserialize)]
@@ -67,8 +74,55 @@ struct PullNode {
     body: String,
     base_ref_oid: String,
     author: Option<Actor>,
+    /// The user's own latest reviews, oldest first.
+    mine: Option<Nodes<OwnReview>>,
     commits: Nodes<CommitNode>,
     timeline_items: Timeline,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OwnReview {
+    state: String,
+    body: String,
+    submitted_at: Option<String>,
+    comments: Nodes<OwnComment>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OwnComment {
+    /// The comment this one replies to, if any.
+    reply_to: Option<IgnoredAny>,
+}
+
+impl OwnReview {
+    /// Whether this is only a reply in a thread, which GitHub files as a
+    /// review of its own.
+    fn is_reply(&self) -> bool {
+        self.state == "COMMENTED"
+            && self.body.trim().is_empty()
+            && self.comments.nodes.iter().any(|c| c.reply_to.is_some())
+    }
+
+    fn into_submitted(self) -> Option<SubmittedReview> {
+        Some(SubmittedReview {
+            verdict: verdict(&self.state)?,
+            at: self.submitted_at?,
+        })
+    }
+}
+
+/// What a review's `state` says, or `None` for one not yet submitted.
+fn verdict(state: &str) -> Option<ReviewVerdict> {
+    match state {
+        "APPROVED" => Some(ReviewVerdict::Approved),
+        "CHANGES_REQUESTED" => Some(ReviewVerdict::ChangesRequested),
+        "COMMENTED" => Some(ReviewVerdict::Commented),
+        "DISMISSED" => Some(ReviewVerdict::Dismissed),
+        // `PENDING`: the viewer's own draft.
+        _ => None,
+    }
 }
 
 #[derive(Deserialize)]
@@ -245,22 +299,12 @@ impl Event {
                 state,
                 body,
                 submitted_at,
-            } => {
-                let verdict = match state.as_str() {
-                    "APPROVED" => ReviewVerdict::Approved,
-                    "CHANGES_REQUESTED" => ReviewVerdict::ChangesRequested,
-                    "COMMENTED" => ReviewVerdict::Commented,
-                    "DISMISSED" => ReviewVerdict::Dismissed,
-                    // `PENDING`: the viewer's own draft, not yet submitted.
-                    _ => return None,
-                };
-                Some(TimelineItem::Review {
-                    author: login(author),
-                    verdict,
-                    body: non_blank(body),
-                    at: submitted_at?,
-                })
-            }
+            } => Some(TimelineItem::Review {
+                author: login(author),
+                verdict: verdict(&state)?,
+                body: non_blank(body),
+                at: submitted_at?,
+            }),
             Self::IssueComment {
                 author,
                 body,
@@ -290,6 +334,11 @@ impl PullNode {
             .filter_map(Lenient::known)
             .map(Context::into_check)
             .collect();
+        let own_reviews = self.mine.map(|mine| mine.nodes).unwrap_or_default();
+        let your_review = own_reviews
+            .into_iter()
+            .rfind(|review| !review.is_reply())
+            .and_then(OwnReview::into_submitted);
         PullOverview {
             title: self.title,
             author: login(self.author),
@@ -305,19 +354,21 @@ impl PullNode {
                 .filter_map(Event::into_item)
                 .collect(),
             timeline_truncated: self.timeline_items.page_info.has_previous_page,
+            your_review,
         }
     }
 }
 
-/// The overview of PR `number` in `repo`.
+/// The overview of PR `number` in `repo`, for the user `login`.
 pub(crate) async fn pull_overview(
     host: &Host,
     api_base: &str,
     token: &Token,
+    login: &str,
     repo: &RepoName,
     number: u64,
 ) -> Result<PullOverview, ApiError> {
-    query_pull::<PullNode>(host, api_base, token, QUERY, repo, number)
+    query_pull_as::<PullNode>(host, api_base, token, QUERY, repo, number, Some(login))
         .await
         .map(PullNode::into_overview)
 }
@@ -334,12 +385,26 @@ pub(super) async fn query_pull<P: DeserializeOwned>(
     repo: &RepoName,
     number: u64,
 ) -> Result<P, ApiError> {
+    query_pull_as(host, api_base, token, query, repo, number, None).await
+}
+
+/// [`query_pull`] for a `query` that may also take the user's `$login`.
+async fn query_pull_as<P: DeserializeOwned>(
+    host: &Host,
+    api_base: &str,
+    token: &Token,
+    query: &'static str,
+    repo: &RepoName,
+    number: u64,
+    login: Option<&str>,
+) -> Result<P, ApiError> {
     let request = Request {
         query,
         variables: Variables {
             owner: repo.owner(),
             name: repo.name(),
             number,
+            login,
         },
     };
     let response: Response<P> =

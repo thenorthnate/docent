@@ -5,6 +5,16 @@
         "title": "Fix the greeting",
         "body": "Say hello **properly**.\n\nFixes #12.",
         "author": { "login": "mona" },
+        "mine": {
+          "nodes": [
+            {
+              "state": "CHANGES_REQUESTED",
+              "body": "Please add a test.",
+              "submittedAt": "2026-11-11T09:00:00Z",
+              "comments": { "nodes": [] }
+            }
+          ]
+        },
         "baseRefOid": "762941318ee16e59dabbacb1b4049eec22f0d303",
         "commits": {
           "nodes": [

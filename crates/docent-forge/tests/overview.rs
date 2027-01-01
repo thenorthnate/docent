@@ -8,7 +8,7 @@ use common::{FakeGh, accounts_against, github_for};
 use docent_forge::github::RepoName;
 use docent_forge::{
     Accounts, Check, CheckState, CiStatus, Forge, PullOverview, RepoError, ReviewVerdict,
-    TimelineItem,
+    SubmittedReview, TimelineItem,
 };
 use wiremock::matchers::{body_partial_json, body_string_contains, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -116,8 +116,84 @@ async fn the_overview_carries_description_checks_and_timeline() {
                 },
             ],
             timeline_truncated: false,
+            your_review: Some(SubmittedReview {
+                verdict: ReviewVerdict::ChangesRequested,
+                at: "2026-11-11T09:00:00Z".to_string(),
+            }),
         }
     );
+}
+
+/// `your_review` when GitHub lists `reviews`, oldest first, as octocat's.
+async fn your_review(reviews: serde_json::Value) -> Option<SubmittedReview> {
+    let api = github_for(TOKEN, "octocat").await;
+    let mut body: serde_json::Value = serde_json::from_str(OVERVIEW_JSON).unwrap();
+    body["data"]["repository"]["pullRequest"]["mine"] = reviews;
+    Mock::given(method("POST"))
+        .and(path("/graphql"))
+        // Only the connected account's reviews are asked for.
+        .and(body_partial_json(
+            serde_json::json!({ "variables": { "login": "octocat" } }),
+        ))
+        .and(body_string_contains("author: $login"))
+        .respond_with(ok(&body.to_string()))
+        .mount(&api)
+        .await;
+    overview(&api).await.unwrap().your_review
+}
+
+fn review(state: &str, body: &str, at: &str, comments: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "state": state, "body": body, "submittedAt": at, "comments": { "nodes": comments },
+    })
+}
+
+#[tokio::test]
+async fn your_latest_submitted_review_is_reported() {
+    let found = your_review(serde_json::json!({ "nodes": [
+        review("CHANGES_REQUESTED", "", "2026-11-11T09:00:00Z", serde_json::json!([])),
+        review("APPROVED", "", "2026-11-12T09:00:00Z", serde_json::json!([])),
+    ] }))
+    .await;
+
+    assert_eq!(
+        found,
+        Some(SubmittedReview {
+            verdict: ReviewVerdict::Approved,
+            at: "2026-11-12T09:00:00Z".to_string(),
+        })
+    );
+}
+
+/// GitHub files each reply in a thread as a review of its own.
+#[tokio::test]
+async fn a_reply_after_your_review_does_not_replace_it() {
+    let reply = serde_json::json!([{ "replyTo": { "id": "PRRC_1" } }]);
+    let found = your_review(serde_json::json!({ "nodes": [
+        review("APPROVED", "", "2026-11-12T09:00:00Z", serde_json::json!([])),
+        review("COMMENTED", "", "2026-11-12T10:00:00Z", reply),
+    ] }))
+    .await;
+
+    assert_eq!(found.unwrap().verdict, ReviewVerdict::Approved);
+}
+
+#[tokio::test]
+async fn a_review_of_comments_alone_counts() {
+    let comment = serde_json::json!([{ "replyTo": null }]);
+    let found = your_review(serde_json::json!({ "nodes": [
+        review("COMMENTED", "", "2026-11-12T10:00:00Z", comment),
+    ] }))
+    .await;
+
+    assert_eq!(found.unwrap().verdict, ReviewVerdict::Commented);
+}
+
+#[tokio::test]
+async fn a_pr_you_have_not_reviewed_has_no_review_of_yours() {
+    for reviews in [serde_json::json!({ "nodes": [] }), serde_json::Value::Null] {
+        assert_eq!(your_review(reviews).await, None);
+    }
 }
 
 #[tokio::test]

@@ -61,7 +61,7 @@ The design was stress-tested in November 2026. `PLAN.md` holds the result. This 
 | "Reviewed" | Submitting a review or clicking Mark reviewed, never opening |
 | MVP scope | Since-last-review moved into the MVP; poller and notifications stay in M5 |
 | Repos | Watched repos only; Bind or full Clone; diffs always from local git |
-| Worktrees | `refs/docent/*`, detached HEAD, removed on close, disk cap (default 10 GB) evicting the least recently opened, never the newest, or removed by the user from its review (#61). Neither of those drops the PR's refs. The path isn't stored; the clone it came from is, so a rebound repo's worktrees can still be removed |
+| Worktrees | `refs/docent/*`, detached HEAD, removed on close, disk cap (default 10 GB) evicting the least recently opened, never the newest, or removed by the user from Open reviews (#61). Neither of those drops the PR's refs. The path isn't stored; the clone it came from is, so a rebound repo's worktrees can still be removed |
 | Explain | Hover `?` only; ~~per hunk or symbol~~ **changed** in #144 (see below): a question about the line, with its hunk or symbol sent along; one at a time per PR |
 | Finding continuity | Fingerprints, interdiff re-runs, wider cache key, line validation |
 | Auto-run limits | Open, non-draft, review requested or pinned; 1,500 lines or 50 files |
@@ -283,7 +283,7 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | Collapse unchanged | A toggle in the diff toolbar, collapsed by default with 3 context lines, remembered across restarts |
 | Settings layout | One drawer tab and route per section: Accounts, Repositories, Appearance, Data & storage |
 | Watched repos | Managed in Settings → Repositories, not the inbox drawer. The inbox keeps an empty state and the inline **Watch** on the unwatched line |
-| Open reviews | The Review drawer lists every PR worktree on disk, read-only. ~~Removal stays in Settings → Data & storage~~ **Changed** in #61: each review's own page shows its worktree's disk use and removes it, so there's no second list in Settings. Its heading collapses the list, expanded by default and remembered across restarts (#203) |
+| Open reviews | The Review drawer lists every PR worktree on disk. ~~Read-only; removal stays in Settings → Data & storage~~ **Changed** in #61: each entry has a button that removes its worktree, so there's no second list in Settings, and a PR that can't be opened can still be removed. Disk use is on the review page, as measuring every worktree for the list would be slow. Its heading collapses the list, expanded by default and remembered across restarts (#203) |
 
 ### Added while building syntax highlighting (#86)
 
@@ -450,3 +450,14 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | Lines CodeMirror hasn't drawn | Not levelled one by one: their heights are guesses, which change when a spacer goes beside them, so the sides would never settle. One spacer just above the drawn lines makes up the difference. After a jump into the middle of a very long hunk, the sides can be a few pixels out |
 | A thread on one side of a hunk | Still pushes the rest of that side's hunk down, wrapped or not, as before |
 | Keeping your place | The first line starting in view stays put. The page scrolls, not the editor, so CodeMirror doesn't correct for it |
+
+### Added while showing submitted reviews (#202)
+
+| Topic | Decision |
+|---|---|
+| Your latest review | Asked for by your login, apart from the timeline, whose 100 events a busy PR can push it out of. A thread reply, which GitHub files as a review of its own, is skipped, so replying after you approve still shows the approval |
+| Waiting on author in Open reviews | Read from the inbox's two lifecycle sections, not worked out again. A PR in neither stays in the main list, so nothing is hidden while they load or fail. The inbox keeps its own section, since Open reviews only has PRs with a worktree |
+| GitHub's search lag | A PR you just submitted a review on counts as waiting until a load that started 2 minutes later, unless a load after it says the author acted. Kept in memory, and only in Open reviews: the inbox shows what GitHub's search says |
+| Refreshing after a submit | Only the overview. The diff keeps the base it was opened on: a base branch that moved would reload the files and lose your place |
+| Loading the inbox from Review | Reuses a recent load, and doesn't remove closed PRs' worktrees, as the inbox page's loads do: the PR being read may be one of them. The inbox page does it on its next visit |
+| A PR moved by hand, then reviewed | Submitting from Docent deletes the move. Left behind, it would mark the PR as updated by its author while the search lags |

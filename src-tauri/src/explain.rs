@@ -460,6 +460,7 @@ mod tests {
                 checks: vec![],
                 timeline: vec![],
                 timeline_truncated: false,
+                your_review: None,
             })
             .and_origin(PullOrigin {
                 repo_id: "R_hello".into(),
