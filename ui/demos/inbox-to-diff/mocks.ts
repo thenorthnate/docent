@@ -191,7 +191,8 @@ export const mocks: Mocks = {
   // The opened PR
   pull_overview: () => OVERVIEW,
   pull_trust: (): PullTrust => ({ trusted: false, head_repo: "same" }),
-  open_pr_worktree: () => ({ status: "ready", path: "/demo/worktrees/pr-128", head_sha: HEAD_SHA }),
+  open_pr_worktree: () => ({ status: "ready", path: "/demo/worktrees/pr-128", head_sha: HEAD_SHA, last_opened: null }),
+  worktree_disk_use: () => 48_300_000,
   list_open_reviews: (): OpenReview[] => [{ ...PR, title: TITLE }],
   changed_files: () => FILES,
   viewed_files: () => [],

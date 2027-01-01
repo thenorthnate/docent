@@ -3,6 +3,8 @@ import { ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import CloneButton from "@/components/CloneButton.vue";
 import { Button } from "@/components/ui/button";
+import { formatAge } from "@/lib/age";
+import { formatBytes } from "@/lib/bytes";
 import { messageOf } from "@/lib/ipc";
 import { useClonesStore } from "@/stores/clones";
 
@@ -11,13 +13,20 @@ const emit = defineEmits<{ ready: [headSha: string] }>();
 
 /** A watched repo, as the Rust core reports it. */
 type WatchedRepo = { id: number; owner: string; name: string; local_path: string | null };
-/** What `open_pr_worktree` reports (PLAN §5.7). */
-type Opened = { status: "ready"; path: string; head_sha: string } | { status: "unbound"; repo: WatchedRepo };
+/**
+ * What `open_pr_worktree` reports (PLAN §5.7). `last_opened` is when the PR was
+ * opened before this, in milliseconds since the Unix epoch.
+ */
+type Opened =
+  | { status: "ready"; path: string; head_sha: string; last_opened: number | null }
+  | { status: "unbound"; repo: WatchedRepo };
 type State = { status: "preparing" } | Opened | { status: "error"; message: string };
 
 const state = ref<State>({ status: "preparing" });
 const binding = ref(false);
 const clones = useClonesStore();
+/** The bytes the worktree takes up; `null` until measured, or if it can't be. */
+const diskUse = ref<number | null>(null);
 /** Counts requests, so an answer for a PR we've navigated away from is dropped. */
 let latest = 0;
 
@@ -25,6 +34,7 @@ async function open() {
   const request = ++latest;
   const clonesBefore = clones.finished;
   state.value = { status: "preparing" };
+  diskUse.value = null;
   try {
     const opened = await invoke<Opened>("open_pr_worktree", {
       host: props.host,
@@ -36,10 +46,29 @@ async function open() {
     // A clone that finished meanwhile may be this repo's.
     if (opened.status === "unbound" && clones.finished !== clonesBefore) return await open();
     state.value = opened;
-    if (opened.status === "ready") emit("ready", opened.head_sha);
+    if (opened.status === "ready") {
+      emit("ready", opened.head_sha);
+      void measure(request);
+    }
   } catch (err) {
     if (request === latest) state.value = { status: "error", message: messageOf(err) };
   }
+}
+
+/** Measures the worktree on its own, as reading all of it can take a while. */
+async function measure(request: number) {
+  try {
+    const used = await invoke<number>("worktree_disk_use", { pr: { ...props } });
+    if (request === latest) diskUse.value = used;
+  } catch {
+    // The line does without it.
+  }
+}
+
+/** How long ago `time` was, like `3d ago`. */
+function ago(time: number): string {
+  const age = formatAge(new Date(time).toISOString());
+  return age === "just now" ? age : `${age} ago`;
 }
 
 /** The core opens the folder picker and checks the clone; `null` means cancelled. */
@@ -76,16 +105,31 @@ watch(
     >
       Preparing worktree…
     </p>
-    <p
+    <div
       v-else-if="state.status === 'ready'"
-      class="text-muted-foreground"
+      class="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground"
     >
-      Worktree ready at
-      <code
-        class="font-mono"
-        :title="state.path"
-      >{{ state.head_sha.slice(0, 7) }}</code>
-    </p>
+      <p>
+        Worktree ready at
+        <code
+          class="font-mono"
+          :title="state.path"
+        >{{ state.head_sha.slice(0, 7) }}</code>
+      </p>
+      <p
+        v-if="diskUse !== null"
+        class="tabular-nums"
+        title="Disk space the worktree uses"
+      >
+        {{ formatBytes(diskUse) }}
+      </p>
+      <p
+        v-if="state.last_opened"
+        :title="new Date(state.last_opened).toLocaleString()"
+      >
+        Last opened {{ ago(state.last_opened) }}
+      </p>
+    </div>
     <div
       v-else-if="state.status === 'unbound'"
       class="space-y-2"

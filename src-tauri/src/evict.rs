@@ -47,23 +47,30 @@ pub async fn evict(
 
 /// The bytes `worktree` takes up, or zero if it can't be measured.
 async fn disk_use(root: &WorktreesRoot, worktree: &RecordedWorktree) -> u64 {
-    let dest = root.pr(worktree.repo_id, worktree.number);
-    // Reads the whole tree, so it stays off the async threads.
-    let used = tauri::async_runtime::spawn_blocking(move || dest.disk_use()).await;
-    match used {
-        Ok(Ok(used)) => used,
-        Ok(Err(err)) => {
-            log(worktree, &err.into());
-            0
-        }
+    match measure(root, worktree.repo_id, worktree.number).await {
+        Ok(used) => used,
         Err(err) => {
-            eprintln!("Measuring a worktree stopped: {err}");
+            log(worktree, &err);
             0
         }
     }
 }
 
-async fn remove(
+/// The bytes PR `number`'s worktree takes up.
+pub async fn measure(root: &WorktreesRoot, repo: RepoId, number: u64) -> Result<u64, CommandError> {
+    let dest = root.pr(repo, number);
+    // Reads the whole tree, so it stays off the async threads.
+    let measured = tauri::async_runtime::spawn_blocking(move || dest.disk_use()).await;
+    let used = measured.map_err(|err| CommandError {
+        kind: "measure_failed",
+        message: format!("Measuring the worktree stopped: {err}"),
+    })?;
+    Ok(used?)
+}
+
+/// Removes `worktree` and marks it evicted. The caller makes sure that
+/// nothing is using it.
+pub async fn remove(
     store: &Store,
     git: &Git,
     root: &WorktreesRoot,

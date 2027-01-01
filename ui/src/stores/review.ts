@@ -5,6 +5,7 @@ import { kindOf, messageOf } from "@/lib/ipc";
 import { fileTreeRows } from "@/lib/fileTree";
 import type { LineCommentRefusal } from "@/lib/commentable";
 import type { ChangedFile, Draft, DraftAnchor, FileDiff, LineAt, MovedBlock, MoveEnd, MoveSide, PullThreads, ReplyResult, ReviewEvent, ReviewThread, ThreadComment } from "@/lib/review";
+import { type PullRef, pullKey } from "@/lib/pull";
 import { useInboxStore } from "@/stores/inbox";
 import { type ViewedFile, type ViewedState, viewedState } from "@/lib/viewed";
 
@@ -322,7 +323,7 @@ export const useReviewStore = defineStore("review", () => {
   /** Counts loads, so only the latest one started may write its answer. */
   let latest = 0;
 
-  function prOf(at: PullRange) {
+  function prOf(at: PullRef) {
     return { host: at.host, owner: at.owner, repo: at.repo, number: at.number };
   }
 
@@ -605,6 +606,36 @@ export const useReviewStore = defineStore("review", () => {
     }
   }
 
+  /** Counts the worktrees removed, for Open reviews to reload after each. */
+  const worktreesRemoved = ref(0);
+
+  /**
+   * The worktrees being removed, by `pullKey`, with `null`, and those that
+   * weren't, with why not. Kept here, so leaving the page doesn't lose it.
+   */
+  const removals = reactive(new Map<string, string | null>());
+
+  /** Forgets why worktrees weren't removed, as that may no longer hold. */
+  function forgetRefusals() {
+    for (const [key, why] of removals) if (why !== null) removals.delete(key);
+  }
+
+  /** Removes `pr`'s worktree. Resolves whether it went. */
+  async function removeWorktree(pr: PullRef): Promise<boolean> {
+    const key = pullKey(pr);
+    if (removals.get(key) === null) return false;
+    removals.set(key, null);
+    try {
+      await invoke("remove_pr_worktree", { pr: prOf(pr) });
+    } catch (err) {
+      removals.set(key, messageOf(err));
+      return false;
+    }
+    removals.delete(key);
+    worktreesRemoved.value++;
+    return true;
+  }
+
   /** The first unviewed file after `file` in tree order, wrapping round to the top. */
   function nextUnviewed(file: ChangedFile): ChangedFile | null {
     const inTree = fileTreeRows(files.value ?? []).flatMap((row) => (row.file ? [row.file] : []));
@@ -666,5 +697,9 @@ export const useReviewStore = defineStore("review", () => {
     select,
     stateOf,
     toggleViewed,
+    worktreesRemoved,
+    removals,
+    forgetRefusals,
+    removeWorktree,
   };
 });

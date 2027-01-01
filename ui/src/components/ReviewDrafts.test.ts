@@ -257,7 +257,7 @@ describe("Your review", () => {
     await viewer().findAll("[data-testid=draft]")[1].get("[data-testid=delete-draft]").trigger("click");
     await flushPromises();
 
-    expect(sent.filter((s) => !["reanchor_drafts", "kept_answers"].includes(s.cmd))).toEqual([
+    expect(sent.filter((s) => !["reanchor_drafts", "kept_answers", "worktree_disk_use"].includes(s.cmd))).toEqual([
       { cmd: "edit_draft", args: { id: 3, body: "First." } },
       { cmd: "delete_draft", args: { id: 4 } },
     ]);

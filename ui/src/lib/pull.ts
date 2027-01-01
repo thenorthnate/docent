@@ -2,8 +2,11 @@ import type { Component } from "vue";
 import { CircleCheck, CircleDashed, CircleX, Clock } from "@lucide/vue";
 import type { CiStatus, PullDetails, PullSummary, ReviewState } from "@/stores/inbox";
 
+/** What names one PR across hosts. */
+export type PullRef = Pick<PullSummary, "host" | "owner" | "repo" | "number">;
+
 /** A key naming one PR across hosts, like `github.com/octocat/Hello-World#1347`. */
-export function pullKey(pr: Pick<PullSummary, "host" | "owner" | "repo" | "number">): string {
+export function pullKey(pr: PullRef): string {
   return `${pr.host}/${pr.owner}/${pr.repo}#${pr.number}`;
 }
 
