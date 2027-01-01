@@ -19,6 +19,7 @@ use crate::evict::{self, evict};
 use crate::moves::MovesCache;
 use crate::reanchor;
 use crate::transcripts::Transcripts;
+use crate::viewed::PullRef;
 use crate::worktree::{self, OpenedPr};
 
 /// Read while a PR's worktree is being opened, its files listed, diffed or
@@ -247,6 +248,25 @@ impl Worktrees {
     ) -> Result<u64, CommandError> {
         let repo = self.store.watched_repo_named(host, owner, name).await?;
         evict::measure(&WorktreesRoot::new(&self.root), repo.id, number).await
+    }
+
+    /// The commit checked out in a PR's worktree; `None` if it isn't open.
+    /// Takes no lock, so it says nothing about a moment later: only
+    /// [`Worktrees::hold`] keeps the worktree where it is.
+    pub async fn head(&self, pr: &PullRef) -> Result<Option<String>, CommandError> {
+        let read = async {
+            let (clone, dest) =
+                changed_files::pr_worktree(&self.store, &self.git, &self.root, pr).await?;
+            Ok(self.git.pr_worktree_head(&clone.path, &dest).await?)
+        };
+        match read.await {
+            Ok(head) => Ok(Some(head)),
+            Err(CommandError {
+                kind: "unbound" | "worktree_missing",
+                ..
+            }) => Ok(None),
+            Err(err) => Err(err),
+        }
     }
 
     /// Marks `number` of `host:owner/name`'s worktree as having an agent in

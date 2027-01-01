@@ -860,15 +860,18 @@ async fn reply_to_thread(
     .await
 }
 
-/// Whether a PR is trusted, and whether its branch is in the repo itself.
-/// The core asks the forge; the webview can't say. Watched repos only.
+/// Whether a PR is trusted, and what could be trusted if not. The core asks
+/// the forge and reads the PR's worktree; the webview can't say. Watched repos
+/// only.
 #[tauri::command]
 async fn pull_trust(
     pr: viewed::PullRef,
+    app: AppHandle,
     state: State<'_, AppState>,
     store: State<'_, Store>,
 ) -> Result<trust::PullTrust, CommandError> {
-    trust::pull_trust(state.accounts(&store).await, &store, &pr).await
+    let worktrees = worktrees(&app, &state, &store).await?;
+    trust::pull_trust(state.accounts(&store).await, &worktrees, &pr).await
 }
 
 /// Trusts the watched repo a PR is in, and all its future branches. The UI
@@ -880,6 +883,21 @@ async fn trust_repo(
     store: State<'_, Store>,
 ) -> Result<(), CommandError> {
     trust::trust_repo(state.accounts(&store).await, &store, &pr).await
+}
+
+/// Trusts a PR's branch, or the PR itself if its branch is in a fork, at
+/// `head_sha` only: the commit the UI asked the user about. Refused if the
+/// PR's worktree isn't at it.
+#[tauri::command]
+async fn trust_head(
+    pr: viewed::PullRef,
+    head_sha: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    store: State<'_, Store>,
+) -> Result<(), CommandError> {
+    let worktrees = worktrees(&app, &state, &store).await?;
+    trust::trust_head(state.accounts(&store).await, &worktrees, &pr, &head_sha).await
 }
 
 /// The app version, shown in the UI so a bug report can name it.
@@ -973,6 +991,7 @@ pub fn run() {
             summary_on_open,
             post_comment,
             test_agent_profile,
+            trust_head,
             trust_repo,
             unwatch_repo,
             update_agent_profile,

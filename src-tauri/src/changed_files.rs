@@ -50,7 +50,7 @@ pub async fn changed_files(
     worktrees: &Path,
     range: &PullRange,
 ) -> Result<Vec<ChangedFile>, CommandError> {
-    let (clone, dest) = pr_worktree(store, git, worktrees, range).await?;
+    let (clone, dest) = pr_worktree(store, git, worktrees, &range.pr()).await?;
     let (base, head) = (&range.base_sha, &range.head_sha);
     Ok(git
         .changed_files(&clone.path, &clone.remote, &dest, base, head)
@@ -66,7 +66,7 @@ pub async fn file_diff(
     blobs: &FileBlobs,
     options: DiffOptions,
 ) -> Result<FileDiff, CommandError> {
-    let (clone, dest) = pr_worktree(store, git, worktrees, range).await?;
+    let (clone, dest) = pr_worktree(store, git, worktrees, &range.pr()).await?;
     let (old, new) = (blobs.old_blob.as_deref(), blobs.new_blob.as_deref());
     Ok(git.file_diff(&clone.path, &dest, old, new, options).await?)
 }
@@ -81,7 +81,7 @@ pub async fn moved_blocks(
     range: &PullRange,
     cache: &MovesCache,
 ) -> Result<Vec<PrMovedBlock>, CommandError> {
-    let (clone, dest) = pr_worktree(store, git, worktrees, range).await?;
+    let (clone, dest) = pr_worktree(store, git, worktrees, &range.pr()).await?;
     let (base, head) = (&range.base_sha, &range.head_sha);
     cache
         .get_or_find(range, || async {
@@ -92,16 +92,16 @@ pub async fn moved_blocks(
         .await
 }
 
-/// The clone and worktree of `range`'s PR. Watched and bound repos only; the
+/// The clone and worktree of `pr`. Watched and bound repos only; the
 /// bound clone is checked again first, as on opening.
 pub(crate) async fn pr_worktree(
     store: &Store,
     git: &Git,
     worktrees: &Path,
-    range: &PullRange,
+    pr: &PullRef,
 ) -> Result<(BoundClone, PrWorktreePath), CommandError> {
     let repo = store
-        .watched_repo_named(&range.host, &range.owner, &range.repo)
+        .watched_repo_named(&pr.host, &pr.owner, &pr.repo)
         .await?;
     let Some(local_path) = &repo.local_path else {
         return Err(CommandError {
@@ -112,7 +112,7 @@ pub(crate) async fn pr_worktree(
     let clone = git
         .check_clone(Path::new(local_path), &repo.host, &repo.owner, &repo.name)
         .await?;
-    let dest = WorktreesRoot::new(worktrees).pr(repo.id, range.number);
+    let dest = WorktreesRoot::new(worktrees).pr(repo.id, pr.number);
     Ok((clone, dest))
 }
 

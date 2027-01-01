@@ -354,6 +354,7 @@ mod tests {
         pr.forge = std::mem::take(&mut pr.forge).and_origin(PullOrigin {
             repo_id: "R_hello".into(),
             head_repo: HeadRepo::Fork,
+            branch: "pr".into(),
         });
 
         let (ended, said) = pr.answer().await;
