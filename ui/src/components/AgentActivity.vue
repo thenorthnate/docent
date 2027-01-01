@@ -229,9 +229,7 @@ const startedAt = (run: AgentRun) => new Date(run.id).toISOString();
               class="break-words"
               :class="entry.state === 'failed' ? 'text-destructive' : 'text-muted-foreground'"
             >
-              {{ RUN_LABELS[entry.state] }}<template v-if="entry.error">
-                : {{ entry.error }}
-              </template>
+              {{ entry.error ? `${RUN_LABELS[entry.state]}: ${entry.error}` : RUN_LABELS[entry.state] }}
             </p>
           </li>
         </ol>

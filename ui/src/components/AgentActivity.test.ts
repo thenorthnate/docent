@@ -84,7 +84,7 @@ describe("AgentActivity", () => {
 
     await rows()[1].trigger("click");
     await vi.advanceTimersByTimeAsync(0);
-    expect(transcript().text()).toContain("It broke.");
+    expect(transcript().text()).toContain("Failed: It broke.");
   });
 
   it("marks refused permission requests, in the list and the transcript", async () => {

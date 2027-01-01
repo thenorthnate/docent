@@ -27,7 +27,9 @@ const demo: Demo = {
 
     await runs.nth(1).click();
     await drawer.getByText("id_ed25519").waitFor();
-    await shot("Refused requests stand out, in the list and the transcript; the agent's Markdown and HTML are plain text");
+    await shot("Refused requests stand out, in the list and the transcript");
+    await drawer.getByRole("list", { name: "Transcript" }).getByText("Finished").scrollIntoViewIfNeeded();
+    await shot("The agent's Markdown and HTML show as plain text");
 
     await runs.nth(2).click();
     await drawer.getByText("credit balance").waitFor();
