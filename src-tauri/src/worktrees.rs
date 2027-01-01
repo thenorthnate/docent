@@ -199,16 +199,20 @@ impl Worktrees {
         name: &str,
         number: u64,
     ) -> Result<(), CommandError> {
-        let repo = self.store.watched_repo_named(host, owner, name).await?;
         let _removing = self.in_use.write().await;
-        self.refuse_if_agent_running(repo.id, number, "removing its worktree")?;
-        let recorded = self.store.worktrees().await?;
-        let Some(worktree) = recorded
-            .iter()
-            .find(|w| w.repo_id == repo.id && w.number == number)
-        else {
+        // Not the watched repos: a PR stays in Open reviews after its repo is
+        // unwatched, and can't be opened then.
+        let recorded = self.store.recorded_pulls().await?;
+        let Some(pull) = recorded.iter().find(|pull| {
+            pull.worktree.number == number
+                && pull.host.eq_ignore_ascii_case(host)
+                && pull.owner.eq_ignore_ascii_case(owner)
+                && pull.name.eq_ignore_ascii_case(name)
+        }) else {
             return Ok(());
         };
+        let worktree = &pull.worktree;
+        self.refuse_if_agent_running(worktree.repo_id, number, "removing its worktree")?;
         let root = WorktreesRoot::new(&self.root);
         evict::remove(&self.store, &self.git, &root, worktree).await
     }
@@ -923,6 +927,37 @@ mod tests {
         remove(&f, 1).await.expect("removes");
         remove(&f, 1).await.expect("nothing to remove");
         remove(&f, 2).await.expect("nothing to remove");
+    }
+
+    /// Open reviews still lists such a PR, though it can't be opened.
+    #[tokio::test]
+    async fn a_worktree_goes_even_if_its_repo_is_no_longer_watched() {
+        let f = Fixture::new().await;
+        f.open(1).await.expect("opens");
+        f.worktrees.store.unwatch_repo(f.repo).await.unwrap();
+        assert_eq!(f.open(1).await.unwrap_err().kind, "not_watched");
+
+        f.worktrees
+            .remove("GitHub.com", "OctoCat", "hello-world", 1)
+            .await
+            .expect("removes, whatever case the PR is named in");
+
+        assert!(!f.folder(1).exists());
+        assert!(open_reviews(&f).await.is_empty());
+    }
+
+    /// The denial: an agent can outlast the watching of its repo.
+    #[tokio::test]
+    async fn an_unwatched_repos_worktree_with_an_agent_in_it_is_not_removed() {
+        let f = Fixture::new().await;
+        f.open(1).await.expect("opens");
+        let _held = hold(&f, 1).await.expect("holds");
+        f.worktrees.store.unwatch_repo(f.repo).await.unwrap();
+
+        let err = remove(&f, 1).await.expect_err("refused");
+
+        assert_eq!(err.kind, "agent_running");
+        assert!(f.folder(1).exists());
     }
 
     async fn disk_use(f: &Fixture, number: u64) -> Result<u64, CommandError> {
