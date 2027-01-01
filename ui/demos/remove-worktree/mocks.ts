@@ -23,10 +23,12 @@ const measured = new Promise<void>((resolve) => addEventListener("demo:measured"
 export const mocks: Mocks = {
   ...inboxToDiff,
   list_open_reviews: () => reviews,
-  open_pr_worktree: () => ({
-    ...(inboxToDiff.open_pr_worktree({}) as object),
-    last_opened: Date.now() - 3 * DAY,
-  }),
+  open_pr_worktree: ({ repo }: { repo: string }) => {
+    if (repo === "tracking") {
+      throw { kind: "not_watched", message: "github.com:parcel-demo/tracking isn't watched. Watch it in Settings → Repositories to review its PRs." };
+    }
+    return { ...(inboxToDiff.open_pr_worktree({}) as object), last_opened: Date.now() - 3 * DAY };
+  },
   worktree_disk_use: async () => {
     await measured;
     return 1_234_000_000;
