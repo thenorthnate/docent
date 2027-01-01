@@ -177,7 +177,7 @@ impl Transcripts {
             let known = lock(&self.known).get(&path).cloned();
             let run = match known {
                 Some(run) => Some(run),
-                None => self.cut_off_or_ended(id, &path),
+                None => self.load(id, &path),
             };
             runs.extend(run);
         }
@@ -197,7 +197,7 @@ impl Transcripts {
 
     /// The run in `path`, which this process isn't running. `None` if the
     /// file can't be read, or Docent stopped before its first line was whole.
-    fn cut_off_or_ended(&self, id: u64, path: &Path) -> Option<Run> {
+    fn load(&self, id: u64, path: &Path) -> Option<Run> {
         let entries = lines(path).ok()?;
         let Some(Entry::Started { title, agent, .. }) = entries.first() else {
             return None;
@@ -387,6 +387,7 @@ impl Drop for Recorder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use docent_store::NewRepo;
 
     const REPO: RepoId = 3;
 
@@ -528,24 +529,57 @@ mod tests {
     fn runs_are_listed_per_pr_newest_first() {
         let f = Fixture::new();
         // In the same millisecond, or close to it.
-        let _runs = [f.start(7), f.start(7), f.start(8)];
+        let _runs = [f.start(7), f.start(7)];
+        let _others = [f.start(8), f.start(8), f.start(8)];
+        let ids = |number| -> Vec<u64> {
+            let runs = f.transcripts.list(REPO, number).unwrap();
+            runs.iter().map(|run| run.id).collect()
+        };
 
-        let ids: Vec<_> = f
-            .transcripts
-            .list(REPO, 7)
-            .unwrap()
-            .iter()
-            .map(|run| run.id)
-            .collect();
+        let (ours, others) = (ids(7), ids(8));
 
-        assert_eq!(ids.len(), 2);
-        assert!(ids[0] > ids[1]);
-        assert!(f.transcripts.list(REPO, 9).unwrap().is_empty());
-        // Another PR's run isn't this one's.
-        let others = f.transcripts.list(REPO, 8).unwrap()[0].id;
-        if !ids.contains(&others) {
-            assert!(f.transcripts.read(REPO, 7, others).is_err());
-        }
+        assert_eq!(ours.len(), 2);
+        assert!(ours[0] > ours[1]);
+        assert!(ids(9).is_empty());
+        // Two PRs can have runs with the same number, but not all three.
+        let only_theirs = others.iter().find(|id| !ours.contains(id)).unwrap();
+        assert!(f.transcripts.read(REPO, 7, *only_theirs).is_err());
+    }
+
+    /// The commands take a PR as the page's URL names it.
+    #[tokio::test]
+    async fn only_a_watched_repos_runs_can_be_read() {
+        let f = Fixture::new();
+        let store = Store::open_in_memory().await.unwrap();
+        let account = store.upsert_account("github.com", "octocat").await.unwrap();
+        let new = NewRepo {
+            owner: "octocat".into(),
+            name: "Hello-World".into(),
+            default_branch: "main".into(),
+        };
+        let repo = store.watch_repo(account, &new).await.unwrap().id;
+        let start = f.transcripts.start(repo, 7, "Explain a.rs", "Mock", "Why?");
+        start.unwrap().end(RunState::Finished, None);
+        let pr = PullRef {
+            host: "github.com".into(),
+            owner: "octocat".into(),
+            repo: "hello-world".into(),
+            number: 7,
+        };
+        let listed = || activity(&store, f.transcripts.clone(), &pr);
+        let read = |id| transcript(&store, f.transcripts.clone(), &pr, id);
+
+        let id = listed().await.unwrap()[0].id;
+        assert_eq!(read(id).await.unwrap().len(), 2);
+        assert_eq!(
+            read(id + 1).await.unwrap_err().kind,
+            "transcript_unreadable"
+        );
+
+        store.unwatch_repo(repo).await.unwrap();
+
+        assert_eq!(listed().await.unwrap_err().kind, "not_watched");
+        assert_eq!(read(id).await.unwrap_err().kind, "not_watched");
     }
 
     #[test]

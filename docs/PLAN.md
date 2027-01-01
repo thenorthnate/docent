@@ -502,7 +502,7 @@ steering_candidates(id, repo_id, pr_id, source_comment_url, lens_key NULL, body_
 verify_settings(repo_id, allowed BOOL, auto_run BOOL)
 verify_commands(id, repo_id, command_prefix, detected BOOL)
 lens_runs(id, lens, lens_hash, profile_id, pr_id NULL, project_id NULL, repo_id, head_sha, base_sha, scope, status,
-          started_at, finished_at, transcript_path, transcript_expires_at)
+          started_at, finished_at, transcript_id)              -- transcript_id: the run's number in its PR's transcripts folder (5.6)
 explain_answers(id, repo_id, number, base_sha, head_sha, profile_id, prompt, path, old_start, old_lines, new_start, new_lines,
                 side NULL, line NULL, question, answer_md)      -- finished answers (5.5); line NULL = the whole hunk; prompt is the lens's
                                                                 -- own, whole; added only while the PR has a worktrees row
