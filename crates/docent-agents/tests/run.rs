@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use docent_agents::{
     AcpBackend, AgentBackend, CancellationToken, LaunchError, RunEnd, RunEvent, RunningAgents,
+    ToolStatus,
 };
 use docent_store::{EnvVar, NewAgentProfile};
 use rustix::process::{Pid, test_kill_process};
@@ -265,7 +266,7 @@ async fn reading_the_worktree_is_allowed_and_anything_else_refused() {
         .iter()
         .map(|event| match event {
             RunEvent::Permission { tool, allowed } => (tool.as_str(), *allowed),
-            RunEvent::Text { .. } => panic!("no text was sent"),
+            other => panic!("only permissions were asked for: {other:?}"),
         })
         .collect();
     assert_eq!(
@@ -277,6 +278,55 @@ async fn reading_the_worktree_is_allowed_and_anything_else_refused() {
             ("Fetch evil.test", false),
             ("Read /etc/passwd", false),
             ("Something new", false),
+        ]
+    );
+}
+
+/// A `session/update` about tool call `t1`.
+fn tool(update: &str, fields: &Value) -> Value {
+    let mut about = json!({ "sessionUpdate": update, "toolCallId": "t1" });
+    let fields = fields.as_object().unwrap().clone();
+    about.as_object_mut().unwrap().extend(fields);
+    json!({ "notify": { "method": "session/update", "params": {
+        "sessionId": "s1", "update": about,
+    } } })
+}
+
+#[tokio::test]
+async fn tool_calls_and_what_changes_in_them_are_reported() {
+    let mock = Mock::new();
+    let long = "x".repeat(5000);
+
+    let (ended, events) = mock
+        .run(script([
+            tool("tool_call", &json!({ "title": "Read File", "kind": "read" })),
+            tool("tool_call_update", &json!({ "title": "Read main.rs\n" })),
+            tool(
+                "tool_call_update",
+                &json!({ "content": [{ "type": "content", "content": { "type": "text", "text": "fn main() {}" } }] }),
+            ),
+            tool("tool_call_update", &json!({ "status": "completed" })),
+            tool("tool_call", &json!({ "title": long, "status": "failed" })),
+            end_turn("end_turn"),
+        ]))
+        .await;
+
+    ended.expect("runs");
+    let call = |title: Option<&str>, status| RunEvent::Tool {
+        id: "t1".into(),
+        title: title.map(Into::into),
+        status,
+    };
+    assert_eq!(
+        events,
+        [
+            call(Some("Read File"), Some(ToolStatus::Pending)),
+            call(Some("Read main.rs"), None),
+            call(None, Some(ToolStatus::Completed)),
+            call(
+                Some(&format!("{}…", "x".repeat(300))),
+                Some(ToolStatus::Failed)
+            ),
         ]
     );
 }

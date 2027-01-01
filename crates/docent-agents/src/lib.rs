@@ -17,5 +17,5 @@ pub use backend::{AgentBackend, AgentInfo, LaunchError};
 pub use lens::{Lens, LensError};
 pub use process::RunningAgents;
 pub use profiles::ProfileError;
-pub use run::{RunEnd, RunEvent};
+pub use run::{RunEnd, RunEvent, ToolStatus};
 pub use tokio_util::sync::CancellationToken;
