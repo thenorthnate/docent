@@ -22,6 +22,8 @@ mod remember;
 mod review;
 mod shell_env;
 mod submit;
+mod summary;
+mod summary_prompt;
 mod trust;
 mod viewed;
 mod waiting;
@@ -69,6 +71,7 @@ struct AppState {
     /// Each open PR's moved blocks, by base and head.
     moves: moves::MovesCache,
     explains: agent_answer::Turns,
+    summaries: agent_answer::Turns,
     /// Stopped when the app quits.
     running_agents: RunningAgents,
 }
@@ -233,8 +236,8 @@ async fn clone_repo(
 
 /// Opens PR `number` of `owner/repo` on `host` in its own worktree, under
 /// Docent's data folder. An unbound repo comes back as `unbound`, for the UI
-/// to offer Bind or Clone. Stops the PR's Explain first: the worktree may move
-/// to another commit.
+/// to offer Bind or Clone. Stops the PR's Explain and summary first: the
+/// worktree may move to another commit.
 #[tauri::command]
 async fn open_pr_worktree(
     host: String,
@@ -251,7 +254,7 @@ async fn open_pr_worktree(
         repo,
         number,
     };
-    state.explains.stop(&pr).await;
+    tokio::join!(state.explains.stop(&pr), state.summaries.stop(&pr));
     let worktrees = worktrees(&app, &state, &store).await?;
     // The eviction carries on in the background.
     let (opened, _evicting) = worktrees
@@ -606,6 +609,61 @@ fn cancel_explain(pr: viewed::PullRef, state: State<'_, AppState>) {
     state.explains.cancel(&pr);
 }
 
+/// The summary kept for the changes `range` compares, or whether the UI
+/// should start one now, and if not why. Starts no agent.
+#[tauri::command]
+async fn summary_on_open(
+    range: changed_files::PullRange,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    store: State<'_, Store>,
+) -> Result<summary::OnOpen, CommandError> {
+    let accounts = state.accounts(&store).await;
+    let worktrees = worktrees(&app, &state, &store).await?;
+    summary::on_open(accounts, &worktrees, &range).await
+}
+
+/// Asks the PR's agent for a summary of it, and streams the text to
+/// `on_text`. Trusted PRs only. Replaces the PR's last summary, and keeps a
+/// finished one.
+#[tauri::command]
+async fn summarize_pull(
+    range: changed_files::PullRange,
+    on_text: Channel<String>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    store: State<'_, Store>,
+) -> Result<RunEnd, CommandError> {
+    // Before anything waits, so a Cancel sent after this finds it.
+    let turn = state.summaries.start(&range.pr());
+    let accounts = state.accounts(&store).await;
+    let worktrees = worktrees(&app, &state, &store).await?;
+    let agents = state.agents().await;
+    summary::summarize(accounts, &worktrees, &agents, &range, turn, |text| {
+        // The window may have gone.
+        let _ = on_text.send(text);
+    })
+    .await
+}
+
+/// Stops the PR's summary, if one is running.
+#[tauri::command]
+fn cancel_summary(pr: viewed::PullRef, state: State<'_, AppState>) {
+    state.summaries.cancel(&pr);
+}
+
+/// Whether opening a PR may start its summary.
+#[tauri::command]
+async fn auto_summary(store: State<'_, Store>) -> Result<bool, CommandError> {
+    Ok(store.auto_summary().await?)
+}
+
+/// Switches starting summaries on or off, from the next PR opened.
+#[tauri::command]
+async fn set_auto_summary(on: bool, store: State<'_, Store>) -> Result<(), CommandError> {
+    Ok(store.set_auto_summary(on).await?)
+}
+
 /// Deletes an agent profile, and clears it from whatever uses it. The UI
 /// warns the user first.
 #[tauri::command]
@@ -836,9 +894,11 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             agent_profile_uses,
             app_version,
+            auto_summary,
             back_to_inbox,
             bind_repo,
             cancel_explain,
+            cancel_summary,
             changed_files,
             clone_repo,
             connect_host,
@@ -871,10 +931,13 @@ pub fn run() {
             remove_pr_worktree,
             reveal_data_folder,
             set_account_profile,
+            set_auto_summary,
             set_file_viewed,
             set_repo_profile,
             pull_profile,
             submit_review,
+            summarize_pull,
+            summary_on_open,
             post_comment,
             test_agent_profile,
             trust_repo,

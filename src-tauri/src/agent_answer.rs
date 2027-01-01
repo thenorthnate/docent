@@ -104,6 +104,8 @@ pub async fn ask(
     }
     match (ended?, answer) {
         (RunEnd::Cancelled, _) => Ok(Answered::Cancelled),
+        // The cancel came too late for the agent, but the user was told.
+        (RunEnd::Finished, _) if cancel.is_cancelled() => Ok(Answered::Cancelled),
         (RunEnd::Finished, Answer::Text(answer)) => Ok(Answered::Finished(answer)),
         (RunEnd::Finished, _) => failed("no_answer", "The agent finished without an answer."),
         (RunEnd::Unfinished, _) => failed(

@@ -1,5 +1,5 @@
 //! Lenses: what an agent is asked to do, as Markdown files with frontmatter
-//! (PLAN §4, §5.12). Explain is the only one so far.
+//! (PLAN §4, §5.12). Explain and the PR summary are the only ones so far.
 
 /// A lens file: `key: value` lines between two `---` lines, then the prompt.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,6 +65,11 @@ impl Lens {
     pub fn explain() -> Result<Self, LensError> {
         Self::parse(include_str!("../../../lenses/explain.md"))
     }
+
+    /// The built-in instructions for a PR's summary.
+    pub fn summary() -> Result<Self, LensError> {
+        Self::parse(include_str!("../../../lenses/summary.md"))
+    }
 }
 
 #[cfg(test)]
@@ -106,10 +111,16 @@ mod tests {
     }
 
     #[test]
-    fn the_built_in_explain_lens_is_valid() {
-        let lens = Lens::explain().expect("a lens");
+    fn the_built_in_lenses_are_valid() {
+        let built_in = [
+            (Lens::explain(), "explain", "Explain"),
+            (Lens::summary(), "summary", "Summary"),
+        ];
+        for (lens, id, name) in built_in {
+            let lens = lens.expect(id);
 
-        assert_eq!((&*lens.id, &*lens.name), ("explain", "Explain"));
-        assert!(lens.prompt.starts_with("You are helping"));
+            assert_eq!((&*lens.id, &*lens.name), (id, name));
+            assert!(lens.prompt.starts_with("You are helping"));
+        }
     }
 }
