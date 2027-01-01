@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { createPinia } from "pinia";
+import { nextTick } from "vue";
 import { createMemoryHistory } from "vue-router";
 import App from "@/App.vue";
 import { createAppRouter } from "@/router";
@@ -365,7 +366,7 @@ describe("Open reviews", () => {
   });
 
   describe("removing a worktree", () => {
-    const label = "Remove worktree of octocat/Hello-World#1347";
+    const label = "Actions for octocat/Hello-World#1347";
     const PR = { host: "github.com", owner: "octocat", repo: "Hello-World", number: 1347 };
     const AGENT = { kind: "agent_running", message: "An agent is working on this PR." };
 
@@ -384,13 +385,38 @@ describe("Open reviews", () => {
       });
       const button = () => app.openReviews().get<HTMLButtonElement>(`button[aria-label="${label}"]`);
       const numbers = () => app.openReviews().findAll("[data-testid=review-number]").map((el) => el.text());
-      return { ...app, asked, button, numbers };
+      const removeItem = () => document.body.querySelector<HTMLElement>("[role=menuitem]");
+      /** Opens the entry's menu and picks Remove worktree. */
+      const pickRemove = async () => {
+        await button().trigger("click");
+        await flushPromises();
+        removeItem()!.click();
+        await nextTick();
+      };
+      return { ...app, asked, button, removeItem, pickRemove, numbers };
     }
 
-    it("removes the PR in view, and goes to the empty Review page", async () => {
-      const { button, asked, numbers, router } = await mountRemovable(PR_PATH);
+    it("takes two clicks: the button only opens a menu, which Escape closes", async () => {
+      const { button, removeItem, asked, numbers, router } = await mountRemovable(PR_PATH);
+      expect(removeItem()).toBeNull();
 
       await button().trigger("click");
+      await flushPromises();
+      expect(removeItem()!.textContent).toContain("Remove worktree");
+      expect(asked).toEqual([]);
+
+      removeItem()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await flushPromises();
+      expect(removeItem()).toBeNull();
+      expect(asked).toEqual([]);
+      expect(numbers()).toEqual(["#1347", "#7"]);
+      expect(router.currentRoute.value.fullPath).toBe(PR_PATH);
+    });
+
+    it("removes the PR in view, and goes to the empty Review page", async () => {
+      const { pickRemove, asked, numbers, router } = await mountRemovable(PR_PATH);
+
+      await pickRemove();
       await flushPromises();
 
       expect(asked).toEqual([{ pr: PR }]);
@@ -399,9 +425,9 @@ describe("Open reviews", () => {
     });
 
     it("removes another PR without leaving the one in view", async () => {
-      const { button, numbers, router } = await mountRemovable(OTHER_PATH);
+      const { pickRemove, numbers, router } = await mountRemovable(OTHER_PATH);
 
-      await button().trigger("click");
+      await pickRemove();
       await flushPromises();
 
       expect(numbers()).toEqual(["#7"]);
@@ -409,18 +435,18 @@ describe("Open reviews", () => {
     });
 
     it("can't be asked twice while it is being removed", async () => {
-      const { button } = await mountRemovable(PR_PATH, () => new Promise(() => {}));
+      const { pickRemove, button } = await mountRemovable(PR_PATH, () => new Promise(() => {}));
 
-      await button().trigger("click");
+      await pickRemove();
 
       expect(button().element.disabled).toBe(true);
     });
 
     it("says under the entry why it was refused, until it is tried again", async () => {
       const answers = [() => Promise.reject(AGENT), () => new Promise(() => {})];
-      const { button, openReviews, numbers, router } = await mountRemovable(PR_PATH, () => answers.shift()!());
+      const { pickRemove, openReviews, numbers, router } = await mountRemovable(PR_PATH, () => answers.shift()!());
 
-      await button().trigger("click");
+      await pickRemove();
       await flushPromises();
 
       const entry = openReviews().findAll("li")[0];
@@ -428,18 +454,18 @@ describe("Open reviews", () => {
       expect(numbers()).toEqual(["#1347", "#7"]);
       expect(router.currentRoute.value.fullPath).toBe(PR_PATH);
 
-      await button().trigger("click");
+      await pickRemove();
       expect(entry.find("[role=alert]").exists()).toBe(false);
     });
 
     it.each([
       ["another PR", OTHER_PATH, OTHER_PATH],
       ["the PR in view", PR_PATH, "/review"],
-    ])("isn't undone by a double click, which lands on the entry, on %s", async (_, from, to) => {
+    ])("isn't undone by a click on the entry meanwhile, on %s", async (_, from, to) => {
       let removed!: (answer: null) => void;
-      const { button, openReviews, numbers, router } = await mountRemovable(from, () => new Promise((r) => (removed = r)));
+      const { pickRemove, openReviews, numbers, router } = await mountRemovable(from, () => new Promise((r) => (removed = r)));
 
-      await button().trigger("click");
+      await pickRemove();
       await openReviews().findAll("a")[0].trigger("click");
       await flushPromises();
       expect(router.currentRoute.value.fullPath).toBe(from);
@@ -451,8 +477,8 @@ describe("Open reviews", () => {
     });
 
     it("stops saying why once you go to another PR, as the agent may be done", async () => {
-      const { button, openReviews, router } = await mountRemovable(PR_PATH, () => Promise.reject(AGENT));
-      await button().trigger("click");
+      const { pickRemove, openReviews, router } = await mountRemovable(PR_PATH, () => Promise.reject(AGENT));
+      await pickRemove();
       await flushPromises();
       expect(openReviews().find("li [role=alert]").exists()).toBe(true);
 
@@ -464,9 +490,9 @@ describe("Open reviews", () => {
 
     it("still says why after the page was left while it waited", async () => {
       let refuse!: (why: unknown) => void;
-      const { button, openReviews, router } = await mountRemovable(PR_PATH, () => new Promise((_, r) => (refuse = r)));
+      const { pickRemove, openReviews, router } = await mountRemovable(PR_PATH, () => new Promise((_, r) => (refuse = r)));
 
-      await button().trigger("click");
+      await pickRemove();
       await router.push("/settings");
       refuse(AGENT);
       await flushPromises();
@@ -478,9 +504,9 @@ describe("Open reviews", () => {
 
     it("stays on the PR if it was left and opened again meanwhile", async () => {
       let removed!: (answer: null) => void;
-      const { button, router } = await mountRemovable(PR_PATH, () => new Promise((r) => (removed = r)));
+      const { pickRemove, router } = await mountRemovable(PR_PATH, () => new Promise((r) => (removed = r)));
 
-      await button().trigger("click");
+      await pickRemove();
       await router.push(OTHER_PATH);
       await router.push(PR_PATH);
       removed(null);

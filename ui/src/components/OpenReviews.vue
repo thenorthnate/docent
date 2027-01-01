@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
-import { ChevronDown, ChevronRight, LoaderCircle, X } from "@lucide/vue";
+import { ChevronDown, ChevronRight, Ellipsis, LoaderCircle, Trash2 } from "@lucide/vue";
+import { DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuRoot, DropdownMenuTrigger } from "reka-ui";
 import { invoke } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/button";
 import { messageOf } from "@/lib/ipc";
@@ -95,7 +96,7 @@ function isRemoving(item: OpenReview) {
   return review.removals.get(pullKey(item)) === null;
 }
 
-/** Opens `item` with `navigate`, unless it's being removed: a double click on its button lands here, and would undo it. */
+/** Opens `item` with `navigate`, unless it's being removed, as that would undo it. */
 function open(item: OpenReview, event: MouseEvent, navigate: (event: MouseEvent) => unknown) {
   if (isRemoving(item)) event.preventDefault();
   else void navigate(event);
@@ -190,7 +191,7 @@ function reviewRoute(item: OpenReview) {
                 :href="href"
                 :aria-current="isCurrent(item) ? 'page' : undefined"
                 :title="pullKey(item)"
-                class="block rounded-md px-2 py-1 group-hover/row:bg-accent aria-[current=page]:bg-accent"
+                class="block rounded-md px-2 py-1 group-hover/row:bg-accent group-has-data-[state=open]/row:bg-accent aria-[current=page]:bg-accent"
                 @click="open(item, $event, navigate)"
               >
                 <span class="flex items-center gap-2 text-xs text-muted-foreground">
@@ -215,23 +216,46 @@ function reviewRoute(item: OpenReview) {
                 >Updated since your review</span>
               </a>
             </RouterLink>
-            <!-- Over the end of the title, so the PR's number stays in view. An entry with no title has only the number's line. -->
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              class="absolute right-1 bg-accent opacity-0 hover:bg-background dark:hover:bg-background group-hover/row:opacity-100 focus-visible:opacity-100 disabled:opacity-100"
-              :class="item.title === null ? 'top-0' : 'top-4.5'"
-              :aria-label="`Remove worktree of ${item.owner}/${item.repo}#${item.number}`"
-              title="Remove worktree. Your comments and Viewed ticks stay for when you open the PR again."
-              :disabled="isRemoving(item)"
-              @click="remove(item)"
-            >
-              <component
-                :is="isRemoving(item) ? LoaderCircle : X"
-                :class="{ 'animate-spin': isRemoving(item) }"
-                aria-hidden="true"
-              />
-            </Button>
+            <DropdownMenuRoot>
+              <!-- Over the end of the title, so the PR's number stays in view. An entry with no title has only the number's line. -->
+              <DropdownMenuTrigger as-child>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  class="absolute right-1 bg-accent opacity-0 hover:bg-background dark:hover:bg-background group-hover/row:opacity-100 focus-visible:opacity-100 disabled:opacity-100 data-[state=open]:opacity-100"
+                  :class="item.title === null ? 'top-0' : 'top-4.5'"
+                  :aria-label="`Actions for ${item.owner}/${item.repo}#${item.number}`"
+                  :disabled="isRemoving(item)"
+                >
+                  <component
+                    :is="isRemoving(item) ? LoaderCircle : Ellipsis"
+                    :class="{ 'animate-spin': isRemoving(item) }"
+                    aria-hidden="true"
+                  />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuPortal>
+                <DropdownMenuContent
+                  align="end"
+                  :side-offset="4"
+                  class="z-50 w-64 rounded-md border bg-popover p-1 text-sm text-popover-foreground shadow-md"
+                >
+                  <DropdownMenuItem
+                    class="flex cursor-pointer items-start gap-2 rounded-sm px-2 py-1.5 outline-none data-highlighted:bg-accent"
+                    @select="remove(item)"
+                  >
+                    <Trash2
+                      class="mt-0.5 size-4 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      Remove worktree
+                      <span class="block text-xs text-muted-foreground">Your comments and Viewed ticks stay for when you open the PR again.</span>
+                    </span>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenuPortal>
+            </DropdownMenuRoot>
             <p
               v-if="review.removals.get(pullKey(item))"
               role="alert"
