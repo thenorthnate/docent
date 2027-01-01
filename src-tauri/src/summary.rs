@@ -161,6 +161,7 @@ pub async fn summarize(
     let run = RunRequest {
         pr,
         profile,
+        title: "PR summary".to_string(),
         prompt: summary_prompt(&lens, &subject),
     };
     match ask(forge, worktrees, backend, &run, cancel, on_text).await? {

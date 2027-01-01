@@ -5,9 +5,10 @@
 use docent_agents::{AgentBackend, CancellationToken, RunEnd, RunEvent, profiles};
 use docent_forge::Forge;
 use docent_store::ProfileId;
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use crate::command_error::CommandError;
+use crate::transcripts::RunState;
 use crate::trust;
 use crate::viewed::PullRef;
 use crate::worktrees::Worktrees;
@@ -16,12 +17,14 @@ use crate::worktrees::Worktrees;
 pub struct RunRequest {
     pub pr: PullRef,
     pub profile: ProfileId,
+    /// What the run is for, to name it by later.
+    pub title: String,
     pub prompt: String,
 }
 
 /// Runs the requested agent on the PR, in its open worktree, streaming what
-/// happens to `events`. Refused unless the PR is trusted now. The worktree
-/// stays where it is until the run ends.
+/// happens to `events` and to a transcript. Refused unless the PR is trusted
+/// now. The worktree stays where it is until the run ends.
 pub async fn run_agent(
     forge: &impl Forge,
     worktrees: &Worktrees,
@@ -33,6 +36,7 @@ pub async fn run_agent(
     let RunRequest {
         pr,
         profile,
+        title,
         prompt,
     } = request;
     let profile = profiles::find(&worktrees.store, *profile).await?;
@@ -51,9 +55,34 @@ pub async fn run_agent(
     if cancel.is_cancelled() {
         return Ok(RunEnd::Cancelled);
     }
-    let ended = backend
-        .run(&profile, held.path(), prompt, events, cancel)
-        .await;
+    let transcripts = &worktrees.transcripts;
+    let mut transcript = transcripts
+        .start(held.repo(), pr.number, title, &profile.name, prompt)
+        .map_err(|err| CommandError {
+            kind: "transcript_failed",
+            message: format!(
+                "Docent couldn't record what the agent does, so it wasn't started: {err}"
+            ),
+        })?;
+    let (tx, mut rx) = unbounded_channel();
+    let recording = async {
+        while let Some(event) = rx.recv().await {
+            transcript.event(&event);
+            // The run is recorded to its end, even if no one is listening.
+            let _ = events.send(event);
+        }
+        // Whoever is listening waits for this.
+        drop(events);
+    };
+    let (ended, ()) = tokio::join!(
+        backend.run(&profile, held.path(), prompt, tx, cancel),
+        recording
+    );
+    let (state, error) = match &ended {
+        Ok(end) => ((*end).into(), None),
+        Err(err) => (RunState::Failed, Some(err.to_string())),
+    };
+    transcript.end(state, error);
     drop(held);
     Ok(ended?)
 }
@@ -62,7 +91,10 @@ pub async fn run_agent(
 mod tests {
     use super::*;
     use crate::pr_fixture::Fixture;
+    use crate::pr_fixture::{Pr, end_turn, says, soon};
+    use crate::transcripts::{Entry, Known, Run, Transcripts};
     use crate::worktrees::{Busy, InUse};
+    use docent_agents::{AcpBackend, RunningAgents};
     use docent_agents::{AgentInfo, LaunchError};
     use docent_forge::{FakeForge, HeadRepo, PullOrigin};
     use docent_store::NewAgentProfile;
@@ -169,6 +201,7 @@ mod tests {
                 store: f.store.clone(),
                 git: f.git.clone(),
                 root: f.data.path().to_path_buf(),
+                transcripts: Transcripts::new(f.data.path().join("transcripts"), Known::default()),
             };
             Self {
                 f,
@@ -182,6 +215,7 @@ mod tests {
             RunRequest {
                 pr: pr(),
                 profile: self.profile,
+                title: "Explain README.md".into(),
                 prompt: "Explain this.".into(),
             }
         }
@@ -267,6 +301,8 @@ mod tests {
             assert!(events.is_empty());
             assert!(h.ran_in().is_empty(), "{head_repo:?}: an agent started");
             assert!(h.markers().is_empty(), "{head_repo:?}: {:?}", h.markers());
+            let runs = h.worktrees.transcripts.list(h.f.repo, 7).unwrap();
+            assert!(runs.is_empty(), "{head_repo:?}: there was no run");
         }
     }
 
@@ -369,5 +405,126 @@ mod tests {
         let (ended, ()) = tokio::join!(running, changing);
 
         assert_eq!(ended.expect("runs"), RunEnd::Cancelled);
+    }
+
+    impl Pr {
+        /// The PR's one run, and what its transcript says.
+        fn transcript(&self) -> (Run, Vec<Entry>) {
+            let transcripts = &self.worktrees.transcripts;
+            let runs = transcripts.list(self.f.repo, 7).unwrap();
+            let [run] = &runs[..] else {
+                panic!("one run: {runs:?}")
+            };
+            let entries = transcripts.read(self.f.repo, 7, run.id).unwrap();
+            (run.clone(), entries)
+        }
+    }
+
+    fn ended(state: RunState) -> Entry {
+        Entry::Ended { state, error: None }
+    }
+
+    #[tokio::test]
+    async fn a_finished_run_leaves_its_prompt_and_reply() {
+        let pr = Pr::new([says("It "), says("counts."), end_turn("end_turn")]).await;
+
+        pr.ask(pr.request(), |_| {}).await.expect("answers");
+
+        let (run, entries) = pr.transcript();
+        assert_eq!(run.state, RunState::Finished);
+        let started = Entry::Started {
+            title: "Explain a.txt".into(),
+            agent: "Mock".into(),
+            prompt: pr.prompt(),
+        };
+        let text = Entry::Text {
+            text: "It counts.".into(),
+        };
+        assert_eq!(entries, [started, text, ended(RunState::Finished)]);
+    }
+
+    #[tokio::test]
+    async fn a_failed_run_leaves_what_it_said_and_why_it_failed() {
+        let pr = Pr::new([says("It "), serde_json::json!({ "exit": 3 })]).await;
+
+        let err = pr.ask(pr.request(), |_| {}).await.expect_err("fails");
+
+        let (run, entries) = pr.transcript();
+        assert_eq!(run.state, RunState::Failed);
+        assert_eq!(entries[1], Entry::Text { text: "It ".into() });
+        let why = Entry::Ended {
+            state: RunState::Failed,
+            error: Some(err.message),
+        };
+        assert_eq!(entries[2], why);
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_run_is_listed_as_running_until_it_stops() {
+        let pr = Pr::new([
+            says("It "),
+            serde_json::json!("read"),
+            end_turn("cancelled"),
+        ])
+        .await;
+        let while_running = Mutex::new(None);
+
+        pr.ask(pr.request(), |_| {
+            *while_running.lock().unwrap() = Some(pr.transcript().0.state);
+            pr.explains.cancel(&self::pr());
+        })
+        .await
+        .expect("stops");
+
+        assert_eq!(*while_running.lock().unwrap(), Some(RunState::Running));
+        let (run, entries) = pr.transcript();
+        assert_eq!(run.state, RunState::Cancelled);
+        assert_eq!(entries.last(), Some(&ended(RunState::Cancelled)));
+    }
+
+    /// The denial: a forge token in Docent's own environment stays out, even
+    /// if the agent prints all it has.
+    #[tokio::test]
+    async fn a_transcript_has_no_forge_token() {
+        let pr = Pr::new([
+            serde_json::json!({ "shell": "echo \"saw [$GH_TOKEN$GITHUB_TOKEN] in $LANG\" >&2" }),
+            serde_json::json!({ "exit": 1 }),
+        ])
+        .await;
+        let parent = [
+            ("GH_TOKEN", "gho_s3cret"),
+            ("GITHUB_TOKEN", "ghp_s3cret"),
+            ("LANG", "en_US"),
+        ];
+        let parent = parent.map(|(name, value)| (name.into(), value.into()));
+        let agents = AcpBackend::with_env("/usr/bin:/bin".into(), RunningAgents::default(), parent);
+        let profile = pr.f.store.agent_profiles().await.unwrap()[0].id;
+        let request = RunRequest {
+            pr: self::pr(),
+            profile,
+            title: "Explain a.txt".into(),
+            prompt: "Why?".into(),
+        };
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+
+        let cancel = CancellationToken::new();
+        let running = run_agent(&pr.forge, &pr.worktrees, &agents, &request, tx, cancel);
+        soon(running).await.expect_err("exits");
+
+        let said = format!("{:?}", pr.transcript().1);
+        assert!(said.contains("saw [] in en_US"), "{said}");
+        assert!(!said.contains("s3cret"), "{said}");
+    }
+
+    /// A run no one could look at later doesn't happen.
+    #[tokio::test]
+    async fn no_agent_starts_if_its_transcript_cannot_be_written() {
+        let pr = Pr::new([end_turn("end_turn")]).await;
+        std::fs::write(pr.f.data.path().join("transcripts"), "in the way").unwrap();
+
+        let err = pr.ask(pr.request(), |_| {}).await.expect_err("refused");
+
+        assert_eq!(err.kind, "transcript_failed");
+        assert!(!pr.agent_started());
     }
 }

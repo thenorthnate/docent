@@ -235,6 +235,7 @@ async fn prepare(
     let run = RunRequest {
         pr,
         profile,
+        title: format!("Explain {path}"),
         prompt,
     };
     Ok((used.repo_id, run))
