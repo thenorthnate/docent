@@ -1,3 +1,4 @@
+mod agent_answer;
 mod agent_run;
 mod bind;
 mod changed_files;
@@ -14,6 +15,7 @@ mod links;
 mod moves;
 #[cfg(all(test, unix))]
 mod pr_fixture;
+mod prompt;
 mod pull_profile;
 mod reanchor;
 mod remember;
@@ -66,7 +68,7 @@ struct AppState {
     worktrees_busy: Busy,
     /// Each open PR's moved blocks, by base and head.
     moves: moves::MovesCache,
-    explains: explain::Explains,
+    explains: agent_answer::Turns,
     /// Stopped when the app quits.
     running_agents: RunningAgents,
 }

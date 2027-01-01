@@ -15,6 +15,19 @@ pub struct PullProfile {
     pub(crate) profile_id: Option<ProfileId>,
 }
 
+impl PullProfile {
+    /// The profile to run an agent with on `pr`, whose this is.
+    pub fn chosen(&self, pr: &PullRef) -> Result<ProfileId, CommandError> {
+        self.profile_id.ok_or_else(|| CommandError {
+            kind: "no_profile",
+            message: format!(
+                "{}/{} has no agent profile. Choose one in Settings → Repositories.",
+                pr.owner, pr.repo
+            ),
+        })
+    }
+}
+
 /// The profile for `pr`, in a watched repo.
 pub async fn pull_profile(store: &Store, pr: &PullRef) -> Result<PullProfile, CommandError> {
     let repo = store

@@ -1,6 +1,7 @@
 //! Docent's local state in SQLite: connected accounts, watched repos, PR
 //! worktrees, the files ticked Viewed, PRs moved to Waiting on author, what
-//! the user trusts, agent profiles and what uses them, and Explain's answers.
+//! the user trusts, agent profiles and what uses them, Explain's answers
+//! and PR summaries.
 //!
 //! Queries are plain SQL checked at runtime, so building needs no database.
 //! The schema lives in `migrations/`, which run every time a store opens.
@@ -10,6 +11,7 @@ mod assignments;
 mod drafts;
 mod profiles;
 mod reanchor;
+mod summaries;
 mod trust;
 
 use std::path::Path;
@@ -19,6 +21,7 @@ pub use assignments::{AccountProfile, ProfileUses};
 pub use drafts::{Draft, DraftId, NewDraft};
 pub use profiles::{AgentProfile, EnvVar, NewAgentProfile, ProfileId};
 pub use reanchor::{Anchor, LineChange, Side, reanchor};
+pub use summaries::SummaryScope;
 
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
@@ -501,8 +504,8 @@ impl Store {
         Ok(pulls)
     }
 
-    /// Drops a PR's record, its Viewed ticks and its Explain answers, once
-    /// its worktree and pins are removed.
+    /// Drops a PR's record, its Viewed ticks, its Explain answers and its
+    /// summary, once its worktree and pins are removed.
     pub async fn forget_worktree(&self, repo: RepoId, number: u64) -> Result<(), StoreError> {
         let number = pr_number(number)?;
         let mut tx = self.pool.begin().await?;
@@ -510,6 +513,7 @@ impl Store {
             "DELETE FROM worktrees WHERE repo_id = ?1 AND number = ?2",
             "DELETE FROM viewed_files WHERE repo_id = ?1 AND number = ?2",
             "DELETE FROM explain_answers WHERE repo_id = ?1 AND number = ?2",
+            "DELETE FROM pull_summaries WHERE repo_id = ?1 AND number = ?2",
         ] {
             sqlx::query(query)
                 .bind(repo)

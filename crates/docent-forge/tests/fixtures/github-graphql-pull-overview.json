@@ -4,6 +4,8 @@
       "pullRequest": {
         "title": "Fix the greeting",
         "body": "Say hello **properly**.\n\nFixes #12.",
+        "state": "OPEN",
+        "isDraft": true,
         "author": { "login": "mona" },
         "mine": {
           "nodes": [

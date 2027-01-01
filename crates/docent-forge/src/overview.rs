@@ -14,6 +14,9 @@ pub struct PullOverview {
     /// The base branch's tip, as the forge has it for this PR. Stays right
     /// after the PR merges, when the branch itself has moved on.
     pub base_sha: String,
+    /// Not closed or merged.
+    pub is_open: bool,
+    pub is_draft: bool,
     /// The combined state of the head commit's checks.
     pub ci: CiStatus,
     /// The head commit's checks, in the forge's order.
