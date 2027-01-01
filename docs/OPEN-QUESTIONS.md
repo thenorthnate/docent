@@ -455,9 +455,14 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 
 | Topic | Decision |
 |---|---|
+| Instructions | Its own built-in lens, `lenses/summary.md`. Explain's is about one hunk, and editing either mustn't drop the other's stored results |
+| Who decides | The core: trust, profile, switch, open, draft, then size. The webview only asks, and trust is checked again when the agent starts |
+| What the agent is given | The title, description, list of changed files, and the diff in the prompt, as a locked-down agent has no shell to run `git diff` |
 | Generated files | Known names, plus the repo's `linguist-generated` attribute, which overrules them. Contents aren't read for marks such as `@generated`. A PR can mark its own files, so they are still named to the agent |
 | Stored against | Head and **merge base**, not the base branch's tip: that moves with every merge, and would run the agent again on each open |
 | How many are kept | One per PR, the latest. An older head's is of no use |
+| Leaving the PR | Stops it, as with Explain, so no agent runs unseen |
+| The limits | Fixed at 1,500 lines and 50 files; making them configurable comes with the lenses' auto-run rules (M3) |
 
 ### Added while showing submitted reviews (#202)
 

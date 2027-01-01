@@ -6,6 +6,7 @@ import { kindOf, messageOf } from "@/lib/ipc";
 import type { ProfileChoice } from "@/lib/profileChoices";
 import type { ChangedFile, Hunk, KeptAnswer, LineAt } from "@/lib/review";
 import { type PullRange, useReviewStore } from "@/stores/review";
+import { useSummaryStore } from "@/stores/summary";
 import { useTrustStore } from "@/stores/trust";
 
 /** One question to the agent, and its answer so far. */
@@ -136,6 +137,7 @@ export const useExplainStore = defineStore("explain", () => {
     saving.value = true;
     try {
       await invoke("set_repo_profile", { id: at.repo_id, profile });
+      useSummaryStore().profileChosen();
       // It may have answered here before.
       await Promise.all([loadSetup(), loadKept()]);
     } catch (err) {

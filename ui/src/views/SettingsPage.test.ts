@@ -77,15 +77,15 @@ describe("Settings", () => {
   });
 
   it.each([
-    ["/settings/repositories", "Repositories", "Repositories"],
-    ["/settings/agents", "Agent profiles", "Agent profiles"],
-    ["/settings/appearance", "Appearance", "Appearance"],
-    ["/settings/data", "Data & storage", "Data and Storage"],
-  ])("%s shows only its own section", async (path, label, heading) => {
+    ["/settings/repositories", "Repositories", ["Repositories"]],
+    ["/settings/agents", "Agent profiles", ["Agent profiles", "PR summaries"]],
+    ["/settings/appearance", "Appearance", ["Appearance"]],
+    ["/settings/data", "Data & storage", ["Data and Storage"]],
+  ])("%s shows only its own sections", async (path, label, headings) => {
     fakeCore();
     const { wrapper } = await mountSettings(path);
 
-    expect(sectionHeadings(wrapper)).toEqual([heading]);
+    expect(sectionHeadings(wrapper)).toEqual(headings);
     expect(tab(wrapper, label).attributes("aria-current")).toBe("page");
   });
 

@@ -200,5 +200,6 @@ export const mocks: Mocks = {
   review_threads: () => THREADS,
   reanchor_drafts: () => [],
   kept_answers: () => [],
+  summary_on_open: () => ({ summary: "Counts loading time at every stop but the last, and shows short estimates without hours.", held_back: null }),
   file_diff: ({ blobs }: { blobs: { new_blob: string } }) => DIFFS[blobs.new_blob],
 };

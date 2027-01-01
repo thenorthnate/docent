@@ -16,11 +16,13 @@ import type { PullOverview as Overview } from "@/lib/review";
 import { useExplainStore } from "@/stores/explain";
 import { useReviewStore } from "@/stores/review";
 import { useShellStore } from "@/stores/shell";
+import { useSummaryStore } from "@/stores/summary";
 import { useTrustStore } from "@/stores/trust";
 
 const route = useRoute();
 const review = useReviewStore();
 const explain = useExplainStore();
+const summary = useSummaryStore();
 const shell = useShellStore();
 const trust = useTrustStore();
 
@@ -91,6 +93,7 @@ function onKeydown(event: KeyboardEvent) {
 }
 // Coming back opens the PR afresh.
 onBeforeUnmount(explain.forget);
+onBeforeUnmount(summary.forget);
 onMounted(() => window.addEventListener("keydown", onKeydown));
 onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
 

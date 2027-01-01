@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import MarkdownView from "@/components/MarkdownView.vue";
+import PullSummary from "@/components/PullSummary.vue";
 import { formatAge } from "@/lib/age";
 import { CHECK_LABELS, VERDICT_LABELS, type CheckState, type PullOverview } from "@/lib/review";
 
@@ -16,6 +17,7 @@ const CHECK_TONES: Record<CheckState, string> = {
 <template>
   <!-- Every field came from the forge: text interpolation, or MarkdownView for Markdown. -->
   <div class="space-y-6">
+    <PullSummary />
     <section
       aria-label="Description"
       class="rounded-md border p-4"
