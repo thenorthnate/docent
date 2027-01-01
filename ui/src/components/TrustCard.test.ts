@@ -56,7 +56,7 @@ async function mountApp(pullTrust: Answer, trustRepo: Answer = () => null) {
     argsOf,
     wrapper,
     panel: () => wrapper.get("[data-testid=review-panel]"),
-    card: () => wrapper.find("[data-testid=trust-card]"),
+    card: () => wrapper.get("[data-testid=review-panel]").find("[data-testid=trust-card]"),
   };
 }
 

@@ -72,6 +72,20 @@ impl Worktrees {
         (opened, self.evict_soon())
     }
 
+    /// Runs `read`, which reads a PR's open worktree, then enforces the disk
+    /// cap in the background, as a listing does.
+    pub async fn reading<T>(
+        &self,
+        read: impl Future<Output = Result<T, CommandError>>,
+    ) -> Result<T, CommandError> {
+        let found = {
+            let _reading = self.in_use.read().await;
+            read.await
+        };
+        drop(self.evict_soon());
+        found
+    }
+
     /// Lists the files a PR changes from its open worktree, then enforces the
     /// disk cap in the background. An eviction may have been left to this
     /// listing, so it evicts after a failed one too.

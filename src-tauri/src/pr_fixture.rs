@@ -159,8 +159,18 @@ pub struct Pr {
 
 impl Pr {
     pub async fn new(after_prompt: impl IntoIterator<Item = Value>) -> Self {
+        Self::changing(&[], after_prompt).await
+    }
+
+    /// The PR, which changes `more` files too.
+    pub async fn changing(
+        more: &[(&str, &str)],
+        after_prompt: impl IntoIterator<Item = Value>,
+    ) -> Self {
         let f = Fixture::new(&[("a.txt", "one\ntwo\nthree\n")]).await;
-        let head = f.push(&[("a.txt", "one\n2\nthree\n")]).await;
+        let head = f
+            .push(&[&[("a.txt", "one\n2\nthree\n")], more].concat())
+            .await;
         let mut script = vec![
             json!("read"),
             json!({ "reply": { "protocolVersion": 1 } }),
@@ -192,23 +202,7 @@ impl Pr {
             git: f.git.clone(),
             root: f.data.path().to_path_buf(),
         };
-        let forge = FakeForge::with_overview(PullOverview {
-            title: "Use digits".into(),
-            author: "mona".into(),
-            body: Some("Words are slow to read.".into()),
-            base_sha: f.sh_git(&["rev-parse", "main"]),
-            is_open: true,
-            is_draft: false,
-            ci: CiStatus::Passing,
-            checks: vec![],
-            timeline: vec![],
-            timeline_truncated: false,
-            your_review: None,
-        })
-        .and_origin(PullOrigin {
-            repo_id: "R_hello".into(),
-            head_repo: HeadRepo::Same,
-        });
+        let forge = FakeForge::with_overview(overview(&f)).and_origin(same_repo());
         Self {
             f,
             head,
@@ -232,6 +226,31 @@ impl Pr {
             .as_str()
             .unwrap()
             .to_string()
+    }
+}
+
+/// What the forge says about PR 7.
+pub fn overview(f: &Fixture) -> PullOverview {
+    PullOverview {
+        title: "Use digits".into(),
+        author: "mona".into(),
+        body: Some("Words are slow to read.".into()),
+        base_sha: f.sh_git(&["rev-parse", "main"]),
+        is_open: true,
+        is_draft: false,
+        ci: CiStatus::Passing,
+        checks: vec![],
+        timeline: vec![],
+        timeline_truncated: false,
+        your_review: None,
+    }
+}
+
+/// A branch of the repo that is trusted.
+pub fn same_repo() -> PullOrigin {
+    PullOrigin {
+        repo_id: "R_hello".into(),
+        head_repo: HeadRepo::Same,
     }
 }
 

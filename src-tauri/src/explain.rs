@@ -253,7 +253,7 @@ mod tests {
 
     impl Pr {
         /// The PR's one hunk.
-        fn request(&self) -> ExplainRequest {
+        pub fn request(&self) -> ExplainRequest {
             let blob = |rev: &str| Some(self.f.sh_git(&["rev-parse", &format!("{rev}:a.txt")]));
             ExplainRequest {
                 range: self.f.range("main", &self.head),
@@ -276,7 +276,7 @@ mod tests {
             }
         }
 
-        async fn ask(
+        pub async fn ask(
             &self,
             request: ExplainRequest,
             on_text: impl Fn(String),
