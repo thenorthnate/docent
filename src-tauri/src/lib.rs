@@ -42,7 +42,7 @@ use std::time::Duration;
 use clone::CloneUpdate;
 use command_error::CommandError;
 use data_folder::{DataAndStorage, DataFolder, SystemDirs};
-use docent_agents::{AcpBackend, AgentBackend, AgentInfo, RunEnd, RunningAgents, profiles};
+use docent_agents::{AcpBackend, AgentBackend, AgentInfo, Lens, RunEnd, RunningAgents, profiles};
 use docent_forge::{
     AccountSummary, Accounts, GhCli, PullOverview, PullThreads, ReviewThread, Section,
     SectionPulls, ThreadComment,
@@ -77,7 +77,7 @@ struct AppState {
     moves: moves::MovesCache,
     explains: agent_answer::Turns,
     summaries: agent_answer::Turns,
-    /// The Bugs lens's runs. Nothing starts one yet (#225).
+    /// The Bugs lens's runs.
     bugs: agent_answer::Turns,
     /// The agent runs whose transcripts are being written, or were read.
     known_runs: transcripts::Known,
@@ -657,6 +657,31 @@ fn cancel_summary(pr: viewed::PullRef, state: State<'_, AppState>) {
     state.summaries.cancel(&pr);
 }
 
+/// Runs the Bugs lens on the changes `range` compares, and returns what it
+/// found. Trusted PRs only. Replaces the PR's last Bugs run. Leaving the PR
+/// doesn't stop it.
+#[tauri::command]
+async fn run_bugs_lens(
+    range: changed_files::PullRange,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    store: State<'_, Store>,
+) -> Result<lens_run::LensRun, CommandError> {
+    // Before anything waits, so a Cancel sent after this finds it.
+    let turn = state.bugs.start(&range.pr());
+    let accounts = state.accounts(&store).await;
+    let worktrees = worktrees(&app, &state, &store).await?;
+    let agents = state.agents().await;
+    let lens = Lens::bugs()?;
+    lens_run::run_lens(accounts, &worktrees, &agents, &lens, &range, turn).await
+}
+
+/// Stops the PR's Bugs run, if there is one.
+#[tauri::command]
+fn cancel_bugs_lens(pr: viewed::PullRef, state: State<'_, AppState>) {
+    state.bugs.cancel(&pr);
+}
+
 /// The agent runs on a PR, newest first, for the activity drawer.
 #[tauri::command]
 async fn agent_activity(
@@ -931,6 +956,7 @@ pub fn run() {
             auto_summary,
             back_to_inbox,
             bind_repo,
+            cancel_bugs_lens,
             cancel_explain,
             cancel_summary,
             changed_files,
@@ -964,6 +990,7 @@ pub fn run() {
             remove_closed_worktrees,
             remove_pr_worktree,
             reveal_data_folder,
+            run_bugs_lens,
             set_account_profile,
             set_auto_summary,
             set_file_viewed,

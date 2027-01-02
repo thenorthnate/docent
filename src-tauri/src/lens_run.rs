@@ -1,13 +1,25 @@
 //! Running a review lens on a PR (PLAN §5.5): asking the repo's agent for
 //! findings on the whole diff, and checking what it says against the files.
 
-use docent_agents::{AgentBackend, Finding, Lens};
-use docent_forge::Forge;
+use std::collections::HashMap;
+use std::path::Path;
 
-use crate::agent_answer::Turn;
-use crate::changed_files::PullRange;
+use docent_agents::{AgentBackend, CancellationToken, Finding, Findings, Lens, parse_findings};
+use docent_forge::Forge;
+use docent_git::Git;
+use docent_store::Side;
+
+use crate::agent_answer::{Answered, Turn, ask};
+use crate::agent_run::RunRequest;
+use crate::changed_files::{PullRange, pr_worktree};
 use crate::command_error::CommandError;
-use crate::pull_changes::LeftOutFile;
+use crate::lens_prompt::lens_prompt;
+use crate::prompt::Subject;
+use crate::pull_changes::{
+    LeftOut, LeftOutFile, MAX_DIFF_BYTES, PullFile, files, merge_base, patch,
+};
+use crate::pull_profile::pull_profile;
+use crate::review;
 use crate::worktrees::Worktrees;
 
 /// How a run that didn't fail ended. All of its text is from the agent or
@@ -40,16 +52,187 @@ pub struct CheckedFinding {
     anchored: bool,
 }
 
-/// Runs `lens` on the changes `range` compares.
+/// Runs `lens` on the changes `range` compares, in the PR's open worktree.
+/// Waits for the PR's last run in the same turns to stop first, but not for
+/// an Explain or a summary. A run that fails, or stops before its reply is
+/// whole, is an error, never an empty list.
 pub async fn run_lens(
-    _forge: &impl Forge,
-    _worktrees: &Worktrees,
-    _backend: &impl AgentBackend,
-    _lens: &Lens,
-    _range: &PullRange,
-    _turn: Turn,
+    forge: &impl Forge,
+    worktrees: &Worktrees,
+    backend: &impl AgentBackend,
+    lens: &Lens,
+    range: &PullRange,
+    turn: Turn,
 ) -> Result<LensRun, CommandError> {
-    todo!()
+    let Turn { cancel, running } = turn;
+    let _running = running.lock().await;
+    if cancel.is_cancelled() {
+        return Ok(LensRun::Cancelled);
+    }
+    let Worktrees {
+        store, git, root, ..
+    } = worktrees;
+    let pr = range.pr();
+    let profile = pull_profile(store, &pr).await?.chosen(&pr)?;
+    let (host, owner, repo) = (&*range.host, &*range.owner, &*range.repo);
+    let overview = review::pull_overview(forge, store, host, owner, repo, range.number).await?;
+    let merge_base = merge_base(worktrees, range).await?;
+    let files = files(worktrees, range).await?;
+    let (diff, left_out) = diff(worktrees, range, &merge_base, &files, &cancel).await?;
+    let subject = Subject {
+        title: &overview.title,
+        body: overview.body.as_deref(),
+        files: &files,
+        diff: &diff,
+    };
+    let run = RunRequest {
+        pr,
+        profile,
+        head_sha: range.head_sha.clone(),
+        title: lens.name.clone(),
+        prompt: lens_prompt(lens, &subject, &left_out),
+    };
+    // Found first, so nothing the user does meanwhile can lose the findings.
+    let (clone, _) = pr_worktree(store, git, root, range).await?;
+    let reply = match ask(forge, worktrees, backend, &run, cancel.clone(), |_| {}).await? {
+        Answered::Cancelled => return Ok(LensRun::Cancelled),
+        Answered::Finished(reply) => reply,
+    };
+    let Findings { findings, dropped } = match parse_findings(&reply) {
+        Ok(found) => found,
+        Err(err) => {
+            return Ok(LensRun::Malformed {
+                reply,
+                why: err.to_string(),
+                left_out,
+            });
+        }
+    };
+    let mut check = Check {
+        git,
+        clone: &clone.path,
+        merge_base: &merge_base,
+        head: &range.head_sha,
+        files: &files,
+        counted: HashMap::new(),
+    };
+    let mut checked = Vec::with_capacity(findings.len());
+    for finding in findings {
+        checked.push(check.finding(finding).await);
+    }
+    // The cancel came too late for the agent, but the user was told.
+    if cancel.is_cancelled() {
+        return Ok(LensRun::Cancelled);
+    }
+    Ok(LensRun::Finished {
+        findings: checked,
+        dropped,
+        left_out,
+    })
+}
+
+/// The patches of `files` that go in the prompt, one after another, and the
+/// files left out. A file goes in whole or not at all, as an agent would take
+/// a patch cut short for all of it. Stops early if `cancel` says to.
+async fn diff(
+    worktrees: &Worktrees,
+    range: &PullRange,
+    merge_base: &str,
+    files: &[PullFile],
+    cancel: &CancellationToken,
+) -> Result<(String, Vec<LeftOutFile>), CommandError> {
+    let mut diff = String::new();
+    let mut left_out = Vec::new();
+    for file in files {
+        if cancel.is_cancelled() {
+            break;
+        }
+        let room = MAX_DIFF_BYTES - diff.len();
+        // Each line takes two bytes at least, so some needn't be read to know
+        // that they don't fit.
+        let least = usize::try_from(file.changed_lines() * 2).unwrap_or(usize::MAX);
+        let why = if let Some(why) = file.left_out() {
+            why
+        } else if least > room {
+            LeftOut::NoRoom
+        } else {
+            let patch = patch(worktrees, range, merge_base, &file.file).await?;
+            if patch.is_empty() {
+                LeftOut::UnreadableName
+            } else if patch.len() > room {
+                LeftOut::NoRoom
+            } else {
+                diff.push_str(&patch);
+                continue;
+            }
+        };
+        left_out.push(LeftOutFile {
+            path: file.file.path.clone(),
+            why,
+        });
+    }
+    Ok((diff, left_out))
+}
+
+/// Checks findings against the files of the PR's two sides. Reads them from
+/// the clone by commit, so it doesn't need the worktree any more.
+struct Check<'a> {
+    git: &'a Git,
+    clone: &'a Path,
+    merge_base: &'a str,
+    head: &'a str,
+    files: &'a [PullFile],
+    /// The lines each commit's file has, by commit and path.
+    counted: HashMap<(&'a str, String), Option<u64>>,
+}
+
+impl<'a> Check<'a> {
+    async fn finding(&mut self, mut finding: Finding) -> CheckedFinding {
+        let Finding {
+            start_line,
+            end_line,
+            ..
+        } = finding;
+        let (commit, path) = match finding.side {
+            Side::Right => (self.head, finding.file.clone()),
+            Side::Left => (self.merge_base, self.old_path(&mut finding.file)),
+        };
+        let lines = self.line_count(commit, path).await.unwrap_or(0);
+        let anchored = 1 <= start_line && start_line <= end_line && end_line <= lines;
+        CheckedFinding { finding, anchored }
+    }
+
+    /// Where `file` was before the PR. The diff lists a renamed file by its
+    /// new path, so `file` becomes that if the agent used the old one.
+    fn old_path(&self, file: &mut String) -> String {
+        let listed = self.files.iter().map(|listed| &listed.file);
+        if let Some(same) = listed.clone().find(|listed| listed.path == *file) {
+            return same.old_path.clone().unwrap_or_else(|| file.clone());
+        }
+        let renamed = listed
+            .clone()
+            .find(|listed| listed.old_path.as_ref() == Some(file));
+        match renamed {
+            Some(renamed) => std::mem::replace(file, renamed.path.clone()),
+            None => file.clone(),
+        }
+    }
+
+    /// How many lines `path` has at `commit`. None if git can't say: the
+    /// finding is still worth showing, without a place.
+    async fn line_count(&mut self, commit: &'a str, path: String) -> Option<u64> {
+        let key = (commit, path);
+        if let Some(lines) = self.counted.get(&key) {
+            return *lines;
+        }
+        let counted = self.git.line_count(self.clone, commit, &key.1).await;
+        let lines = counted.unwrap_or_else(|err| {
+            eprintln!("Could not check a finding's lines: {err}");
+            None
+        });
+        self.counted.insert(key, lines);
+        lines
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -57,7 +240,6 @@ mod tests {
     use super::*;
     use crate::agent_answer::Turns;
     use crate::pr_fixture::{Pr, end_turn, pull_ref, says, soon};
-    use crate::pull_changes::MAX_DIFF_BYTES;
     use crate::worktree::OpenedPr;
     use docent_agents::{AcpBackend, MAX_FINDINGS, RunEnd, RunningAgents};
     use docent_forge::{HeadRepo, PullOrigin};
@@ -81,9 +263,7 @@ mod tests {
 
         /// Opens the PR as the webview does, with `bugs` maybe running.
         async fn reopen(&self, bugs: &Turns) -> Result<OpenedPr, CommandError> {
-            let (host, owner, name) = ("github.com", "octocat", "Hello-World");
-            let opening = self.worktrees.open(host, owner, name, 7, bugs);
-            soon(opening).await.0
+            soon(self.worktrees.open(&pull_ref(), bugs)).await.0
         }
 
         async fn agent_is_running(&self) {

@@ -13,7 +13,7 @@
 1. Review GitHub PRs from a desktop app without opening the browser (GitLab follows in 0.2).
 2. Know immediately what changed since **you** last reviewed a PR: new commits, comments, review state.
 3. Click the `?` on any line and ask a question about it, or get an explanation of *why* it is there and what it relates to, grounded in the **whole repository** (local clone), not just the diff.
-4. Have a small team of agents (explain, bugs, style consistency, modernization/lint) do the legwork automatically in repos you trust. Add your own lenses, remove or pause the ones you don't want, and steer them with rules learned from your own review comments.
+4. Have a small team of agents (explain, bugs, style consistency, architecture) do the legwork automatically in repos you trust. Add your own lenses, remove or pause the ones you don't want, and steer them with rules learned from your own review comments.
 5. Write comments and submit reviews from the app.
 6. Explore any branch or commit with the same line-level experience, even with no PR.
 7. Trace a call path or data flow in one view, including across related repos (for example a service and its infrastructure repo).
@@ -50,7 +50,7 @@
 | Steering | Rules drawn from your submitted comments, **staged** for your approval, per repo or global |
 | Verification | Opt-in per trusted repo; separate verify worktree; allowlisted commands; never installs toolchains; never on fork PRs |
 | Moved code | Detected in `docent-git`, within and across files |
-| Auto-run | Trusted, open, non-draft PRs that request your review, up to a size limit |
+| Auto-run | Trusted, open, non-draft PRs, when their worktree is created, up to a size limit |
 | Findings | Private. No auto-post in v1 |
 | Audience | Open source (MIT), no telemetry by default |
 | Identifiers | `com.thenorthnate.docent`, crates `docent-*`, repo config in `.docent/` |
@@ -142,7 +142,7 @@ Apps launched from Finder don't inherit your shell's `PATH`, so Docent reads `PA
 - **Worktree**: a git worktree Docent creates under its own data dir, in detached HEAD at the PR's head SHA. Agents run with `cwd` set to it, so they see the full repo at the reviewed commit. Your working tree is untouched, though your clone's `.git` gains `refs/docent/*` refs and worktree metadata.
 - **Trust**: your local decision that a repo, branch or PR may be given to agents and linters (see 5.6).
 - **Agent profile**: how to launch an ACP agent (command, args, env), plus its MCP tool allowlist. Assigned per forge account, with optional per-repo overrides. If nothing matches, no agent runs and Docent asks you to choose. Managed in Settings → Agent profiles, which offers a ready-made profile for each supported agent on the login shell's `PATH` (`claude-agent-acp`, `kiro-cli`) and says how to install the others; Docent never installs an agent. Accounts and repos are given theirs in Settings → Accounts and Settings → Repositories. Deleting a profile clears it from whatever used it, after a warning that names them. A profile for any other agent can be saved, but can't run until that agent has a lockdown of its own. The command is a bare name or a full path, never a relative one, which a PR's worktree could supply. Environment values are stored unencrypted, and the form says so. **Test launch** starts a supported agent in a new empty folder, shows its name and version or what went wrong, and stops it.
-- **Lens**: a reusable review job: a prompt template, an expected output schema, and when it runs. Lenses are markdown files with frontmatter (`key: value` lines between `---` lines). They come from the **global library** (defaults and your own) or are **repo-only** (see 5.12).
+- **Lens**: a reusable review job: a prompt template, and when it runs. Review lenses all reply in one schema, which Docent adds to the prompt (see 5.5). Lenses are markdown files with frontmatter (`key: value` lines between `---` lines). They come from the **global library** (defaults and your own) or are **repo-only** (see 5.12).
 - **Lens set**: which lenses are on for a repo, with per-PR overrides.
 - **Steering rule**: a short, general instruction attached to one lens (or to **General**, which applies to all review lenses), usually drawn from one of your review comments (see 5.13).
 - **Verify worktree**: a second, disposable Docent-owned worktree per PR where agents may build, test and write files (see 5.15).
@@ -269,7 +269,7 @@ All lenses run through agent sessions with `cwd` set to the PR's worktree, so th
 | **Explain** | The `?` on a line | Your question and the line it's about, PR title/body, the hunk, blame and log, the PR that introduced the code, Jira keys, related-change hints | Markdown: the answer to your question, or with none, *what* it does, *why* it's there, **related changes** as clickable links, callers/impact |
 | **Bugs** | Auto-run rules below | Full diff + PR context | JSON findings: correctness, edge cases, security, concurrency, error handling |
 | **Style** | Auto-run rules | Diff + repo conventions (`CONTRIBUTING.md`, `AGENTS.md`, `CLAUDE.md`, `.editorconfig`) | JSON findings citing the in-repo example |
-| **Modernize & lint** | Auto-run rules | Diff + detected language/framework versions + linter output, when available | JSON findings: newer idioms, deprecated APIs, linter violations, each with a suggested replacement |
+| **Architecture** | Auto-run rules | Diff + PR context | JSON findings on the design of the change and how it fits the rest of the codebase |
 | **Chat** | Manual | Current focus + prior panel content | Free-form follow-up in the same session |
 | **Custom** | Auto-run rules or on demand (set per lens) | Diff + PR context, optional file globs | JSON findings (fixed Finding schema, own categories allowed) |
 
@@ -285,21 +285,20 @@ Each review lens also receives its steering rules and the General rules (see 5.1
 
 **Jira context**: Docent extracts keys like `ABC-123` from commit messages, PR titles and branch names, shows them as links, and passes them to the agent, which looks them up through its Jira MCP server. If there's no key, or the profile has no Jira tools, Explain carries on without it.
 
-**Agents and the worktree**: a review lens carries on when you leave the PR, as it can take minutes. Opening the PR at a new head, removing its worktree or quitting stops it. Opening it at the same head leaves the worktree as it is. No agent starts in a worktree that isn't at the commit its prompt is about.
+**Running a review lens** (M3): Docent adds the PR's title, description, list of changed files and diff after the lens's instructions, marked as untrusted, and then how to reply. Files go in the diff whole, in order, up to 256 KiB. One that doesn't fit is left out, as are binary files, lockfiles, generated files, files over 5,000 changed lines and files whose name isn't UTF-8. The result names them all, with why, and so does the prompt, up to 32 KiB of names. One run per lens and PR, beside any Explain or summary. Leaving the PR doesn't stop it, as it can take minutes. Opening the PR at a new head, removing its worktree or quitting does. Opening it at the same head leaves the worktree as it is. No agent starts in a worktree that isn't at the commit its prompt is about.
 
-**Auto-run rules**: lenses run when you open a PR at a new head SHA, if all of these hold:
+**Auto-run rules**: lenses run when a PR's worktree is created, after you open the PR to review it, if all of these hold:
 - The repo, branch or PR is trusted.
 - The PR is open and not a draft.
-- It requests your review.
 - It's within 1,500 changed lines and 50 files (configurable), not counting lockfiles and generated files.
 
-Otherwise lenses are on demand. Each lens uses one session per PR on the whole diff.
+Otherwise lenses are on demand. Opening a PR whose worktree already exists starts nothing by itself: after new commits, the panel offers **Run all**. Each lens uses one session per PR on the whole diff.
 
-**New commits**: after a push, lenses re-run on the interdiff only, and findings on unchanged code carry forward. Each finding has a fingerprint (lens, file, normalised code, category), so dismissals survive new commits.
+**New commits**: each finding has a fingerprint (lens, file, normalised code, category), so dismissals survive new commits. In M3 every run covers the whole diff. Re-running on the interdiff only, with findings on unchanged code carried forward, comes with the interdiff in M4.
 
 **Related changes**: Docent pre-computes cheap structural hints (other hunks touching the same symbols via ripgrep and optional tree-sitter, co-changed files, test files). The agent confirms or expands them.
 
-**Structured output**: each lens prompt ends with a required JSON block (schema in the lens frontmatter). Docent validates it, retries once with the validation error, and otherwise shows the raw markdown. Every agent-reported line is checked against the real file, and a finding that fails is marked **unanchored**.
+**Structured output**: a review lens's reply ends with one JSON block, `{"findings": [...]}`, in a schema that is the same for every lens. So Docent adds it to the prompt, rather than each lens file. A finding has a file, side (`LEFT` or `RIGHT`, as pending comments have), first and last line, severity (`high`, `medium` or `low`), category, title, explanation in Markdown and an optional suggested replacement. The block must come last, so a block the agent quotes from the PR can't pass for its findings. Docent reads up to 256 KiB of reply and the first 50 findings, and says how many more there were. A reply that doesn't match gets one retry with the validation error (#228), and otherwise its raw text is shown. An empty list means nothing was found. Every agent-reported line is checked against the real file, in the head commit for `RIGHT` and the merge base for `LEFT`, and a finding that fails is kept and marked **unanchored**.
 
 **Caching and cost control**: a review lens's results are cached in SQLite keyed by `(lens, lens_hash, profile, repo, head_sha, base_sha, scope)`, so editing a lens or switching agents invalidates old results. `lens_hash` includes the lens's steering rules, but a steering change never re-runs existing results: it applies at the next new head SHA or on-demand run, and the PR view shows "steering changed since this run · Re-run". There's a concurrency limit per profile, a cancel button (`session/cancel`), and a per-PR "run agents" toggle.
 
@@ -342,7 +341,7 @@ Fork PRs always need **Trust this PR**, even in a trusted repo, and that resets 
 
 ACP gives Docent no way to read an agent's settings; Inherit mode works by not overriding them.
 
-**Linters**: Docent detects and runs linters on changed files, in trusted repos only, using the same per-repo command list as verification (5.15). Without verification allowed, linters never install dependencies. A linter that can't run shows "skipped: dependencies missing", and Modernize continues without it.
+**Linters** (M4b, with verification): Docent detects and runs linters on changed files, in trusted repos only, using the same per-repo command list as verification (5.15). Without verification allowed, linters never install dependencies. A linter that can't run shows "skipped: dependencies missing", and the lenses continue without it.
 
 **Transparency and retention**: every transcript (prompts, tool calls, permission decisions) is viewable in an "Agent activity" drawer. Every agent started on a PR has one, however it ends: a JSON-lines file, `transcripts/<repo id>/pr-<number>/<start time>.jsonl` in Docent's data folder, which only the user can read. It has no table, as its path follows from the repo and PR. Each line is written as it happens, so a crash loses at most the last one, and the run shows as interrupted. If the file can't be created, the agent isn't started. Text and tool calls are kept up to 4 MiB per run; permission requests and the ending always are, so an agent can't hide a refusal behind noise. What tools returned isn't kept. Docent never gives an agent its forge tokens, so it can't put them in a transcript. Nothing is redacted, though: a secret that is in the PR, or that Kiro reads outside the worktree and repeats, is kept as it was said. The PR and the agent wrote what a transcript says, so the drawer shows it as plain text, with refused requests marked. The open drawer asks for changes every second. Transcripts are kept for 30 days (configurable) or until their worktree is removed. Findings are kept. Settings has a **Clear all** button.
 
@@ -378,7 +377,7 @@ ACP gives Docent no way to read an agent's settings; Inherit mode works by not o
 - Pick any bound repo, then a branch, tag or commit. Docent creates or refreshes a worktree at that ref. From the rail, Explore starts on the default branch.
 - **Explore this branch** on a PR opens Explore at the PR's head, with the files and lines the PR changed marked in the tree and the gutter, so you can read the change inside the rest of the code.
 - Full file tree and read-only code viewer with the same `?` agent panel. Explain uses blame and log ("introduced in #1234 to fix …").
-- Bugs, Style and Modernize run on demand for the current file or selection.
+- Bugs, Style and Architecture run on demand for the current file or selection.
 - If the selected branch has an open PR, Docent offers to jump into Review mode.
 - **Findings**: save, or copy as markdown.
 - **Self-review**: run all lenses on your own branch before opening a PR.
@@ -510,7 +509,7 @@ explain_answers(id, repo_id, number, base_sha, head_sha, profile_id, prompt, pat
                 side NULL, line NULL, question, answer_md)      -- finished answers (5.5); line NULL = the whole hunk; prompt is the lens's
                                                                 -- own, whole; added only while the PR has a worktrees row
 pull_summaries(repo_id, number, merge_base_sha, head_sha, profile_id, prompt, summary_md)   -- the latest finished PR summary (5.5), one per PR
-findings(id, lens_run_id, repo_id, fingerprint, file, line_start, line_end, anchored BOOL, severity, category,
+findings(id, lens_run_id, repo_id, fingerprint, file, side, line_start, line_end, anchored BOOL, severity, category,
          title, body_md, suggestion, steering_rule_id NULL, test_code NULL, dismissed BOOL, saved BOOL)
 pending_comments(id, repo_id, number, path, side NULL, line NULL, line_start NULL, body_md, head_sha,
                  merge_base_sha NULL, stale BOOL, kind NULL, from_finding_id NULL)
@@ -535,9 +534,9 @@ Each milestone is a set of short-lived branches off `main`.
 | **M1** | GitHub inbox + read-only PR view | Auth via `gh`, watched repos, Bind/Clone, inbox of every open PR (New and Opened) with local filters, review lifecycle in Open reviews, PR overview, diff viewer, worktree lifecycle, CSP. Tracked in [#10](https://github.com/thenorthnate/docent/issues/10) |
 | **M1.5** | Manual reviews and readable diffs | Brought forward from M3, M4 and later: commenting and submitting reviews without agents, existing threads, moved-code detection and display, syntax highlighting, local Viewed checkboxes, collapse unchanged; Settings tabs, watched repos in Settings, Open reviews in the Review drawer, Markdown in the inbox preview. Tracked in [#79](https://github.com/thenorthnate/docent/issues/79) |
 | **M2** | Explain + trust + agent settings | Trust model, profiles and detection, tool policy, Explain, PR summary, Chat, activity drawer. Tracked in [#131](https://github.com/thenorthnate/docent/issues/131) |
-| **M3** | Review lenses | Bugs, Style, Modernize & lint; findings in gutter and file tree; fingerprints; caching; lens files; lens management (global library, repo lens sets, custom lenses, tombstones, toggles, Run anyway); moved lines left out of lens prompts |
-| **M4** | Since-last-review and steering | Promote finding, comment kinds, review state, "updated since your last review" counts in Open reviews, interdiff/range-diff, new-comment highlighting, steering (staging, scope, UI, citations). Basic commenting, reviews and moved code landed in M1.5 |
-| **M4b** | Verification + permission modes | Docent-managed and Inherit modes, Trust + allow verification, verify worktree, command detection and allowlist, limits |
+| **M3** | Review lenses | Bugs, Style and Architecture; findings in gutter and file tree; fingerprints; caching; lens files; lens management (global library, repo lens sets, custom lenses, tombstones, toggles, Run anyway); moved lines left out of lens prompts. Tracked in [#223](https://github.com/thenorthnate/docent/issues/223) |
+| **M4** | Since-last-review and steering | Promote finding, comment kinds, review state, "updated since your last review" counts in Open reviews, interdiff/range-diff, new-comment highlighting, lens re-runs on the interdiff only, steering (staging, scope, UI, citations). Basic commenting, reviews and moved code landed in M1.5 |
+| **M4b** | Verification + permission modes | Docent-managed and Inherit modes, Trust + allow verification, verify worktree, command detection and allowlist, limits, linters |
 | **M5** | Background tracking | Poller, tray, OS notifications, syncing the local Viewed checkboxes with GitHub |
 | **M6** | Explore | Any-ref worktrees, file browser, code navigation (Cmd+click to a definition), on-demand lenses, saved findings, self-review, Trace, bookmarks |
 | **M6b** | Projects | Multi-repo view and cross-repo Trace |

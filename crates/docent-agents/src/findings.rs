@@ -116,7 +116,9 @@ fn last_block(reply: &str) -> Option<&str> {
     for line in before.rsplit('\n') {
         let inside = start;
         start = start.saturating_sub(line.len() + 1);
-        if line.trim().eq_ignore_ascii_case("```json") {
+        // At the end of a line, as what the agent said before it used a tool
+        // may run into the block.
+        if line.trim().to_ascii_lowercase().ends_with("```json") {
             return before.get(inside..);
         }
     }
@@ -184,6 +186,16 @@ mod tests {
         assert_eq!(one(&reply(json!([finding()]))), expected);
         let windows = reply(json!([finding()])).replace('\n', "\r\n");
         assert_eq!(one(&windows), expected);
+    }
+
+    /// Docent joins what an agent says before and after it uses a tool with
+    /// nothing between.
+    #[test]
+    fn the_block_may_start_right_after_other_text() {
+        let reply = reply(json!([finding()])).replace("diff.\n\n", "callers.");
+        assert!(reply.contains("callers.```json\n"));
+
+        assert_eq!(one(&reply).title, "Off by one");
     }
 
     #[test]

@@ -8,8 +8,23 @@ use crate::pull_changes::{LeftOut, LeftOutFile};
 /// `lens`'s instructions, then `subject`, what its diff leaves out, and how to
 /// reply.
 pub fn lens_prompt(lens: &Lens, subject: &Subject, left_out: &[LeftOutFile]) -> String {
-    let _ = (subject, left_out, REPLY_FORMAT, MAX_PART_BYTES);
-    Prompt::new(lens).finish()
+    let mut prompt = Prompt::new(lens);
+    prompt.pull(subject);
+    if !left_out.is_empty() {
+        prompt.say(
+            "Docent left these files out of the diff. Where one matters, read it in your working \
+             folder.",
+        );
+        let files: Vec<_> = left_out.iter().map(describe).collect();
+        prompt.part("The files left out:", &files.join("\n"), MAX_PART_BYTES);
+    }
+    prompt.say(REPLY_FORMAT);
+    prompt.finish()
+}
+
+/// `file` as a line of the list.
+fn describe(LeftOutFile { path, why }: &LeftOutFile) -> String {
+    format!("{path} ({})", self::why(*why))
 }
 
 fn why(left_out: LeftOut) -> &'static str {
