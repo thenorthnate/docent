@@ -113,7 +113,7 @@ pub struct SectionPulls {
 }
 
 /// A PR, named by where it lives.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize)]
 pub struct PullRef {
     pub host: String,
     pub owner: String,
@@ -130,6 +130,41 @@ pub struct ManualMove {
     pub moved_at: String,
     /// The PR's head commit when it was moved.
     pub head_sha: String,
+}
+
+/// Where the review of a PR opened in Docent stands (PLAN §5.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewStage {
+    /// You haven't reviewed it, your review is requested, or it's yours.
+    Open,
+    /// You reviewed it or moved it by hand, and it has had new commits, its
+    /// author's words or, if moved, a request for your review since.
+    Updated,
+    /// You reviewed it, and its author hasn't acted since.
+    Waiting,
+    /// It waits only because you moved it by hand, which can be undone.
+    Moved,
+}
+
+/// One PR's place in the review lifecycle.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct PullLifecycle {
+    #[serde(flatten)]
+    pub pull: PullRef,
+    pub stage: ReviewStage,
+    /// You opened it, so there is no other author to wait on.
+    pub yours: bool,
+    /// The head commit, which a manual move to Waiting on author records.
+    pub head_sha: String,
+}
+
+/// The review lifecycle of the PRs asked about, and the hosts that couldn't
+/// be asked. A PR the forge couldn't find is in neither.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReviewLifecycles {
+    pub pulls: Vec<PullLifecycle>,
+    pub failures: Vec<HostFailure>,
 }
 
 /// Which repo a PR's branch is in. Trust in a repo covers its own branches only
@@ -279,6 +314,16 @@ pub trait Forge: Sync {
     /// Whether each of `pulls` is open, closed or merged, asking each host
     /// once for all of its PRs. A host that fails reports no states at all.
     fn pull_states(&self, pulls: &[PullRef]) -> impl Future<Output = PullStates> + Send;
+
+    /// Where the review of each of `pulls` stands, asking each host about its
+    /// PRs by repo and number, without a search. `moved` are the PRs moved to
+    /// Waiting on author by hand. A host that fails answers for none of its
+    /// PRs.
+    fn review_lifecycles(
+        &self,
+        pulls: &[PullRef],
+        moved: &[ManualMove],
+    ) -> impl Future<Output = ReviewLifecycles> + Send;
 }
 
 #[cfg(test)]

@@ -11,6 +11,7 @@ mod states;
 mod submit;
 mod threads;
 
+pub(crate) use lifecycle::stages;
 pub(crate) use origin::pull_origin;
 pub(crate) use overview::pull_overview;
 pub use repo_name::RepoName;

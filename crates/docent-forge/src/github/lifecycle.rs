@@ -1,14 +1,18 @@
-//! The review lifecycle (PLAN §5.2): where a PR you reviewed or moved by
-//! hand goes, Review requested or Waiting on author, from your latest review
-//! or the move and what the author did since.
+//! The review lifecycle (PLAN §5.4): where a PR you reviewed or moved by
+//! hand goes, from your latest review or the move and what the author did
+//! since. [`stages`] answers for PRs by number, for Open reviews; [`search`]
+//! finds the inbox's Review requested and Waiting on author sections.
 
 use std::collections::{HashMap, HashSet};
 
 use tokio::time::Instant;
 
+use super::by_number::{self, Ask};
 use super::nodes::{self, Nodes};
 use super::{Found, REQUESTED, REVIEWED, search_pages};
-use crate::{ConnectError, Host, ManualMove, PullSummary, Token};
+use crate::{
+    ConnectError, Host, ManualMove, PullLifecycle, PullRef, PullSummary, ReviewStage, Token,
+};
 
 /// What placing a reviewed PR needs to know. Times are the forge's RFC 3339
 /// timestamps in UTC, which order as text.
@@ -204,6 +208,74 @@ pub(crate) async fn search(
     }
 }
 
+/// The fields [`stages`] asks of every PR, as in [`QUERY`], with the reviews
+/// requested now, and `$extra` after them.
+macro_rules! stage_fields {
+    ($extra:literal) => {
+        concat!(
+            "id headRefOid author { login } \
+             mine: reviews(author: $login, last: 1, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) { nodes { submittedAt commit { oid } } } \
+             reviews(last: 100, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED]) { nodes { author { login } submittedAt } } \
+             comments(last: 100) { nodes { author { login } createdAt } } \
+             reviewRequests(first: 50) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { members(query: $login, first: 100) { nodes { login } } } } } }",
+            $extra
+        )
+    };
+}
+
+const STAGE_FIELDS: &str = stage_fields!("");
+/// A PR moved by hand also needs when its reviews were requested.
+const MOVED_STAGE_FIELDS: &str = stage_fields!(
+    " timelineItems(last: 50, itemTypes: [REVIEW_REQUESTED_EVENT]) { nodes { ... on ReviewRequestedEvent { createdAt \
+        requestedReviewer { __typename ... on User { login } ... on Team { members(query: $login, first: 100) { nodes { login } } } } } } }"
+);
+
+/// PRs per query. Each counts up to 10,301 nodes, counting every team member
+/// that could come back, and GitHub refuses a query over 500,000.
+const STAGE_BATCH: usize = 40;
+
+/// Where the review of each of `pulls`, all on `host`, stands for the user
+/// `login`, with the PRs `moved` by hand. Any query that fails fails the lot.
+pub(crate) async fn stages(
+    host: &Host,
+    api_base: &str,
+    token: &Token,
+    login: &str,
+    pulls: &[&PullRef],
+    moved: &[ManualMove],
+) -> Result<Vec<PullLifecycle>, ConnectError> {
+    let moves: HashMap<(String, String, u64), &ManualMove> = moved
+        .iter()
+        .filter(|m| m.pull.host.eq_ignore_ascii_case(host.as_str()))
+        .map(|m| (key(&m.pull.owner, &m.pull.repo, m.pull.number), m))
+        .collect();
+    let move_of = |pull: &PullRef| {
+        moves
+            .get(&key(&pull.owner, &pull.repo, pull.number))
+            .copied()
+    };
+    let ask = Ask {
+        batch: STAGE_BATCH,
+        login: Some(login),
+        what: "the PRs' reviews",
+    };
+    let fields = |pull: &PullRef| match move_of(pull) {
+        Some(_) => MOVED_STAGE_FIELDS,
+        None => STAGE_FIELDS,
+    };
+    let found: Vec<(&PullRef, PullNode)> =
+        by_number::pulls(host, api_base, token, pulls, ask, fields).await?;
+    Ok(found
+        .into_iter()
+        .map(|(pull, node)| PullLifecycle {
+            pull: pull.clone(),
+            stage: node.stage(login, move_of(pull)),
+            yours: node.is_by(login),
+            head_sha: node.head_ref_oid,
+        })
+        .collect())
+}
+
 /// A PR's identity across the searches and the moves. GitHub owner and
 /// repo names ignore case.
 fn key(owner: &str, repo: &str, number: u64) -> (String, String, u64) {
@@ -254,11 +326,16 @@ struct PullNode {
     /// Review requests, asked for only about PRs moved by hand.
     #[serde(default)]
     timeline_items: Option<Nodes<RequestNode>>,
+    /// The reviews requested now. Asked for only by [`stages`].
+    #[serde(default)]
+    review_requests: Option<Nodes<RequestNode>>,
 }
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RequestNode {
+    /// Not asked for about a review requested now.
+    #[serde(default)]
     created_at: Option<String>,
     /// `null` when the reviewer is gone.
     requested_reviewer: Option<Reviewer>,
@@ -275,6 +352,14 @@ enum Reviewer {
     /// A bot or mannequin, or anything GitHub adds later: never you.
     #[serde(other)]
     Other,
+}
+
+impl RequestNode {
+    fn is_to(&self, login: &str) -> bool {
+        self.requested_reviewer
+            .as_ref()
+            .is_some_and(|reviewer| reviewer.is(login))
+    }
 }
 
 impl Reviewer {
@@ -324,6 +409,39 @@ fn authored_by(author: Option<&Login>, login: &str) -> bool {
 }
 
 impl PullNode {
+    fn is_by(&self, login: &str) -> bool {
+        self.author
+            .as_ref()
+            .is_some_and(|author| author.login.eq_ignore_ascii_case(login))
+    }
+
+    /// Where its review stands for the user `login`, who may have `moved` it
+    /// by hand.
+    fn stage(&self, login: &str, moved: Option<&ManualMove>) -> ReviewStage {
+        let activity = self.activity();
+        let requests = self.review_requests.iter().flat_map(|found| &found.nodes);
+        let is_requested = requests.into_iter().any(|request| request.is_to(login));
+        let by_review = if activity.your_review.is_none() || is_requested || self.is_by(login) {
+            ReviewStage::Open
+        } else {
+            match place(&activity) {
+                Placement::WaitingOnAuthor => ReviewStage::Waiting,
+                _ => ReviewStage::Updated,
+            }
+        };
+        match moved {
+            // Waiting because of your review, it has nothing to undo.
+            Some(moved) if by_review != ReviewStage::Waiting => {
+                if acted_since_move(moved, &self.since_move(login)) {
+                    ReviewStage::Updated
+                } else {
+                    ReviewStage::Moved
+                }
+            }
+            _ => by_review,
+        }
+    }
+
     fn activity(&self) -> Activity {
         let mine = self.mine.as_ref().and_then(|mine| mine.nodes.last());
         let your_review = mine.and_then(|review| {
@@ -343,12 +461,7 @@ impl PullNode {
     fn since_move(&self, login: &str) -> MovedActivity {
         let requests = self.timeline_items.iter().flat_map(|items| &items.nodes);
         let last_requested = requests
-            .filter(|request| {
-                request
-                    .requested_reviewer
-                    .as_ref()
-                    .is_some_and(|reviewer| reviewer.is(login))
-            })
+            .filter(|request| request.is_to(login))
             .filter_map(|request| request.created_at.clone())
             .max();
         MovedActivity {

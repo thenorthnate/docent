@@ -7,7 +7,7 @@ use crate::github::{self, RepoName};
 use crate::{
     ConnectError, Forge, ForgeRepo, GhCli, Host, HostFailure, ManualMove, NewReview,
     NewReviewComment, PullOrigin, PullOverview, PullRef, PullStates, PullThreads, RepoError,
-    ReviewThread, Section, SectionPulls, ThreadComment, Token,
+    ReviewLifecycles, ReviewThread, Section, SectionPulls, ThreadComment, Token,
 };
 
 type ApiBase = Box<dyn Fn(&Host) -> String + Send + Sync>;
@@ -486,5 +486,14 @@ impl Forge for Accounts {
             .states
             .sort_by_key(|(pull, _)| order.get(pull).copied());
         found
+    }
+
+    async fn review_lifecycles(&self, pulls: &[PullRef], moved: &[ManualMove]) -> ReviewLifecycles {
+        let (pulls, failures) = self
+            .ask_by_host(pulls, |host, api_base, token, login, pulls| async move {
+                github::stages(&host, &api_base, &token, &login, &pulls, moved).await
+            })
+            .await;
+        ReviewLifecycles { pulls, failures }
     }
 }
