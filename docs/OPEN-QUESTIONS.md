@@ -503,3 +503,13 @@ Decided after using the app. The review lifecycle is easier to follow in Review,
 | How much is kept | 4 MiB of text and tool calls per run. Permission requests and the ending are always kept, so an agent can't push a refusal out. What tools returned isn't kept |
 | How it's shown | As plain text, not Markdown: the prompt and reply can both be hostile, and the raw text is what a transcript is for |
 | Live updates | The open drawer asks every second, instead of the core sending events. It needs nothing kept in step, and costs nothing while closed |
+
+### Added while building transcript retention (#156)
+
+| Topic | Decision |
+|---|---|
+| When expired transcripts go | Only when Docent starts. A new number of days applies from the next start, so mistyping one deletes nothing at once. The cost: an app left open for weeks keeps them longer |
+| Age | From when the run started, which its file name gives. Nothing expires if the clock reads earlier than the number of days after 1970, or the saved number can't be read |
+| Eviction | Counts as removing the worktree, so it deletes the PR's transcripts too |
+| A transcript that can't be deleted | Doesn't stop the rest or the worktree's removal. It is logged, or shown after Clear all, and tried again at expiry |
+| Two Docents at once | They share the folder, as `just dev` and the installed app do. A run holds a lock on its transcript, so neither deletes one the other is still writing |

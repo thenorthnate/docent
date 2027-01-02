@@ -1062,6 +1062,7 @@ dependencies = [
  "docent-forge",
  "docent-git",
  "docent-store",
+ "rustix",
  "serde",
  "serde_json",
  "tauri",

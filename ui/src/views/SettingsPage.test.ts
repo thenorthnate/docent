@@ -22,6 +22,7 @@ function fakeCore() {
     if (cmd === "list_watched_repos") return [];
     if (cmd === "list_account_profiles" || cmd === "list_agent_profiles" || cmd === "detect_agents") return [];
     if (cmd === "data_and_storage") return { path: "/data", platform: "macos", webviewFolders: [] };
+    if (cmd === "transcript_days") return 30;
     throw new Error(`unexpected command: ${cmd}`);
   });
 }
@@ -80,7 +81,7 @@ describe("Settings", () => {
     ["/settings/repositories", "Repositories", ["Repositories"]],
     ["/settings/agents", "Agent profiles", ["Agent profiles", "PR summaries"]],
     ["/settings/appearance", "Appearance", ["Appearance"]],
-    ["/settings/data", "Data & storage", ["Data and Storage"]],
+    ["/settings/data", "Data & storage", ["Data and Storage", "Agent transcripts"]],
   ])("%s shows only its own sections", async (path, label, headings) => {
     fakeCore();
     const { wrapper } = await mountSettings(path);

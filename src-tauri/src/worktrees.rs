@@ -18,7 +18,7 @@ use crate::drafts::{self, DraftInput};
 use crate::evict::{self, evict};
 use crate::moves::MovesCache;
 use crate::reanchor;
-use crate::transcripts::Transcripts;
+use crate::transcripts::{self, Transcripts};
 use crate::worktree::{self, OpenedPr};
 
 /// Read while a PR's worktree is being opened, its files listed, diffed or
@@ -202,12 +202,13 @@ impl Worktrees {
             .into_iter()
             .filter(|pull| is_done(pull) && is_idle(pull))
             .collect();
-        closed::remove(&self.store, &self.git, &self.root, &done).await;
+        let removed = closed::remove(&self.store, &self.git, &self.root, &done).await;
+        self.delete_transcripts(&removed).await;
     }
 
     /// Removes a PR's worktree because the user asked, as eviction does: its
     /// pins, pending comments, Viewed ticks and Explain answers stay for when
-    /// it is opened again. Waits for any open, listing or eviction to finish.
+    /// it is opened again. Its transcripts go. Waits for any open, listing or eviction to finish.
     /// Refused while an agent is in it; one already gone is fine.
     pub async fn remove(
         &self,
@@ -231,7 +232,17 @@ impl Worktrees {
         let worktree = &pull.worktree;
         self.refuse_if_agent_running(worktree.repo_id, number, "removing its worktree")?;
         let root = WorktreesRoot::new(&self.root);
-        evict::remove(&self.store, &self.git, &root, worktree).await
+        evict::remove(&self.store, &self.git, &root, worktree).await?;
+        self.delete_transcripts(&[(worktree.repo_id, number)]).await;
+        Ok(())
+    }
+
+    /// Deletes the transcripts of PRs whose worktrees were just removed. The
+    /// caller still holds the `InUse` write lock, so no agent is starting.
+    async fn delete_transcripts(&self, removed: &[(RepoId, u64)]) {
+        for (repo, number) in removed {
+            transcripts::delete_with_worktree(&self.transcripts, *repo, *number).await;
+        }
     }
 
     /// The bytes a PR's worktree takes up. Takes no lock, as walking a big
@@ -347,8 +358,9 @@ impl Worktrees {
         };
         let busy = self.busy_now();
         let is_busy = |repo, number| busy.contains_key(&(repo, number));
-        if let Err(err) = evict(&self.store, &self.git, &self.root, is_busy).await {
-            eprintln!("Could not enforce the worktree disk cap: {}", err.message);
+        match evict(&self.store, &self.git, &self.root, is_busy).await {
+            Ok(removed) => self.delete_transcripts(&removed).await,
+            Err(err) => eprintln!("Could not enforce the worktree disk cap: {}", err.message),
         }
     }
 }
@@ -387,7 +399,7 @@ impl Drop for Held {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::transcripts::Known;
+    use crate::transcripts::{Known, RunState};
     use docent_git::WorktreesRoot;
     use docent_store::NewRepo;
     use std::path::Path;
@@ -981,6 +993,125 @@ mod tests {
 
         assert_eq!(err.kind, "agent_running");
         assert!(f.folder(1).exists());
+    }
+
+    /// Records a finished agent run on a PR.
+    fn run_agent(f: &Fixture, number: u64) {
+        let transcripts = &f.worktrees.transcripts;
+        let run = transcripts.start(f.repo, number, "Explain a.rs", "Mock", "Why?");
+        run.unwrap().end(RunState::Finished, None);
+    }
+
+    /// How many agent runs on a PR have a transcript.
+    fn transcripts(f: &Fixture, number: u64) -> usize {
+        let runs = f.worktrees.transcripts.list(f.repo, number);
+        runs.unwrap().len()
+    }
+
+    #[tokio::test]
+    async fn removing_a_worktree_deletes_its_transcripts_but_keeps_explain_answers() {
+        use docent_store::{AnswerScope, ExplainAnswer, LineChange, NewAgentProfile};
+        let f = Fixture::new().await;
+        f.open(1).await.expect("opens");
+        f.open(2).await.expect("opens");
+        let store = &f.worktrees.store;
+        let agent = NewAgentProfile {
+            name: "Mock".into(),
+            command: "mock".into(),
+            args: vec![],
+            env: vec![],
+        };
+        let scope = AnswerScope {
+            repo: f.repo,
+            number: 1,
+            base_sha: "b1",
+            head_sha: "h1",
+            profile: store.create_agent_profile(&agent).await.unwrap(),
+            prompt: "Explain it.",
+        };
+        let answer = ExplainAnswer {
+            path: "a.rs".into(),
+            hunk: LineChange {
+                old_start: 1,
+                old_lines: 1,
+                new_start: 1,
+                new_lines: 1,
+            },
+            line: None,
+            question: String::new(),
+            answer: "It adds.".into(),
+        };
+        store.keep_answer(&scope, &agent, &answer).await.unwrap();
+        run_agent(&f, 1);
+        run_agent(&f, 2);
+
+        remove(&f, 1).await.expect("removes");
+
+        assert_eq!((transcripts(&f, 1), transcripts(&f, 2)), (0, 1));
+        assert_eq!(store.answers(&scope).await.unwrap(), [answer]);
+    }
+
+    /// The denial: a worktree that stays keeps its transcripts.
+    #[tokio::test]
+    async fn a_refused_removal_deletes_no_transcript() {
+        let f = Fixture::new().await;
+        f.open(1).await.expect("opens");
+        run_agent(&f, 1);
+        let held = hold(&f, 1).await.expect("holds");
+
+        remove(&f, 1).await.expect_err("an agent is in it");
+
+        drop(held);
+        assert_eq!(transcripts(&f, 1), 1);
+        let mine = f.marker("mine");
+        std::fs::rename(f.folder(1), &mine).expect("move away");
+        std::os::unix::fs::symlink(&mine, f.folder(1)).expect("symlink");
+
+        remove(&f, 1).await.expect_err("it is a link");
+
+        assert_eq!(transcripts(&f, 1), 1);
+    }
+
+    #[tokio::test]
+    async fn evicting_a_worktree_deletes_its_transcripts() {
+        let f = Fixture::new().await;
+        for number in [1, 2] {
+            f.open(number).await.expect("opens");
+            run_agent(&f, number);
+        }
+        f.cap(0).await;
+
+        f.worktrees.evict_if_idle().await;
+
+        assert_eq!((transcripts(&f, 1), transcripts(&f, 2)), (0, 1));
+    }
+
+    #[tokio::test]
+    async fn a_closed_prs_transcripts_go_with_its_worktree() {
+        let f = Fixture::new().await;
+        for number in [1, 2] {
+            f.open(number).await.expect("opens");
+            run_agent(&f, number);
+        }
+
+        f.worktrees.remove_done(&pr_1_closed()).await;
+
+        assert_eq!((transcripts(&f, 1), transcripts(&f, 2)), (0, 1));
+    }
+
+    /// The worktree is gone either way, and expiry or Clear all tries again.
+    #[tokio::test]
+    async fn a_transcript_that_cannot_be_deleted_does_not_fail_the_removal() {
+        let f = Fixture::new().await;
+        f.open(1).await.expect("opens");
+        let folder = f.marker("transcripts").join(f.repo.to_string());
+        std::fs::create_dir_all(&folder).expect("folder");
+        std::os::unix::fs::symlink(f.marker("clone"), folder.join("pr-1")).expect("symlink");
+
+        remove(&f, 1).await.expect("removes");
+
+        assert!(!f.folder(1).exists());
+        assert!(f.marker("clone").join(".git").exists());
     }
 
     async fn disk_use(f: &Fixture, number: u64) -> Result<u64, CommandError> {

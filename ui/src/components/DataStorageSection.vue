@@ -75,7 +75,7 @@ onMounted(async () => {
         </p>
         <p data-testid="removes">
           Deleting the folder removes Docent's database (watched repos, the host names and logins of your accounts,
-          worktree records and settings) and its PR worktrees.
+          worktree records and settings), its PR worktrees and its agent transcripts.
         </p>
         <p>It leaves behind:</p>
         <ul

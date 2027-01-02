@@ -21,6 +21,7 @@ docent-agents = { path = "../crates/docent-agents" }
 docent-forge = { path = "../crates/docent-forge" }
 docent-git = { path = "../crates/docent-git" }
 docent-store = { path = "../crates/docent-store" }
+rustix = { version = "1", features = ["fs"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = [] }

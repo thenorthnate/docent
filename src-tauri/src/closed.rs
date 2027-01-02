@@ -4,7 +4,7 @@ use std::path::Path;
 
 use docent_forge::{Forge, PullRef};
 use docent_git::{Git, WorktreesRoot};
-use docent_store::{RecordedPull, Store};
+use docent_store::{RecordedPull, RepoId, Store};
 
 use crate::command_error::CommandError;
 
@@ -58,16 +58,26 @@ fn pull_ref(pull: &RecordedPull) -> PullRef {
 
 /// Removes the worktree and `refs/docent/*` pins of each of `done`, then
 /// its record. One that can't be removed is logged and left for next time.
-pub async fn remove(store: &Store, git: &Git, worktrees: &Path, done: &[RecordedPull]) {
+/// Returns the repo and number of each PR whose worktree went.
+pub async fn remove(
+    store: &Store,
+    git: &Git,
+    worktrees: &Path,
+    done: &[RecordedPull],
+) -> Vec<(RepoId, u64)> {
     let root = WorktreesRoot::new(worktrees);
+    let mut removed = Vec::new();
     for pull in done {
-        if let Err(err) = remove_one(store, git, &root, pull).await {
-            eprintln!(
-                "Removing the worktree of closed PR {} of repo {}: {}",
-                pull.worktree.number, pull.worktree.repo_id, err.message
-            );
+        let (repo, number) = (pull.worktree.repo_id, pull.worktree.number);
+        match remove_one(store, git, &root, pull).await {
+            Ok(()) => removed.push((repo, number)),
+            Err(err) => eprintln!(
+                "Removing the worktree of closed PR {number} of repo {repo}: {}",
+                err.message
+            ),
         }
     }
+    removed
 }
 
 async fn remove_one(
@@ -90,7 +100,7 @@ async fn remove_one(
 mod tests {
     use super::*;
     use docent_forge::{ConnectError, FakeForge, HostFailure, PullState, PullStates};
-    use docent_store::{NewRepo, RepoId};
+    use docent_store::NewRepo;
     use std::path::PathBuf;
     use std::process::Command;
 

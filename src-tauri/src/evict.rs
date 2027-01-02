@@ -10,13 +10,13 @@ use crate::command_error::CommandError;
 /// Removes the least recently opened worktrees until the rest fit the cap.
 /// The most recently opened one always stays, as does one with an agent in
 /// it (`is_busy`). One that can't be measured or removed is logged and left
-/// for next time.
+/// for next time. Returns the repo and number of each PR whose worktree went.
 pub async fn evict(
     store: &Store,
     git: &Git,
     worktrees: &Path,
     is_busy: impl Fn(RepoId, u64) -> bool,
-) -> Result<(), CommandError> {
+) -> Result<Vec<(RepoId, u64)>, CommandError> {
     let cap = store.worktree_cap().await?;
     let root = WorktreesRoot::new(worktrees);
     let mut measured = Vec::new();
@@ -26,8 +26,9 @@ pub async fn evict(
     }
     let mut total: u64 = measured.iter().map(|(_, used)| used).sum();
     let Some((_newest, older)) = measured.split_last() else {
-        return Ok(());
+        return Ok(Vec::new());
     };
+    let mut removed = Vec::new();
     for (worktree, used) in older {
         if total <= cap {
             break;
@@ -35,14 +36,15 @@ pub async fn evict(
         if is_busy(worktree.repo_id, worktree.number) {
             continue;
         }
-        if let Err(err) = remove(store, git, &root, worktree).await {
-            log(worktree, &err);
+        match remove(store, git, &root, worktree).await {
+            Ok(()) => removed.push((worktree.repo_id, worktree.number)),
+            Err(err) => log(worktree, &err),
         }
         // Also when it failed: evicting the others can't make up for one that
         // is stuck, and would cost them their place every time.
         total -= used;
     }
-    Ok(())
+    Ok(removed)
 }
 
 /// The bytes `worktree` takes up, or zero if it can't be measured.
