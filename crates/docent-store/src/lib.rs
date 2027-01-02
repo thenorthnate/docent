@@ -11,6 +11,7 @@ mod assignments;
 mod drafts;
 mod profiles;
 mod reanchor;
+mod retention;
 mod summaries;
 mod trust;
 
@@ -144,6 +145,12 @@ pub enum StoreError {
     ProfileNameTaken(String),
     #[error("A comment can't go on {0}.")]
     InvalidAnchor(String),
+    #[error(
+        "Transcripts can be kept for {} to {} days.",
+        retention::TRANSCRIPT_DAYS.start(),
+        retention::TRANSCRIPT_DAYS.end()
+    )]
+    InvalidTranscriptDays,
     #[error("Docent's database failed: {0}")]
     Database(String),
 }
@@ -160,6 +167,7 @@ impl StoreError {
             Self::ProfileNotFound(_) => "profile_not_found",
             Self::ProfileNameTaken(_) => "profile_name_taken",
             Self::InvalidAnchor(_) => "invalid_anchor",
+            Self::InvalidTranscriptDays => "invalid_transcript_days",
             Self::Database(_) => "database",
         }
     }
