@@ -83,8 +83,44 @@ pub enum MalformedReply {
 }
 
 /// Reads the findings from a whole reply.
-pub fn parse_findings(_reply: &str) -> Result<Findings, MalformedReply> {
-    todo!()
+pub fn parse_findings(reply: &str) -> Result<Findings, MalformedReply> {
+    #[derive(serde::Deserialize)]
+    struct Block {
+        findings: Vec<Finding>,
+    }
+    let json = last_block(reply).ok_or(MalformedReply::NoJson)?.trim();
+    // Serde would take a list of a struct's fields for the struct.
+    if !json.starts_with('{') {
+        let why = "it isn't an object".to_string();
+        return Err(MalformedReply::Invalid(why));
+    }
+    let Block { mut findings } =
+        serde_json::from_str(json).map_err(|err| MalformedReply::Invalid(err.to_string()))?;
+    let dropped = findings.len().saturating_sub(MAX_FINDINGS);
+    findings.truncate(MAX_FINDINGS);
+    Ok(Findings { findings, dropped })
+}
+
+/// What is in the JSON block that `reply` ends with, or all of a reply that
+/// is JSON and nothing else.
+fn last_block(reply: &str) -> Option<&str> {
+    let reply = reply.trim();
+    if reply.starts_with('{') {
+        return Some(reply);
+    }
+    let (before, close) = reply.rsplit_once('\n')?;
+    if close.trim() != "```" {
+        return None;
+    }
+    let mut start = before.len();
+    for line in before.rsplit('\n') {
+        let inside = start;
+        start = start.saturating_sub(line.len() + 1);
+        if line.trim().eq_ignore_ascii_case("```json") {
+            return before.get(inside..);
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -222,6 +258,7 @@ mod tests {
             "```json\n{\"findings\": [\n```".to_string(),
             "```json\n{}\n```".to_string(),
             "```json\n[]\n```".to_string(),
+            "```json\n[[]]\n```".to_string(),
             "```json\n{\"findings\": null}\n```".to_string(),
             "```json\n```".to_string(),
             "{\"findings\": [".to_string(),
