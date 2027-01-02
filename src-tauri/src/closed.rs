@@ -26,7 +26,7 @@ pub async fn done_pulls(
 /// Those of `pulls` that the forge says are closed or merged. A PR the
 /// forge didn't answer for, on a host that failed or otherwise, isn't one,
 /// and with no PRs the forge isn't asked.
-pub async fn done_refs(forge: &impl Forge, pulls: &[PullRef]) -> Vec<PullRef> {
+async fn done_refs(forge: &impl Forge, pulls: &[PullRef]) -> Vec<PullRef> {
     if pulls.is_empty() {
         return Vec::new();
     }

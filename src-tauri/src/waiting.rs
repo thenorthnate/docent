@@ -74,7 +74,8 @@ pub async fn review_lifecycle(
     Ok(found.pulls)
 }
 
-/// Moves `pr` to Waiting on author by hand, at its head commit `head`.
+/// Moves `pr` to Waiting on author by hand, at its head commit `head`. Only a
+/// PR in Open reviews can be moved, as only there can the move be undone.
 pub async fn wait_on_author(store: &Store, pr: &PullRef, head: &str) -> Result<(), CommandError> {
     let repo = store
         .watched_repo_named(&pr.host, &pr.owner, &pr.repo)
@@ -85,12 +86,24 @@ pub async fn wait_on_author(store: &Store, pr: &PullRef, head: &str) -> Result<(
             message: format!("{head:?} isn't a commit ID, so the PR can't be moved."),
         });
     }
+    let is_open = store.open_reviews().await?.iter().any(|open| {
+        open.number == pr.number
+            && open.host.eq_ignore_ascii_case(&repo.host)
+            && open.owner.eq_ignore_ascii_case(&repo.owner)
+            && open.repo.eq_ignore_ascii_case(&repo.name)
+    });
+    if !is_open {
+        return Err(CommandError {
+            kind: "not_open",
+            message: "Open the pull request before moving it to Waiting on author.".to_string(),
+        });
+    }
     store.move_to_waiting(repo.id, pr.number, head).await?;
     Ok(())
 }
 
-/// **Back to inbox**: drops the manual move of `pr`.
-pub async fn back_to_inbox(store: &Store, pr: &PullRef) -> Result<(), CommandError> {
+/// Drops the manual move of `pr`.
+pub async fn undo_wait_on_author(store: &Store, pr: &PullRef) -> Result<(), CommandError> {
     let repo = store
         .watched_repo_named(&pr.host, &pr.owner, &pr.repo)
         .await?;
@@ -98,28 +111,10 @@ pub async fn back_to_inbox(store: &Store, pr: &PullRef) -> Result<(), CommandErr
     Ok(())
 }
 
-/// Drops the manual moves of PRs the forge says are closed or merged. A PR
-/// on a host that failed, or that the forge didn't answer for, is kept.
-pub async fn prune(forge: &impl Forge, store: &Store) -> Result<(), CommandError> {
-    let waiting = store.waiting_moves().await?;
-    let refs: Vec<docent_forge::PullRef> = waiting.iter().map(pull_ref).collect();
-    let done = crate::closed::done_refs(forge, &refs).await;
-    for (waiting, pull) in waiting.iter().zip(&refs) {
-        if done.contains(pull) {
-            store
-                .remove_waiting(waiting.repo_id, waiting.number)
-                .await?;
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use docent_forge::{
-        ConnectError, FakeForge, HostFailure, PullState, PullStates, ReviewLifecycles, ReviewStage,
-    };
+    use docent_forge::{ConnectError, FakeForge, HostFailure, ReviewLifecycles, ReviewStage};
     use docent_store::{NewRepo, RepoId};
 
     const HEAD: &str = "3b18e512dba79e4c8300dd08aeb37f8e728b8dad";
@@ -142,6 +137,7 @@ mod tests {
         }
     }
 
+    /// A store watching octocat/Hello-World, with its PR #7 in Open reviews.
     async fn watching_hello_world() -> Store {
         let store = Store::open_in_memory().await.unwrap();
         let account = store.upsert_account("github.com", "octocat").await.unwrap();
@@ -150,7 +146,8 @@ mod tests {
             name: "Hello-World".into(),
             default_branch: "main".into(),
         };
-        store.watch_repo(account, &repo).await.unwrap();
+        let repo = store.watch_repo(account, &repo).await.unwrap().id;
+        open(&store, repo, 7).await;
         store
     }
 
@@ -168,7 +165,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_move_reaches_the_forge_by_the_repos_own_name_and_back_to_inbox_undoes_it() {
+    async fn a_move_reaches_the_forge_by_the_repos_own_name_and_undo_drops_it() {
         let store = watching_hello_world().await;
 
         wait_on_author(&store, &pr("hello-world", 7), HEAD)
@@ -179,7 +176,7 @@ mod tests {
         assert_eq!(moves.len(), 1);
         assert_eq!(moves[0].pull, forge_ref(7));
         assert_eq!(moves[0].head_sha, HEAD);
-        back_to_inbox(&store, &pr("Hello-World", 7))
+        undo_wait_on_author(&store, &pr("Hello-World", 7))
             .await
             .expect("undoes");
         assert_eq!(moved_numbers(&store).await, Vec::<u64>::new());
@@ -191,7 +188,7 @@ mod tests {
         let spoon = pr("Spoon-Knife", 7);
 
         let moved = wait_on_author(&store, &spoon, HEAD).await;
-        let undone = back_to_inbox(&store, &spoon).await;
+        let undone = undo_wait_on_author(&store, &spoon).await;
 
         assert_eq!(moved.unwrap_err().kind, "not_watched");
         assert_eq!(undone.unwrap_err().kind, "not_watched");
@@ -214,64 +211,6 @@ mod tests {
         assert_eq!(moved_numbers(&store).await, Vec::<u64>::new());
     }
 
-    #[tokio::test]
-    async fn closed_and_merged_prs_lose_their_moves() {
-        let store = watching_hello_world().await;
-        for number in [1, 2, 3, 4] {
-            wait_on_author(&store, &pr("Hello-World", number), HEAD)
-                .await
-                .unwrap();
-        }
-        // #4 is one the forge didn't answer for.
-        let forge = FakeForge::with_states(PullStates {
-            states: vec![
-                (forge_ref(1), PullState::Closed),
-                (forge_ref(2), PullState::Merged),
-                (forge_ref(3), PullState::Open),
-            ],
-            failures: vec![],
-        });
-
-        prune(&forge, &store).await.expect("prunes");
-
-        assert_eq!(moved_numbers(&store).await, vec![3, 4]);
-    }
-
-    #[tokio::test]
-    async fn a_host_that_failed_loses_no_moves() {
-        let store = watching_hello_world().await;
-        wait_on_author(&store, &pr("Hello-World", 1), HEAD)
-            .await
-            .unwrap();
-        let forge = FakeForge::with_states(PullStates {
-            states: vec![(forge_ref(1), PullState::Closed)],
-            failures: vec![HostFailure {
-                host: "github.com".into(),
-                error: ConnectError::HttpStatus {
-                    host: "github.com".into(),
-                    status: 503,
-                },
-            }],
-        });
-
-        prune(&forge, &store).await.expect("prunes");
-
-        assert_eq!(moved_numbers(&store).await, vec![1]);
-    }
-
-    #[tokio::test]
-    async fn with_no_moves_the_forge_is_not_asked() {
-        let store = watching_hello_world().await;
-        let forge = FakeForge::default();
-
-        prune(&forge, &store).await.expect("prunes");
-
-        assert_eq!(
-            forge.states_asked(),
-            Vec::<Vec<docent_forge::PullRef>>::new()
-        );
-    }
-
     fn lifecycle(number: u64, stage: ReviewStage) -> PullLifecycle {
         PullLifecycle {
             pull: forge_ref(number),
@@ -284,8 +223,6 @@ mod tests {
     #[tokio::test]
     async fn the_forge_is_asked_about_open_reviews_in_watched_repos_with_their_moves() {
         let store = watching_hello_world().await;
-        let hello = store.watched_repos().await.unwrap()[0].id;
-        open(&store, hello, 7).await;
         let account = store.upsert_account("github.com", "octocat").await.unwrap();
         let spoon = NewRepo {
             owner: "octocat".into(),
@@ -324,12 +261,25 @@ mod tests {
     #[tokio::test]
     async fn with_no_open_reviews_the_forge_is_not_asked() {
         let store = watching_hello_world().await;
+        let repo = store.watched_repos().await.unwrap()[0].id;
+        store.forget_worktree(repo, 7).await.unwrap();
         let forge = FakeForge::default();
 
         let found = review_lifecycle(&forge, &store).await.expect("asks");
 
         assert_eq!(found, vec![]);
         assert!(forge.lifecycles_asked().is_empty());
+    }
+
+    /// Nothing could undo its move.
+    #[tokio::test]
+    async fn a_pr_that_is_not_in_open_reviews_is_refused() {
+        let store = watching_hello_world().await;
+
+        let moved = wait_on_author(&store, &pr("Hello-World", 8), HEAD).await;
+
+        assert_eq!(moved.unwrap_err().kind, "not_open");
+        assert_eq!(moved_numbers(&store).await, Vec::<u64>::new());
     }
 
     /// As the UI reads it.
