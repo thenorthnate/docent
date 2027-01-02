@@ -250,7 +250,7 @@ function reviewRoute(item: OpenReview) {
                     />
                     <span>
                       Remove worktree
-                      <span class="block text-xs text-muted-foreground">Your comments and Viewed ticks stay for when you open the PR again.</span>
+                      <span class="block text-xs text-muted-foreground">Its agent activity is deleted. Your comments and Viewed ticks stay for when you open the PR again.</span>
                     </span>
                   </DropdownMenuItem>
                 </DropdownMenuContent>

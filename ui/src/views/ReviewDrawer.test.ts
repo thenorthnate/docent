@@ -403,6 +403,7 @@ describe("Open reviews", () => {
       await button().trigger("click");
       await flushPromises();
       expect(removeItem()!.textContent).toContain("Remove worktree");
+      expect(removeItem()!.textContent).toContain("Its agent activity is deleted");
       expect(asked).toEqual([]);
 
       removeItem()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
