@@ -1,10 +1,12 @@
-//! Moving a PR to Waiting on author by hand, and back (PLAN §5.2). The
-//! record is local: it never reaches the forge.
+//! The review lifecycle of the PRs in Open reviews, and moving one to
+//! Waiting on author by hand, and back (PLAN §5.4). A move's record is local:
+//! it never reaches the forge.
 
-use docent_forge::{Forge, ManualMove};
+use docent_forge::{Forge, ManualMove, PullLifecycle};
 use docent_store::{Store, WaitingMove};
 
 use crate::command_error::CommandError;
+use crate::inbox::is_watched;
 use crate::viewed::PullRef;
 
 /// The PRs in watched repos moved to Waiting on author by hand, for the
@@ -35,6 +37,41 @@ fn pull_ref(waiting: &WaitingMove) -> docent_forge::PullRef {
 /// so it is checked before it is kept.
 fn is_commit_id(head: &str) -> bool {
     matches!(head.len(), 40 | 64) && head.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Where each PR in Open reviews stands. One in a repo that isn't watched is
+/// left out, as is one on a host that couldn't be asked, which is logged. With
+/// no PRs the forge isn't asked.
+pub async fn review_lifecycle(
+    forge: &impl Forge,
+    store: &Store,
+) -> Result<Vec<PullLifecycle>, CommandError> {
+    let watched = store.watched_repos().await?;
+    let pulls: Vec<docent_forge::PullRef> = store
+        .open_reviews()
+        .await?
+        .into_iter()
+        .filter(|open| is_watched(&watched, &open.host, &open.owner, &open.repo))
+        .map(|open| docent_forge::PullRef {
+            host: open.host,
+            owner: open.owner,
+            repo: open.repo,
+            number: open.number,
+        })
+        .collect();
+    if pulls.is_empty() {
+        return Ok(Vec::new());
+    }
+    let found = forge
+        .review_lifecycles(&pulls, &manual_moves(store).await?)
+        .await;
+    for failure in &found.failures {
+        eprintln!(
+            "Could not ask {} where its reviews stand: {}",
+            failure.host, failure.error
+        );
+    }
+    Ok(found.pulls)
 }
 
 /// Moves `pr` to Waiting on author by hand, at its head commit `head`.
@@ -80,8 +117,10 @@ pub async fn prune(forge: &impl Forge, store: &Store) -> Result<(), CommandError
 #[cfg(test)]
 mod tests {
     use super::*;
-    use docent_forge::{ConnectError, FakeForge, HostFailure, PullState, PullStates};
-    use docent_store::NewRepo;
+    use docent_forge::{
+        ConnectError, FakeForge, HostFailure, PullState, PullStates, ReviewLifecycles, ReviewStage,
+    };
+    use docent_store::{NewRepo, RepoId};
 
     const HEAD: &str = "3b18e512dba79e4c8300dd08aeb37f8e728b8dad";
 
@@ -113,6 +152,14 @@ mod tests {
         };
         store.watch_repo(account, &repo).await.unwrap();
         store
+    }
+
+    async fn open(store: &Store, repo: RepoId, number: u64) {
+        store
+            .record_worktree(repo, number, "/code/x", "origin")
+            .await
+            .unwrap();
+        store.touch_worktree(repo, number).await.unwrap();
     }
 
     async fn moved_numbers(store: &Store) -> Vec<u64> {
@@ -222,6 +269,78 @@ mod tests {
         assert_eq!(
             forge.states_asked(),
             Vec::<Vec<docent_forge::PullRef>>::new()
+        );
+    }
+
+    fn lifecycle(number: u64, stage: ReviewStage) -> PullLifecycle {
+        PullLifecycle {
+            pull: forge_ref(number),
+            stage,
+            yours: false,
+            head_sha: HEAD.into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_forge_is_asked_about_open_reviews_in_watched_repos_with_their_moves() {
+        let store = watching_hello_world().await;
+        let hello = store.watched_repos().await.unwrap()[0].id;
+        open(&store, hello, 7).await;
+        let account = store.upsert_account("github.com", "octocat").await.unwrap();
+        let spoon = NewRepo {
+            owner: "octocat".into(),
+            name: "Spoon-Knife".into(),
+            default_branch: "main".into(),
+        };
+        let unwatched = store.watch_repo(account, &spoon).await.unwrap().id;
+        open(&store, unwatched, 1).await;
+        store.unwatch_repo(unwatched).await.unwrap();
+        wait_on_author(&store, &pr("Hello-World", 7), HEAD)
+            .await
+            .unwrap();
+        let answer = vec![lifecycle(7, ReviewStage::Moved)];
+        let forge = FakeForge::with_lifecycles(ReviewLifecycles {
+            pulls: answer.clone(),
+            failures: vec![HostFailure {
+                host: "ghe.corp.test".into(),
+                error: ConnectError::HttpStatus {
+                    host: "ghe.corp.test".into(),
+                    status: 503,
+                },
+            }],
+        });
+
+        let found = review_lifecycle(&forge, &store).await.expect("asks");
+
+        assert_eq!(found, answer);
+        let asked = forge.lifecycles_asked();
+        let [(pulls, moves)] = asked.as_slice() else {
+            panic!("asked once, got {asked:?}");
+        };
+        assert_eq!(pulls, &[forge_ref(7)]);
+        assert_eq!(moves, &manual_moves(&store).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn with_no_open_reviews_the_forge_is_not_asked() {
+        let store = watching_hello_world().await;
+        let forge = FakeForge::default();
+
+        let found = review_lifecycle(&forge, &store).await.expect("asks");
+
+        assert_eq!(found, vec![]);
+        assert!(forge.lifecycles_asked().is_empty());
+    }
+
+    /// As the UI reads it.
+    #[test]
+    fn a_lifecycle_names_its_pr_beside_its_stage() {
+        assert_eq!(
+            serde_json::to_value(lifecycle(7, ReviewStage::Moved)).unwrap(),
+            serde_json::json!({
+                "host": "github.com", "owner": "octocat", "repo": "Hello-World", "number": 7,
+                "stage": "moved", "yours": false, "head_sha": HEAD,
+            })
         );
     }
 }

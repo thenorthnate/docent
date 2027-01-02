@@ -6,8 +6,8 @@ use std::sync::{Mutex, PoisonError};
 use crate::github::RepoName;
 use crate::{
     CommentPlace, DiffSide, Forge, ManualMove, NewReview, NewReviewComment, PullOrigin,
-    PullOverview, PullRef, PullStates, PullThreads, RepoError, ReviewThread, Section, SectionPulls,
-    ThreadComment, ThreadSubject,
+    PullOverview, PullRef, PullStates, PullThreads, RepoError, ReviewLifecycles, ReviewThread,
+    Section, SectionPulls, ThreadComment, ThreadSubject,
 };
 
 /// Answers [`Forge::search_sections`] with the same fixed value for every
@@ -17,7 +17,8 @@ use crate::{
 /// PR, [`Forge::pull_origin`] with a fixed origin for any PR,
 /// [`Forge::submit_review`] with success or a fixed error,
 /// [`Forge::post_comment`] with the thread `octocat` started or that error,
-/// [`Forge::reply_to_thread`] with the reply as `octocat` posted it, and
+/// [`Forge::reply_to_thread`] with the reply as `octocat` posted it,
+/// [`Forge::review_lifecycles`] with fixed lifecycles for any PRs, and
 /// records what was asked.
 #[derive(Debug, Default)]
 pub struct FakeForge {
@@ -30,6 +31,8 @@ pub struct FakeForge {
     origins_asked: Mutex<Vec<String>>,
     states: PullStates,
     states_asked: Mutex<Vec<Vec<PullRef>>>,
+    lifecycles: ReviewLifecycles,
+    lifecycles_asked: Mutex<Vec<(Vec<PullRef>, Vec<ManualMove>)>>,
     threads: Option<PullThreads>,
     threads_asked: Mutex<Vec<String>>,
     submit_error: Option<RepoError>,
@@ -77,6 +80,15 @@ impl FakeForge {
     pub fn with_states(states: PullStates) -> Self {
         Self {
             states,
+            ..Self::default()
+        }
+    }
+
+    /// A forge that answers every question about the review lifecycle with
+    /// `lifecycles`, whatever the PRs and moves.
+    pub fn with_lifecycles(lifecycles: ReviewLifecycles) -> Self {
+        Self {
+            lifecycles,
             ..Self::default()
         }
     }
@@ -144,6 +156,15 @@ impl FakeForge {
     /// The PRs each call to [`Forge::pull_states`] asked about, in order.
     pub fn states_asked(&self) -> Vec<Vec<PullRef>> {
         self.states_asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The PRs and moves each call to [`Forge::review_lifecycles`] was given,
+    /// in order.
+    pub fn lifecycles_asked(&self) -> Vec<(Vec<PullRef>, Vec<ManualMove>)> {
+        self.lifecycles_asked
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
@@ -341,5 +362,13 @@ impl Forge for FakeForge {
                 .collect(),
             failures: self.states.failures.clone(),
         }
+    }
+
+    async fn review_lifecycles(&self, pulls: &[PullRef], moved: &[ManualMove]) -> ReviewLifecycles {
+        self.lifecycles_asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((pulls.to_vec(), moved.to_vec()));
+        self.lifecycles.clone()
     }
 }
