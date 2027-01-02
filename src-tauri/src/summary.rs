@@ -3,16 +3,17 @@
 
 use docent_agents::{AgentBackend, CancellationToken, Lens, RunEnd, profiles};
 use docent_forge::Forge;
-use docent_git::ChangedFile;
 use docent_store::SummaryScope;
 
 use crate::agent_answer::{Answered, Turn, ask};
 use crate::agent_run::RunRequest;
-use crate::changed_files::{PullRange, pr_worktree};
+use crate::changed_files::PullRange;
 use crate::command_error::CommandError;
+use crate::prompt::Subject;
+use crate::pull_changes::{MAX_DIFF_BYTES, PullFile, files, merge_base, patch};
 use crate::pull_profile::pull_profile;
 use crate::review;
-use crate::summary_prompt::{MAX_DIFF_BYTES, Subject, SummaryFile, summary_prompt};
+use crate::summary_prompt::summary_prompt;
 use crate::trust;
 use crate::worktrees::Worktrees;
 
@@ -20,9 +21,6 @@ use crate::worktrees::Worktrees;
 /// generated files.
 const MAX_AUTO_LINES: u64 = 1500;
 const MAX_AUTO_FILES: usize = 50;
-
-/// A file with more changed lines than this has its diff left out.
-const MAX_FILE_LINES: u64 = 5000;
 
 /// Why a PR's summary doesn't start by itself.
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
@@ -112,16 +110,11 @@ async fn held_back(
     }
     let changed = files(worktrees, range).await?;
     let by_hand = changed.iter().filter(|file| !file.generated);
-    let (lines, files) = by_hand.fold((0, 0), |(lines, files), SummaryFile { file, .. }| {
-        (lines + changed_lines(file), files + 1)
+    let (lines, files) = by_hand.fold((0, 0), |(lines, files), file| {
+        (lines + file.changed_lines(), files + 1)
     });
     let too_large = lines > MAX_AUTO_LINES || files > MAX_AUTO_FILES;
     Ok(too_large.then_some(HeldBack::TooLarge { lines, files }))
-}
-
-/// Git doesn't count a binary file's.
-fn changed_lines(file: &ChangedFile) -> u64 {
-    file.lines.map_or(0, |lines| lines.added + lines.deleted)
 }
 
 /// Asks the PR's agent for a summary, and gives `on_text` the text a piece at
@@ -184,70 +177,24 @@ pub async fn summarize(
     }
 }
 
-/// The commit the PR's changes start from.
-async fn merge_base(worktrees: &Worktrees, range: &PullRange) -> Result<String, CommandError> {
-    let Worktrees {
-        store, git, root, ..
-    } = worktrees;
-    let read = async {
-        let (clone, dest) = pr_worktree(store, git, root, range).await?;
-        let (base, head) = (&range.base_sha, &range.head_sha);
-        let found = git.merge_base(&clone.path, &clone.remote, &dest, base, head);
-        Ok(found.await?)
-    };
-    worktrees.reading(read).await
-}
-
-/// The files the PR changes, each marked if it's generated.
-async fn files(worktrees: &Worktrees, range: &PullRange) -> Result<Vec<SummaryFile>, CommandError> {
-    let Worktrees {
-        store, git, root, ..
-    } = worktrees;
-    let read = async {
-        let (clone, dest) = pr_worktree(store, git, root, range).await?;
-        let (base, head) = (&range.base_sha, &range.head_sha);
-        let files = git
-            .changed_files(&clone.path, &clone.remote, &dest, base, head)
-            .await?;
-        let generated = git.generated(&clone.path, &dest, &files).await?;
-        let marked = files.into_iter().zip(generated);
-        Ok(marked
-            .map(|(file, generated)| SummaryFile { file, generated })
-            .collect())
-    };
-    worktrees.reading(read).await
-}
-
 /// The patches of `files` that go in the prompt, one after another, until
-/// there is more than fits or `cancel` says to stop. Lets go of the worktrees
-/// between files, so an Explain that is starting needn't wait for them all.
+/// there is more than fits or `cancel` says to stop.
 async fn diff(
     worktrees: &Worktrees,
     range: &PullRange,
     merge_base: &str,
-    files: &[SummaryFile],
+    files: &[PullFile],
     cancel: &CancellationToken,
 ) -> Result<String, CommandError> {
-    let Worktrees {
-        store,
-        git,
-        root,
-        in_use,
-        ..
-    } = worktrees;
     let mut diff = String::new();
-    for SummaryFile { file, generated } in files {
-        if *generated || file.lines.is_none() || changed_lines(file) > MAX_FILE_LINES {
+    for file in files {
+        if file.left_out().is_some() {
             continue;
         }
         if cancel.is_cancelled() || diff.len() > MAX_DIFF_BYTES {
             break;
         }
-        let _reading = in_use.read().await;
-        // Looked up each time, as it may have been removed since the last.
-        let (clone, dest) = pr_worktree(store, git, root, range).await?;
-        let patch = git.file_patch(&clone.path, &dest, merge_base, &range.head_sha, file);
-        diff.push_str(&patch.await?);
+        diff.push_str(&patch(worktrees, range, merge_base, &file.file).await?);
     }
     Ok(diff)
 }
@@ -462,7 +409,9 @@ mod tests {
         let pr = Pr::changing(&files, []).await;
         let range = pr.f.range("main", &pr.head);
         let merge_base = merge_base(&pr.worktrees, &range).await.unwrap();
-        let files = super::files(&pr.worktrees, &range).await.unwrap();
+        let files = crate::pull_changes::files(&pr.worktrees, &range)
+            .await
+            .unwrap();
         let cancel = CancellationToken::new();
 
         tokio::select! {

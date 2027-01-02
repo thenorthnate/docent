@@ -16,6 +16,7 @@ mod moves;
 #[cfg(all(test, unix))]
 mod pr_fixture;
 mod prompt;
+mod pull_changes;
 mod pull_profile;
 mod reanchor;
 mod remember;

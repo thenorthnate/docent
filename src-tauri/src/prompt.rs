@@ -4,6 +4,21 @@
 use std::hash::{BuildHasher, RandomState};
 
 use docent_agents::Lens;
+use docent_git::FileStatus;
+
+use crate::pull_changes::{MAX_DIFF_BYTES, PullFile};
+
+/// The most of the description, or of a list of files, that goes in.
+pub const MAX_PART_BYTES: usize = 32 * 1024;
+
+/// What a prompt says about a whole PR, all written by whoever opened it.
+pub struct Subject<'a> {
+    pub title: &'a str,
+    pub body: Option<&'a str>,
+    pub files: &'a [PullFile],
+    /// The files' patches, one after another.
+    pub diff: &'a str,
+}
 
 /// A prompt being written.
 pub struct Prompt {
@@ -51,6 +66,19 @@ impl Prompt {
         }
     }
 
+    /// Adds `subject`, each part of it marked as untrusted.
+    pub fn pull(&mut self, subject: &Subject) {
+        let mut part = |heading: &str, text: &str| self.part(heading, text, MAX_PART_BYTES);
+        part("The pull request's title:", subject.title);
+        part(
+            "Its description:",
+            subject.body.unwrap_or("(no description)"),
+        );
+        let files: Vec<_> = subject.files.iter().map(describe).collect();
+        part("The files it changes:", &files.join("\n"));
+        self.part("Its diff:", subject.diff, MAX_DIFF_BYTES);
+    }
+
     /// Adds Docent's or the user's own words. Nothing from the PR.
     pub fn say(&mut self, text: &str) {
         self.text.push_str(&format!("\n{text}\n"));
@@ -59,4 +87,26 @@ impl Prompt {
     pub fn finish(self) -> String {
         self.text
     }
+}
+
+/// `file` as a line of the list.
+fn describe(PullFile { file, generated }: &PullFile) -> String {
+    let status = match file.status {
+        FileStatus::Added => "added",
+        FileStatus::Modified => "modified",
+        FileStatus::Deleted => "deleted",
+        FileStatus::Renamed => "renamed",
+    };
+    let mut line = format!("{status} {}", file.path);
+    if let Some(old_path) = &file.old_path {
+        line.push_str(&format!(" (was {old_path})"));
+    }
+    line.push_str(&match file.lines {
+        Some(lines) => format!(" +{} -{}", lines.added, lines.deleted),
+        None => " (binary)".to_string(),
+    });
+    if *generated {
+        line.push_str(" (generated)");
+    }
+    line
 }
