@@ -72,11 +72,7 @@ impl Git {
         let worktree = self.checked_worktree(clone, dest).await?;
         let mut largest = 0;
         for sha in [old_blob, new_blob].into_iter().flatten() {
-            let size = self
-                .run_hardened(worktree, &["cat-file", "-s", sha], NETWORK_TIMEOUT)
-                .await?;
-            let size = size.trim().parse().map_err(|_| unexpected("cat-file -s"))?;
-            largest = largest.max(size);
+            largest = largest.max(self.size(worktree, sha).await?);
         }
         if largest > MAX_DIFF_BYTES {
             return Ok(FileDiff::TooLarge { bytes: largest });
@@ -85,15 +81,7 @@ impl Git {
             self.contents(worktree, old_blob).await?,
             self.contents(worktree, new_blob).await?,
         );
-        // Git's own rule when no attributes apply, so the file list's line
-        // counts agree: only a NUL early on makes a file binary. A file of
-        // other control bytes is text, and the viewer shows those bytes. A
-        // PR's `.gitattributes` can't apply here, so it can't hide a text
-        // file's changes.
-        if [&old, &new]
-            .iter()
-            .any(|bytes| bytes[..bytes.len().min(BINARY_SNIFF)].contains(&0))
-        {
+        if is_binary(&old) || is_binary(&new) {
             return Ok(FileDiff::Binary);
         }
         let hunks = match (old_blob, new_blob) {
@@ -119,6 +107,59 @@ impl Git {
             new: String::from_utf8_lossy(&new).into_owned(),
             hunks,
         })
+    }
+
+    /// How many lines the viewer shows for the file `path` at `commit`, or
+    /// `None` if it isn't one it can show: missing, binary or too large.
+    /// `path` may be anything, as an agent can make one up. It is only looked
+    /// for among `commit`'s files in `clone`, never on disk.
+    pub async fn line_count(
+        &self,
+        clone: &Path,
+        commit: &str,
+        path: &str,
+    ) -> Result<Option<u64>, GitError> {
+        if !is_full_sha(commit) {
+            return Err(GitError::InvalidSha(commit.to_string()));
+        }
+        // Git fails on a path that leads out of the repo, and tidies some
+        // others. Nor can a NUL be in an argument.
+        let odd = |part: &str| matches!(part, "" | "." | "..");
+        if path.contains('\0') || path.split('/').any(odd) {
+            return Ok(None);
+        }
+        let look = [
+            "--literal-pathspecs",
+            "ls-tree",
+            "-z",
+            "--full-tree",
+            "--end-of-options",
+            commit,
+            path,
+        ];
+        // `<mode> SP <type> SP <id> TAB <path> NUL`, or nothing.
+        let found = self
+            .run_hardened_bytes(clone, &look, NETWORK_TIMEOUT)
+            .await?;
+        let found = String::from_utf8_lossy(&found);
+        let entry = found.split(['\t', '\0']).next().unwrap_or_default();
+        let mut fields = entry.split(' ').skip(1);
+        let (Some("blob"), Some(blob)) = (fields.next(), fields.next()) else {
+            return Ok(None);
+        };
+        if self.size(clone, blob).await? > MAX_DIFF_BYTES {
+            return Ok(None);
+        }
+        let contents = self.contents(clone, Some(blob)).await?;
+        Ok((!is_binary(&contents)).then(|| lines(&contents)))
+    }
+
+    /// A blob's size in bytes.
+    async fn size(&self, repo: &Path, blob: &str) -> Result<u64, GitError> {
+        let size = self
+            .run_hardened(repo, &["cat-file", "-s", blob], NETWORK_TIMEOUT)
+            .await?;
+        size.trim().parse().map_err(|_| unexpected("cat-file -s"))
     }
 
     /// A blob's bytes, or none for a missing side. Reads, like the sizes, get
@@ -167,11 +208,24 @@ fn unexpected(command: &str) -> GitError {
     GitError::Failed(format!("unexpected {command} output"))
 }
 
+/// Git's own rule when no attributes apply, so the file list's line counts
+/// agree: only a NUL early on makes a file binary. A file of other control
+/// bytes is text, and the viewer shows those bytes. A PR's `.gitattributes`
+/// can't apply here, so it can't hide a text file's changes.
+fn is_binary(contents: &[u8]) -> bool {
+    contents[..contents.len().min(BINARY_SNIFF)].contains(&0)
+}
+
+/// How many lines `contents` has, the last with or without a line break.
+fn lines(contents: &[u8]) -> u64 {
+    let breaks = contents.iter().filter(|byte| **byte == b'\n').count() as u64;
+    breaks + u64::from(contents.last().is_some_and(|byte| *byte != b'\n'))
+}
+
 /// The one hunk of a file that exists on one side only, as git gives it:
 /// none when the file is empty.
 fn whole(contents: &[u8], hunk: impl Fn(u64) -> Hunk) -> Vec<Hunk> {
-    let breaks = contents.iter().filter(|byte| **byte == b'\n').count() as u64;
-    let lines = breaks + u64::from(contents.last().is_some_and(|byte| *byte != b'\n'));
+    let lines = lines(contents);
     if lines == 0 {
         Vec::new()
     } else {

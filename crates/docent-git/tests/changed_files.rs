@@ -997,3 +997,71 @@ async fn a_patch_runs_no_configured_diff_command() {
     assert!(patch.contains("-a\n+b\n"), "{patch}");
     assert!(!marker.exists());
 }
+
+/// How many lines `path` has at `commit`, asked in the clone.
+async fn line_count(f: &Fixture, commit: &str, path: &str) -> Option<u64> {
+    let counted = git().line_count(&f.clone, commit, path).await;
+    counted.unwrap_or_else(|err| panic!("{path:?}: {err}"))
+}
+
+#[tokio::test]
+async fn a_files_lines_are_counted_at_the_commit_asked_about() {
+    let f = Fixture::new(&[("src/a.txt", b"1\n2\n3\n"), ("old.txt", b"1\n")]);
+    let base = sh_git(&f.work, &["rev-parse", "HEAD"]);
+    f.write("src/a.txt", b"1\n2\n3\n4\nno newline");
+    f.write("empty.txt", b"");
+    f.write("-r", b"1\n2\n");
+    f.write("*.txt", b"1\n2\n3\n4\n5\n6\n7\n");
+    std::fs::remove_file(f.work.join("old.txt")).unwrap();
+    let head = f.open_pr().await;
+
+    assert_eq!(line_count(&f, &base, "src/a.txt").await, Some(3));
+    assert_eq!(line_count(&f, &head, "src/a.txt").await, Some(5));
+    assert_eq!(line_count(&f, &base, "old.txt").await, Some(1));
+    assert_eq!(line_count(&f, &head, "old.txt").await, None);
+    assert_eq!(line_count(&f, &head, "empty.txt").await, Some(0));
+    // Neither an option nor a pattern.
+    assert_eq!(line_count(&f, &head, "-r").await, Some(2));
+    assert_eq!(line_count(&f, &head, "*.txt").await, Some(7));
+}
+
+/// The denial: a path an agent made up finds nothing outside the repo, or
+/// that isn't a file of text in it.
+#[tokio::test]
+async fn a_path_that_is_not_a_text_file_in_the_repo_has_no_lines() {
+    let f = Fixture::new(&[("src/a.txt", b"1\n"), ("z.bin", b"\0\n\n")]);
+    f.write("b.txt", b"1\n");
+    let outside = f.root.path().join("secret.txt");
+    std::fs::write(&outside, "1\n2\n3\n").unwrap();
+    std::os::unix::fs::symlink(&outside, f.work.join("link.txt")).unwrap();
+    let head = f.open_pr().await;
+    std::fs::write(f.clone.join("untracked.txt"), "1\n").unwrap();
+
+    for path in [
+        "",
+        "/",
+        ".",
+        "..",
+        "src",
+        "src/",
+        "./src/a.txt",
+        "src/../src/a.txt",
+        "src//a.txt",
+        "../secret.txt",
+        outside.to_str().unwrap(),
+        "/etc/passwd",
+        ".git/config",
+        "untracked.txt",
+        "z.bin",
+        ":(top)src/a.txt",
+        ":/src/a.txt",
+        "a\0b",
+        "missing.txt",
+    ] {
+        assert_eq!(line_count(&f, &head, path).await, None, "{path:?}");
+    }
+    // A link is its target's name, as the diff shows it, and isn't followed.
+    assert_eq!(line_count(&f, &head, "link.txt").await, Some(1));
+    let bad = git().line_count(&f.clone, "HEAD", "src/a.txt").await;
+    assert_eq!(bad, Err(GitError::InvalidSha("HEAD".into())));
+}
