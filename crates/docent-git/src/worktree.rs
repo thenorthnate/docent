@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::changed_files::is_full_sha;
 use crate::runner::{NETWORK_TIMEOUT, NO_REPO_COMMANDS, TIMEOUT};
 use crate::worktrees_root::{PrWorktreePath, resolve};
 use crate::{Git, GitError};
@@ -28,9 +29,22 @@ impl Git {
         remote: &str,
         dest: &PrWorktreePath,
     ) -> Result<PrWorktree, GitError> {
+        let sha = self.fetch_pr_head(clone, remote, dest).await?;
+        self.check_out_pr(clone, dest, &sha).await
+    }
+
+    /// Fetches the head of `dest`'s PR from `remote` of `clone`, and returns
+    /// it. Leaves the PR's worktree, if it has one, at the commit it is at.
+    pub async fn fetch_pr_head(
+        &self,
+        clone: &Path,
+        remote: &str,
+        dest: &PrWorktreePath,
+    ) -> Result<String, GitError> {
         dest.check_inside()?;
+        // A checkout there would fail, so don't fetch for one.
+        utf8(dest.path())?;
         let number = dest.number();
-        let dest_str = utf8(dest.path())?;
         let head_ref = format!("{}head", pull_refs(remote, number));
         let refspec = format!("+refs/pull/{number}/head:{head_ref}");
         self.fetch_into(clone, remote, &refspec).await?;
@@ -48,15 +62,46 @@ impl Git {
         let pin = format!("{}{sha}", pull_refs(remote, number));
         self.run_hardened(clone, &["update-ref", &pin, &sha], TIMEOUT)
             .await?;
+        Ok(sha)
+    }
 
+    /// The commit the worktree at `dest` is at, or `None` if `clone` has no
+    /// worktree there.
+    pub async fn worktree_head(
+        &self,
+        clone: &Path,
+        dest: &PrWorktreePath,
+    ) -> Result<Option<String>, GitError> {
+        let worktree = match self.checked_worktree(clone, dest).await {
+            Ok(worktree) => worktree,
+            Err(GitError::WorktreeMissing(_)) => return Ok(None),
+            Err(err) => return Err(err),
+        };
+        let head = ["rev-parse", "--verify", "HEAD^{commit}"];
+        let head = self.run_hardened(worktree, &head, TIMEOUT).await?;
+        Ok(Some(head.trim().to_string()))
+    }
+
+    /// Checks out `sha`, as [`Git::fetch_pr_head`] returned it, in detached
+    /// HEAD at `dest`.
+    pub async fn check_out_pr(
+        &self,
+        clone: &Path,
+        dest: &PrWorktreePath,
+        sha: &str,
+    ) -> Result<PrWorktree, GitError> {
+        if !is_full_sha(sha) {
+            return Err(GitError::InvalidSha(sha.to_string()));
+        }
         // Again, since the fetch can take minutes.
         dest.check_inside()?;
+        let dest_str = utf8(dest.path())?;
         if self.is_worktree_of(clone, dest.path()).await? {
             // The worktree is Docent's and read-only, so `--force` throws away
             // anything written there rather than refusing to move.
             self.run_hardened(
                 dest.path(),
-                &["checkout", "--quiet", "--detach", "--force", &sha],
+                &["checkout", "--quiet", "--detach", "--force", sha],
                 TIMEOUT,
             )
             .await?;
@@ -69,7 +114,7 @@ impl Git {
             self.run_hardened(
                 clone,
                 &[
-                    "worktree", "add", "--quiet", "--force", "--detach", dest_str, &sha,
+                    "worktree", "add", "--quiet", "--force", "--detach", dest_str, sha,
                 ],
                 TIMEOUT,
             )
@@ -77,7 +122,7 @@ impl Git {
         }
         Ok(PrWorktree {
             path: dest.path().to_path_buf(),
-            head_sha: sha,
+            head_sha: sha.to_string(),
         })
     }
 
