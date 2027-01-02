@@ -492,3 +492,13 @@ Decided after using the app. The review lifecycle is easier to follow in Review,
 | Manual "Waiting on author" | On the review page's header, with **Undo**. Moves on PRs never opened in Docent are dropped, since nothing could undo them |
 | Review requests in unwatched repos | No longer mentioned (#45, closed) |
 | Auto-running lenses on a pinned PR | Goes with Pinned (#44, closed): lenses auto-run only on PRs that request your review, and on demand elsewhere. Look at this again when M3 is planned |
+
+### Added while building the activity drawer (#155)
+
+| Topic | Decision |
+|---|---|
+| Where transcripts are kept | A JSON-lines file per run, in a folder per PR, with no table or stored path: the path follows from the repo, PR and start time. Appending a line at a time is what makes a crash leave a readable file |
+| A transcript that can't be created | The agent isn't started. A run no one could look at later would defeat the point |
+| How much is kept | 4 MiB of text and tool calls per run. Permission requests and the ending are always kept, so an agent can't push a refusal out. What tools returned isn't kept |
+| How it's shown | As plain text, not Markdown: the prompt and reply can both be hostile, and the raw text is what a transcript is for |
+| Live updates | The open drawer asks every second, instead of the core sending events. It needs nothing kept in step, and costs nothing while closed |

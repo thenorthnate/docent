@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::agent_answer::Turns;
 use crate::changed_files::PullRange;
+use crate::transcripts::{Known, Transcripts};
 use crate::viewed::PullRef;
 use crate::worktree;
 use crate::worktrees::{Busy, InUse, Worktrees};
@@ -201,6 +202,7 @@ impl Pr {
             store: f.store.clone(),
             git: f.git.clone(),
             root: f.data.path().to_path_buf(),
+            transcripts: Transcripts::new(f.data.path().join("transcripts"), Known::default()),
         };
         let forge = FakeForge::with_overview(overview(&f)).and_origin(same_repo());
         Self {

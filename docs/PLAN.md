@@ -230,6 +230,7 @@ Settings' drawer lists its sections as tabs, each with its own route: **Accounts
 - The viewer shows git's hunks exactly. CodeMirror's `makePresentable` pass can slide a hunk by a line, and its chunking merges changes one short or blank line apart, whatever `diffConfig.override` returns (2 of 133 files in M0). So Docent replaces `Chunk.build` for its own documents and builds the chunks from git's `-U0` hunks; only highlights inside a hunk are CodeMirror's. Upstreaming an option to skip those passes would retire the shim.
 - Each side of a file is named by its blob ID, not its path, so a name that isn't UTF-8 still finds its diff. Hunks come from `git diff` of the two blobs, with every setting that shapes them fixed on the command line; blobs have no path, so a PR's `.gitattributes` can't mark a text file binary or pick a diff command. Binary means a NUL in the first 8,000 bytes (git's own rule), and a side over 4 MiB shows a placeholder.
 - Findings on deleted lines in unified view: CodeMirror can't mark individual deleted lines there, because it owns their DOM (M0). M3 decides between markers in split view only and a marker on the nearest new-side line.
+- **Agent activity** (M2): a bar under the diff that opens a drawer with the PR's agent runs, newest first, and what happened in the chosen one (see 5.6).
 - Show/hide findings by lens and severity.
 - Your pending comments show in the diff under their last line, marked **Pending** (see 5.8). They have their own gutter marker, and the file tree counts them beside agent findings.
 - Findings appear only in the agent panel (plus gutter dots and tree counts), **grouped by lens**. Each group shows its steering count (`Style · 4 rules`), its finding count, and an on/off switch for this PR (a switched-off lens offers **Run anyway** and "apply to repo"). Groups start expanded and can be collapsed; a collapsed group shows how many findings it hides. Switching a lens off also hides its gutter dots.
@@ -340,7 +341,7 @@ ACP gives Docent no way to read an agent's settings; Inherit mode works by not o
 
 **Linters**: Docent detects and runs linters on changed files, in trusted repos only, using the same per-repo command list as verification (5.15). Without verification allowed, linters never install dependencies. A linter that can't run shows "skipped: dependencies missing", and Modernize continues without it.
 
-**Transparency and retention**: every transcript (prompts, tool calls, permission decisions) is viewable in an "Agent activity" drawer. Transcripts are kept for 30 days (configurable) or until their worktree is removed. Findings are kept. Settings has a **Clear all** button.
+**Transparency and retention**: every transcript (prompts, tool calls, permission decisions) is viewable in an "Agent activity" drawer. Every agent started on a PR has one, however it ends: a JSON-lines file, `transcripts/<repo id>/pr-<number>/<start time>.jsonl` in Docent's data folder, which only the user can read. It has no table, as its path follows from the repo and PR. Each line is written as it happens, so a crash loses at most the last one, and the run shows as interrupted. If the file can't be created, the agent isn't started. Text and tool calls are kept up to 4 MiB per run; permission requests and the ending always are, so an agent can't hide a refusal behind noise. What tools returned isn't kept. Docent never gives an agent its forge tokens, so it can't put them in a transcript. Nothing is redacted, though: a secret that is in the PR, or that Kiro reads outside the worktree and repeats, is kept as it was said. The PR and the agent wrote what a transcript says, so the drawer shows it as plain text, with refused requests marked. The open drawer asks for changes every second. Transcripts are kept for 30 days (configurable) or until their worktree is removed. Findings are kept. Settings has a **Clear all** button.
 
 ### 5.7 Worktree lifecycle (M1)
 
@@ -501,7 +502,7 @@ steering_candidates(id, repo_id, pr_id, source_comment_url, lens_key NULL, body_
 verify_settings(repo_id, allowed BOOL, auto_run BOOL)
 verify_commands(id, repo_id, command_prefix, detected BOOL)
 lens_runs(id, lens, lens_hash, profile_id, pr_id NULL, project_id NULL, repo_id, head_sha, base_sha, scope, status,
-          started_at, finished_at, transcript_path, transcript_expires_at)
+          started_at, finished_at, transcript_id)              -- transcript_id: the run's number in its PR's transcripts folder (5.6)
 explain_answers(id, repo_id, number, base_sha, head_sha, profile_id, prompt, path, old_start, old_lines, new_start, new_lines,
                 side NULL, line NULL, question, answer_md)      -- finished answers (5.5); line NULL = the whole hunk; prompt is the lens's
                                                                 -- own, whole; added only while the PR has a worktrees row

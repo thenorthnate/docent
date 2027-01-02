@@ -18,6 +18,7 @@ use crate::drafts::{self, DraftInput};
 use crate::evict::{self, evict};
 use crate::moves::MovesCache;
 use crate::reanchor;
+use crate::transcripts::Transcripts;
 use crate::worktree::{self, OpenedPr};
 
 /// Read while a PR's worktree is being opened, its files listed, diffed or
@@ -40,6 +41,8 @@ pub struct Worktrees {
     pub store: Store,
     pub git: Git,
     pub root: PathBuf,
+    /// Where each agent run in a worktree is recorded.
+    pub transcripts: Transcripts,
 }
 
 impl Worktrees {
@@ -363,6 +366,10 @@ impl Held {
     pub fn path(&self) -> &Path {
         &self.path
     }
+
+    pub fn repo(&self) -> RepoId {
+        self.key.0
+    }
 }
 
 impl Drop for Held {
@@ -380,6 +387,7 @@ impl Drop for Held {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::transcripts::Known;
     use docent_git::WorktreesRoot;
     use docent_store::NewRepo;
     use std::path::Path;
@@ -418,6 +426,7 @@ mod tests {
                 store,
                 git: Git::new(std::env::var_os("PATH").expect("tests run with a PATH")),
                 root: base.join("worktrees"),
+                transcripts: Transcripts::new(base.join("transcripts"), Known::default()),
             };
             let f = Self {
                 dir,

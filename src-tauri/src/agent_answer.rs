@@ -146,7 +146,7 @@ async fn stream(
                     answer.push_str(&text);
                     batch.push_str(&text);
                 }
-                Some(RunEvent::Permission { .. }) => {}
+                Some(RunEvent::Permission { .. } | RunEvent::Tool { .. }) => {}
                 None => break,
             },
             _ = send.tick(), if !batch.is_empty() => on_text(std::mem::take(&mut batch)),

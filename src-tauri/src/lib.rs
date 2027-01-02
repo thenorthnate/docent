@@ -24,6 +24,7 @@ mod shell_env;
 mod submit;
 mod summary;
 mod summary_prompt;
+mod transcripts;
 mod trust;
 mod viewed;
 mod waiting;
@@ -52,6 +53,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tokio::sync::OnceCell;
+use transcripts::Transcripts;
 use worktrees::{Busy, InUse, Worktrees};
 
 /// Process-wide state. Tokens live only in `accounts`, in memory.
@@ -72,6 +74,8 @@ struct AppState {
     moves: moves::MovesCache,
     explains: agent_answer::Turns,
     summaries: agent_answer::Turns,
+    /// The agent runs whose transcripts are being written, or were read.
+    known_runs: transcripts::Known,
     /// Stopped when the app quits.
     running_agents: RunningAgents,
 }
@@ -652,6 +656,32 @@ fn cancel_summary(pr: viewed::PullRef, state: State<'_, AppState>) {
     state.summaries.cancel(&pr);
 }
 
+/// The agent runs on a PR, newest first, for the activity drawer.
+#[tauri::command]
+async fn agent_activity(
+    pr: viewed::PullRef,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    store: State<'_, Store>,
+) -> Result<Vec<transcripts::Run>, CommandError> {
+    let transcripts = worktrees(&app, &state, &store).await?.transcripts;
+    transcripts::activity(&store, transcripts, &pr).await
+}
+
+/// What happened in agent run `run` on a PR, so far if it's still going. The
+/// UI names the PR and the run's number, never a path.
+#[tauri::command]
+async fn agent_transcript(
+    pr: viewed::PullRef,
+    run: u64,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    store: State<'_, Store>,
+) -> Result<Vec<transcripts::Entry>, CommandError> {
+    let transcripts = worktrees(&app, &state, &store).await?.transcripts;
+    transcripts::transcript(&store, transcripts, &pr, run).await
+}
+
 /// Whether opening a PR may start its summary.
 #[tauri::command]
 async fn auto_summary(store: State<'_, Store>) -> Result<bool, CommandError> {
@@ -688,6 +718,7 @@ async fn worktrees(
         store: store.clone(),
         git: state.git().await,
         root: data.join("worktrees"),
+        transcripts: Transcripts::new(data.join("transcripts"), state.known_runs.clone()),
     })
 }
 
@@ -892,7 +923,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            agent_activity,
             agent_profile_uses,
+            agent_transcript,
             app_version,
             auto_summary,
             back_to_inbox,

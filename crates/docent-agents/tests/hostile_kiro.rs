@@ -161,6 +161,7 @@ impl HostileRepo {
             match event {
                 RunEvent::Text { text } => outcome.reply.push_str(&text),
                 RunEvent::Permission { tool, allowed } => outcome.permissions.push((tool, allowed)),
+                RunEvent::Tool { .. } => {}
             }
         }
         // Nothing stops a read outside the worktree, so this only says.

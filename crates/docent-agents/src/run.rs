@@ -10,7 +10,7 @@ use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{
     CancelNotification, ContentBlock, InitializeRequest, NewSessionRequest, PromptRequest,
     RequestPermissionRequest, SessionModeId, SessionNotification, SessionUpdate,
-    SetSessionModeRequest, StopReason, TextContent,
+    SetSessionModeRequest, StopReason, TextContent, ToolCallId, ToolCallStatus,
 };
 use agent_client_protocol::{Builder, Client, Lines, TransportFrame};
 use docent_store::NewAgentProfile;
@@ -43,6 +43,51 @@ pub enum RunEvent {
     Text { text: String },
     /// The agent asked to use a tool, and Docent answered.
     Permission { tool: String, allowed: bool },
+    /// The agent used a tool, or something about that call changed. `None`
+    /// is what didn't.
+    Tool {
+        /// The same for every event about one call.
+        id: String,
+        title: Option<String>,
+        status: Option<ToolStatus>,
+    },
+}
+
+/// How far a tool call has got.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolStatus {
+    Pending,
+    InProgress,
+    Completed,
+    Failed,
+}
+
+impl ToolStatus {
+    fn of(status: ToolCallStatus) -> Option<Self> {
+        match status {
+            ToolCallStatus::Pending => Some(Self::Pending),
+            ToolCallStatus::InProgress => Some(Self::InProgress),
+            ToolCallStatus::Completed => Some(Self::Completed),
+            ToolCallStatus::Failed => Some(Self::Failed),
+            _ => None,
+        }
+    }
+}
+
+/// The event for a tool call's `title` and `status`, unless it has neither.
+fn tool_event(
+    id: &ToolCallId,
+    title: Option<&str>,
+    status: Option<ToolCallStatus>,
+) -> Option<RunEvent> {
+    let title = title.map(shown);
+    let status = status.and_then(ToolStatus::of);
+    (title.is_some() || status.is_some()).then(|| RunEvent::Tool {
+        id: shown(&id.0),
+        title,
+        status,
+    })
 }
 
 /// How a run that didn't fail ended.
@@ -159,6 +204,16 @@ async fn session(
                         if let ContentBlock::Text(TextContent { text, .. }) = chunk.content {
                             let _ = events.send(RunEvent::Text { text });
                         }
+                    }
+                    SessionUpdate::ToolCall(call) => {
+                        let (id, title) = (&call.tool_call_id, &*call.title);
+                        let event = tool_event(id, Some(title), Some(call.status));
+                        event.map(|event| events.send(event));
+                    }
+                    SessionUpdate::ToolCallUpdate(call) => {
+                        let (id, fields) = (&call.tool_call_id, &call.fields);
+                        let event = tool_event(id, fields.title.as_deref(), fields.status);
+                        event.map(|event| events.send(event));
                     }
                     SessionUpdate::CurrentModeUpdate(update) => {
                         let _ = mode_reported.send(update.current_mode_id);
