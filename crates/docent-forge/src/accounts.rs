@@ -244,6 +244,57 @@ impl Accounts {
         }
     }
 
+    /// Runs `fetch` once for each host in `pulls`, with the host, its API
+    /// base, token and login, and its PRs, within the request timeout. Gives
+    /// what the hosts answered, and the hosts that couldn't be asked.
+    async fn ask_by_host<'p, T, Fut>(
+        &self,
+        pulls: &'p [PullRef],
+        fetch: impl Fn(Host, String, Arc<Token>, String, Vec<&'p PullRef>) -> Fut,
+    ) -> (Vec<T>, Vec<HostFailure>)
+    where
+        Fut: Future<Output = Result<Vec<T>, ConnectError>>,
+    {
+        let mut by_host: BTreeMap<&str, Vec<&PullRef>> = BTreeMap::new();
+        for pull in pulls {
+            by_host.entry(&pull.host).or_default().push(pull);
+        }
+        let (mut found, mut failures) = (Vec::new(), Vec::new());
+        for (host_name, pulls) in by_host {
+            let unreachable = |reason: &str| ConnectError::Unreachable {
+                host: host_name.to_string(),
+                reason: reason.to_string(),
+            };
+            // Copied out, so no lock is held across the API call.
+            let account = Host::parse(host_name).and_then(|host| match self.lock().get(&host) {
+                Some(Connection::Connected(account)) => {
+                    let (login, token) = (account.login.clone(), Arc::clone(&account.token));
+                    Ok((host, login, token))
+                }
+                Some(Connection::Failed { error, .. }) => Err(error.clone()),
+                None => Err(unreachable("it isn't connected")),
+            });
+            let answer = match account {
+                Ok((host, login, token)) => {
+                    let api_base = (self.api_base)(&host);
+                    let fetch = fetch(host, api_base, token, login, pulls);
+                    tokio::time::timeout(self.request_timeout, fetch)
+                        .await
+                        .unwrap_or_else(|_| Err(unreachable("no answer in time")))
+                }
+                Err(err) => Err(err),
+            };
+            match answer {
+                Ok(answer) => found.extend(answer),
+                Err(error) => failures.push(HostFailure {
+                    host: host_name.to_string(),
+                    error,
+                }),
+            }
+        }
+        (found, failures)
+    }
+
     /// The account and token for `host`, if it is connected. The token is
     /// shared, so no lock is held across an API call.
     fn connected(&self, host: &Host) -> Result<(AccountSummary, Arc<Token>), RepoError> {
@@ -419,54 +470,18 @@ impl Forge for Accounts {
     }
 
     async fn pull_states(&self, pulls: &[PullRef]) -> PullStates {
-        let mut by_host: BTreeMap<String, Vec<&PullRef>> = BTreeMap::new();
-        for pull in pulls {
-            by_host.entry(pull.host.clone()).or_default().push(pull);
-        }
-        let mut found = PullStates::default();
-        for (host_name, pulls) in by_host {
-            let fail = |error: ConnectError| HostFailure {
-                host: host_name.clone(),
-                error,
-            };
-            let host = match Host::parse(&host_name) {
-                Ok(host) => host,
-                Err(err) => {
-                    found.failures.push(fail(err));
-                    continue;
-                }
-            };
-            let token = match self.lock().get(&host) {
-                Some(Connection::Connected(account)) => Arc::clone(&account.token),
-                Some(Connection::Failed { error, .. }) => {
-                    found.failures.push(fail(error.clone()));
-                    continue;
-                }
-                None => {
-                    found.failures.push(fail(ConnectError::Unreachable {
-                        host: host_name.clone(),
-                        reason: "it isn't connected".to_string(),
-                    }));
-                    continue;
-                }
-            };
-            let api_base = (self.api_base)(&host);
-            let fetch = github::pull_states(&host, &api_base, &token, &pulls);
-            match tokio::time::timeout(self.request_timeout, fetch).await {
-                Ok(Ok(states)) => found.states.extend(states),
-                Ok(Err(err)) => found.failures.push(fail(err)),
-                Err(_) => found.failures.push(fail(ConnectError::Unreachable {
-                    host: host_name.clone(),
-                    reason: "no answer in time".to_string(),
-                })),
-            }
-        }
+        let (states, failures) = self
+            .ask_by_host(pulls, |host, api_base, token, _, pulls| async move {
+                github::pull_states(&host, &api_base, &token, &pulls).await
+            })
+            .await;
         // Back in the order asked, across hosts.
         let order: std::collections::HashMap<&PullRef, usize> = pulls
             .iter()
             .enumerate()
             .map(|(i, pull)| (pull, i))
             .collect();
+        let mut found = PullStates { states, failures };
         found
             .states
             .sort_by_key(|(pull, _)| order.get(pull).copied());
