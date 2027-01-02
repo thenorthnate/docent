@@ -78,7 +78,7 @@ async function mountApp(core: ReturnType<typeof fakeCore>, at = path(1347)) {
       case "file_diff":
         return { kind: "text", old: "old\n", new: "new\n", hunks: [{ old_start: 1, old_lines: 1, new_start: 1, new_lines: 1 }] };
       case "review_threads":
-        return { threads: [], truncated: false };
+        return { head_sha: HEAD, threads: [], truncated: false };
       case "list_watched_repos":
         return [{ id: 1 }];
       case "list_sections":

@@ -17,10 +17,10 @@ import { type AnchoredBox, anchored, explainBoxes, explainWidgets } from "@/lib/
 import { messageOf } from "@/lib/ipc";
 import { jumpLine, landOnLine, landOnWidget, type MoveActions, movedBlocks, moveHeaders } from "@/lib/moveHeaders";
 import { drawnOld, landUnified, movedAway } from "@/lib/movedAway";
-import { hasLine, type Placed, placeOnSide, placeUnified, sideText, threadBlocks, threadWidgets } from "@/lib/threadWidgets";
+import { hasLine, type OnLine, type Placed, placeOnSide, placeUnified, sideText, threadBlocks, threadWidgets } from "@/lib/threadWidgets";
 import { widgetElement } from "@/lib/vueWidget";
-import { keepPlace, letPlaceGo, lineWrapping, wrapSplit, wrapUnified } from "@/lib/wrapLines";
-import type { ChangedFile, CommentSide, DiffSide, Draft, FileDiff, MovedBlock, MoveSide, ReviewThread } from "@/lib/review";
+import { clearSpacers, keepPlace, letPlaceGo, levelSplit, lineWrapping, wrapSplit, wrapUnified } from "@/lib/wrapLines";
+import type { ChangedFile, CommentSide, Draft, FileDiff, Hunk, MovedBlock, MoveSide, ReviewThread } from "@/lib/review";
 import { type DiffLayout, useDiffViewStore } from "@/stores/diffView";
 import { useExplainStore } from "@/stores/explain";
 import { type CommentTarget, useReviewStore } from "@/stores/review";
@@ -28,7 +28,7 @@ import { useShellStore } from "@/stores/shell";
 
 const review = useReviewStore();
 const explain = useExplainStore();
-const { range, currentFile, movesError, collapsedEnds, askedLines, commentedLines, jump, threads, threadsError, drafts, target } = storeToRefs(review);
+const { range, currentFile, movesError, collapsedEnds, askedLines, commentedLines, jump, threads, threadsHead, threadsMisplaced, threadsError, drafts, target } = storeToRefs(review);
 /** What the boxes under lines need to use the app's stores and router. */
 const { appContext } = getCurrentInstance()!;
 const shell = useShellStore();
@@ -46,19 +46,28 @@ const unchangedLineOptions: { collapse: boolean; label: string }[] = [
 ];
 
 const diff = shallowRef<FileDiff | null>(null);
+/** The shown diff's hunks with whitespace counted, set with it. The forge counts lines by these. */
+const exactHunks = shallowRef<readonly Hunk[]>([]);
 /** The shown file's threads: on the whole file, and under their lines. */
 const shownThreads = computed(() => (currentFile.value ? review.threadsIn(currentFile.value) : { onFile: [], inline: [] }));
 
-/** How many lines each side shows, none unless the diff is shown as text; `null` while that isn't known. */
-const shownLines = computed(() => {
+/** Whether each layout has a place for something, none unless the diff is shown as text; `null` while that isn't known. */
+const places = computed((): Record<DiffLayout, (item: OnLine) => boolean> | null => {
   const shown = diff.value;
-  if (shown?.kind === "text") return { left: sideText(shown.old).lines, right: sideText(shown.new).lines };
-  return shown || error.value || (currentFile.value && isSubmodule(currentFile.value)) ? { left: 0, right: 0 } : null;
+  if (shown?.kind === "text") {
+    const [left, right] = [sideText(shown.old), sideText(shown.new)];
+    return {
+      split: ({ side, line }) => hasLine((side === "left" ? left : right).lines, line ?? 0),
+      unified: (item) => placeUnified([item], left, right, shown.hunks, exactHunks.value).length > 0,
+    };
+  }
+  const nowhere = () => false;
+  return shown || error.value || (currentFile.value && isSubmodule(currentFile.value)) ? { split: nowhere, unified: nowhere } : null;
 });
 
-/** Whether the shown diff has the line that something goes under; `null` while it loads. */
-function hasPlace({ side, line }: { side: DiffSide; line: number | null }): boolean | null {
-  return shownLines.value && hasLine(shownLines.value[side], line ?? 0);
+/** Whether the shown diff has a place for something under its line; `null` while it loads. */
+function hasPlace(item: OnLine): boolean | null {
+  return places.value && places.value[layout.value](item);
 }
 
 /** Line threads by whether they go under their line; the rest are listed at the top with it. */
@@ -78,11 +87,11 @@ let rangeStart: { path: string; side: CommentSide; line: number } | null = null;
 type FileMoves = { old: readonly MovedBlock[]; new: readonly MovedBlock[] };
 
 /**
- * Each editor showing the diff, how its threads, draft markers, moved blocks
- * and Explain boxes are drawn and its lines wrapped, where its comments go,
- * and in the split view the side it shows.
+ * Each editor showing the diff, where its threads and comments go, how its
+ * draft markers, moved blocks and Explain boxes are drawn and its lines
+ * wrapped, and in the split view the side it shows.
  */
-let shownViews: { view: EditorView; threads: (all: readonly ReviewThread[]) => Extension; place: (comments: readonly DiffComment[]) => Placed<DiffComment>[]; markers: (drafts: readonly Draft[]) => Extension; moves: (moves: FileMoves) => Extension; boxes: (boxes: readonly AnchoredBox[]) => Extension; wrap: Extension; side?: MoveSide }[] = [];
+let shownViews: { view: EditorView; place: <T extends OnLine>(items: readonly T[]) => Placed<T>[]; markers: (drafts: readonly Draft[]) => Extension; moves: (moves: FileMoves) => Extension; boxes: (boxes: readonly AnchoredBox[]) => Extension; wrap: Extension; side?: MoveSide }[] = [];
 
 /** The unified view's editor, or both of the split view's. */
 const editors = () => shownViews.map(({ view }) => view);
@@ -134,12 +143,15 @@ async function load() {
   if (!range.value || !file || isSubmodule(file)) return;
   try {
     const blobs = { old_blob: file.old_blob, new_blob: file.new_blob };
-    const options = { ignore_whitespace: ignoreWhitespace.value };
-    const found = await invoke<FileDiff>("file_diff", { range: range.value, blobs, options });
+    const at = range.value;
+    const read = (ignore_whitespace: boolean) => invoke<FileDiff>("file_diff", { range: at, blobs, options: { ignore_whitespace } });
+    const [found, exact] = await Promise.all([read(ignoreWhitespace.value), ignoreWhitespace.value ? read(false) : null]);
     // The grammar loads before the diff shows, so the editor is made once, highlighted.
     const highlightingFound = found.kind === "text" ? await diffHighlighting(file.path, found.old, found.new) : PLAIN;
     if (id !== latest) return;
     highlighting.value = highlightingFound;
+    const counted = exact ?? found;
+    exactHunks.value = counted.kind === "text" ? counted.hunks : [];
     diff.value = found;
   } catch (err) {
     if (id === latest) error.value = messageOf(err);
@@ -166,54 +178,58 @@ watch(
     const wrapped = (wrap: Extension) => lineWrapping.of(wrapLines.value ? wrap : []);
     const oldText = sideText(shown.old);
     const newText = sideText(shown.new);
+    const threadsAt = (place: (all: readonly ReviewThread[]) => Placed<ReviewThread>[]) => threadBlocks.of(drawnThreads(place(inlineThreads.value)));
     const comments = (place: (all: readonly DiffComment[]) => Placed<DiffComment>[]) => commentBlocks.of(commentWidgets(place(inlineComments.value), appContext));
     if (shape === "split") {
-      const oldThreads = (all: readonly ReviewThread[]) => threadWidgets(placeOnSide(all.filter(({ side }) => side === "left"), oldText), review.replyToThread);
-      const newThreads = (all: readonly ReviewThread[]) => threadWidgets(placeOnSide(all.filter(({ side }) => side === "right"), newText), review.replyToThread);
-      const oldBoxes = (all: readonly AnchoredBox[]) => explainWidgets(placeOnSide(all.filter(({ side }) => side === "left"), oldText), appContext);
-      const newBoxes = (all: readonly AnchoredBox[]) => explainWidgets(placeOnSide(all.filter(({ side }) => side === "right"), newText), appContext);
-      const oldPlace = (all: readonly DiffComment[]) => placeOnSide(all.filter(({ side }) => side === "left"), oldText);
-      const newPlace = (all: readonly DiffComment[]) => placeOnSide(all.filter(({ side }) => side === "right"), newText);
+      const oldPlace = <T extends OnLine>(all: readonly T[]) => placeOnSide(all.filter(({ side }) => side === "left"), oldText);
+      const newPlace = <T extends OnLine>(all: readonly T[]) => placeOnSide(all.filter(({ side }) => side === "right"), newText);
+      const oldBoxes = (all: readonly AnchoredBox[]) => explainWidgets(oldPlace(all), appContext);
+      const newBoxes = (all: readonly AnchoredBox[]) => explainWidgets(newPlace(all), appContext);
       const oldMarkers = (all: readonly Draft[]) => sideMarkers(all, "LEFT", oldText);
       const newMarkers = (all: readonly Draft[]) => sideMarkers(all, "RIGHT", newText);
       const oldMoves = (moves: FileMoves) => moveHeaders(moves.old, "old", oldText, shown.hunks, moveActions);
       const newMoves = (moves: FileMoves) => moveHeaders(moves.new, "new", newText, shown.hunks, moveActions);
-      const wrap = wrapSplit(oldText, newText, shown.hunks);
+      const wrap = wrapSplit(oldText, newText);
       const split = gitSplitView({
         old: shown.old,
         new: shown.new,
         hunks: shown.hunks,
-        extensions: [basics, jumpLine, wrapped(wrap)],
-        oldExtensions: [threadBlocks.of(oldThreads(inlineThreads.value)), comments(oldPlace), draftMarkers.of(oldMarkers(fileDrafts.value)), movedBlocks.of(oldMoves(fileMoves.value)), explainBoxes.of(oldBoxes(fileBoxes.value))],
-        newExtensions: [threadBlocks.of(newThreads(inlineThreads.value)), comments(newPlace), draftMarkers.of(newMarkers(fileDrafts.value)), movedBlocks.of(newMoves(fileMoves.value)), explainBoxes.of(newBoxes(fileBoxes.value))],
+        extensions: [basics, jumpLine, wrapped(wrap), levelSplit(oldText, newText, shown.hunks)],
+        oldExtensions: [threadsAt(oldPlace), comments(oldPlace), draftMarkers.of(oldMarkers(fileDrafts.value)), movedBlocks.of(oldMoves(fileMoves.value)), explainBoxes.of(oldBoxes(fileBoxes.value))],
+        newExtensions: [threadsAt(newPlace), comments(newPlace), draftMarkers.of(newMarkers(fileDrafts.value)), movedBlocks.of(newMoves(fileMoves.value)), explainBoxes.of(newBoxes(fileBoxes.value))],
         parent,
         collapse,
       });
       editor = split;
       shownViews = [
-        { view: split.a, threads: oldThreads, place: oldPlace, markers: oldMarkers, moves: oldMoves, boxes: oldBoxes, wrap, side: "old" },
-        { view: split.b, threads: newThreads, place: newPlace, markers: newMarkers, moves: newMoves, boxes: newBoxes, wrap, side: "new" },
+        { view: split.a, place: oldPlace, markers: oldMarkers, moves: oldMoves, boxes: oldBoxes, wrap, side: "old" },
+        { view: split.b, place: newPlace, markers: newMarkers, moves: newMoves, boxes: newBoxes, wrap, side: "new" },
       ];
-      unfoldUnsaved();
+      unfoldCards();
       goToJump();
       return;
     }
-    const threadsIn = (all: readonly ReviewThread[]) => threadWidgets(placeUnified(all, oldText, newText, shown.hunks), review.replyToThread);
     const boxes = (all: readonly AnchoredBox[]) => explainWidgets(placeUnified(all, oldText, newText, shown.hunks), appContext);
-    const place = (all: readonly DiffComment[]) => placeUnified(all, oldText, newText, shown.hunks);
-    const markers = (all: readonly Draft[]) => unifiedMarkers(all, newText, shown.hunks);
+    const exact = exactHunks.value;
+    const place = <T extends OnLine>(all: readonly T[]) => placeUnified(all, oldText, newText, shown.hunks, exact);
+    const markers = (all: readonly Draft[]) => unifiedMarkers(all, newText, shown.hunks, exact);
     // A header where a block arrived goes after any deleted lines and threads at the same place.
     const moves = (all: FileMoves) => [moveHeaders(all.new, "new", newText, shown.hunks, moveActions, -0.25), movedAway(all.old, oldText, newText, shown.hunks, moveActions)];
     const drawn = drawnOld(fileMoves.value.old, oldText, shown.hunks);
-    const extensions = [basics, jumpLine, wrapped(wrapUnified), gitDiffView(shown.old, shown.hunks, { collapse, drawn }), threadBlocks.of(threadsIn(inlineThreads.value)), comments(place), draftMarkers.of(markers(fileDrafts.value)), movedBlocks.of(moves(fileMoves.value)), explainBoxes.of(boxes(fileBoxes.value))];
+    const extensions = [basics, jumpLine, wrapped(wrapUnified), gitDiffView(shown.old, shown.hunks, { collapse, drawn }), threadsAt(place), comments(place), draftMarkers.of(markers(fileDrafts.value)), movedBlocks.of(moves(fileMoves.value)), explainBoxes.of(boxes(fileBoxes.value))];
     const unified = new EditorView({ parent, state: EditorState.create({ doc: shown.new, extensions }) });
     editor = unified;
-    shownViews = [{ view: unified, threads: threadsIn, place, markers, moves, boxes, wrap: wrapUnified }];
-    unfoldUnsaved();
+    shownViews = [{ view: unified, place, markers, moves, boxes, wrap: wrapUnified }];
+    unfoldCards();
     goToJump();
   },
   { flush: "post" },
 );
+
+/** `placed` threads as they're drawn in an editor. */
+function drawnThreads(placed: readonly Placed<ReviewThread>[]): Extension {
+  return threadWidgets(placed, review.replyToThread, threadsMisplaced.value);
+}
 
 /** The comment at the top that `is` finds. */
 function topElement(is: (comment: DiffComment) => boolean): Element | undefined {
@@ -242,9 +258,10 @@ function revealBox() {
 // which would lose its scroll. So do the threads when they arrive, as a card holds the reply being written in it.
 watch([inlineComments, inlineThreads], ([shown, shownInline]) => {
   const change = () => {
-    for (const { view, threads: cards, place, markers } of shownViews) {
-      view.dispatch({ effects: [threadBlocks.reconfigure(cards(shownInline)), commentBlocks.reconfigure(commentWidgets(place(shown), appContext)), draftMarkers.reconfigure(markers(fileDrafts.value))] });
+    for (const { view, place, markers } of shownViews) {
+      view.dispatch({ effects: [threadBlocks.reconfigure(drawnThreads(place(shownInline))), commentBlocks.reconfigure(commentWidgets(place(shown), appContext)), draftMarkers.reconfigure(markers(fileDrafts.value))] });
     }
+    unfoldCards();
   };
   keepPlace(editors(), change, revealBox);
 });
@@ -264,13 +281,11 @@ function placed(is: (comment: DiffComment) => boolean) {
   return null;
 }
 
-/** A new editor folds the unchanged lines again, which mustn't hide text being written. */
-function unfoldUnsaved() {
-  const views = editors();
-  for (const { shows, draft } of inlineComments.value) {
-    if (draft !== null && !review.edits.has(draft)) continue;
-    const found = placed((comment) => comment.shows === shows);
-    if (found) unfoldAt(found.view, found.at, views);
+/** Opens the folds that hide review threads, or text being written, which a new editor folds again. */
+function unfoldCards() {
+  const unsaved = inlineComments.value.filter(({ draft }) => draft === null || review.edits.has(draft));
+  for (const { view, place } of shownViews) {
+    for (const { at } of place<OnLine>([...inlineThreads.value, ...unsaved])) unfoldAt(view, at, editors());
   }
 }
 
@@ -288,7 +303,7 @@ watch(fileBoxes, (shownBoxes) => {
 // Wrapping doesn't remake the editor either, so what's expanded stays expanded.
 watch(wrapLines, (on) => {
   keepPlace(editors(), () => {
-    for (const { view, wrap } of shownViews) view.dispatch({ effects: lineWrapping.reconfigure(on ? wrap : []) });
+    for (const { view, wrap } of shownViews) view.dispatch({ effects: [lineWrapping.reconfigure(on ? wrap : []), clearSpacers] });
   });
 });
 
@@ -478,6 +493,13 @@ function isSubmodule(file: ChangedFile): boolean {
         Viewed
       </label>
     </div>
+    <p
+      v-if="threadsMisplaced && shownThreads.inline.length"
+      data-testid="threads-behind"
+      class="mb-2 text-amber-700 dark:text-amber-400"
+    >
+      The PR is at {{ threadsHead?.slice(0, 7) }}, but its worktree is at {{ range?.head_sha.slice(0, 7) }}, so review threads here may be on the wrong lines. Open the PR again to update it.
+    </p>
     <div
       v-if="shownThreads.onFile.length || unplaced.length"
       data-testid="file-threads"
@@ -494,6 +516,7 @@ function isSubmodule(file: ChangedFile): boolean {
         :key="`line-${i}`"
         :thread="thread"
         :reply="review.replyToThread"
+        :may-be-misplaced="threadsMisplaced"
         with-line
       />
     </div>

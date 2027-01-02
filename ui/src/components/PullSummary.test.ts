@@ -34,7 +34,7 @@ async function mountApp({ trust = () => TRUSTED, onOpen = () => STARTS, agent = 
       case "pull_overview":
         return { title: "Fix", author: "mona", body: "Why.", base_sha: RANGE.base_sha, ci: "passing", checks: [], timeline: [], timeline_truncated: false, your_review: null };
       case "review_threads":
-        return { threads: [], truncated: false };
+        return { head_sha: RANGE.head_sha, threads: [], truncated: false };
       case "pull_trust":
         return trust();
       case "trust_repo":

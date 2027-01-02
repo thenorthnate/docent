@@ -449,7 +449,7 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 |---|---|
 | Lines that match in split view | Unchanged lines, and a hunk's old and new lines in order: the ones that are level without wrapping. `@codemirror/merge` lines up only the start of each unchanged stretch, so Docent adds its own spacers inside hunks |
 | Lines CodeMirror hasn't drawn | Not levelled one by one: their heights are guesses, which change when a spacer goes beside them, so the sides would never settle. One spacer just above the drawn lines makes up the difference. After a jump into the middle of a very long hunk, the sides can be a few pixels out |
-| A thread on one side of a hunk | Still pushes the rest of that side's hunk down, wrapped or not, as before |
+| A thread on one side of a hunk | Pushed the rest of that side's hunk down, wrapped or not. **Changed in #114:** see below |
 | Keeping your place | The first line starting in view stays put. The page scrolls, not the editor, so CodeMirror doesn't correct for it |
 
 ### Added while building the PR summary (#152)
@@ -503,3 +503,12 @@ Decided after using the app. The review lifecycle is easier to follow in Review,
 | How much is kept | 4 MiB of text and tool calls per run. Permission requests and the ending are always kept, so an agent can't push a refusal out. What tools returned isn't kept |
 | How it's shown | As plain text, not Markdown: the prompt and reply can both be hostile, and the raw text is what a transcript is for |
 | Live updates | The open drawer asks every second, instead of the core sending events. It needs nothing kept in step, and costs nothing while closed |
+
+### Added while keeping review threads on their line (#114)
+
+| Topic | Decision |
+|---|---|
+| A thread in a collapsed stretch | Opens the whole stretch, rather than counting threads on its bar: the thread is seen without a click. `@codemirror/merge` can't open part of one |
+| Threads with whitespace ignored | Placed by git's whitespace-sensitive hunks, which GitHub counts by, so the diff reads both. In unified view an old line that only changed in whitespace isn't drawn, so its threads and pending comments go to the top of the file. Split view draws it, so they stay under it |
+| A worktree behind the forge's head | The threads stay where the forge's line numbers put them, with a note above the diff and a mark on each, as most are usually still right. The head comes in the same query as the threads, so the two always match |
+| Cards in split view | Threads, comments and Explain boxes count as part of their line's row, wrapped or not, so the other side gets a spacer as high. A moved block's header still pushes its own side down |

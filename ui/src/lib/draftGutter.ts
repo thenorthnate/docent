@@ -43,9 +43,10 @@ export function sideMarkers(drafts: readonly Draft[], side: CommentSide, doc: Te
 /**
  * The unified view's markers on `doc`, the new side. A draft on an unchanged
  * old line marks the same line on the new side; one on a deleted line has
- * none, as CodeMirror owns those lines' DOM.
+ * none, as CodeMirror owns those lines' DOM. `hunks` and `exact` are as in
+ * `placeUnified`.
  */
-export function unifiedMarkers(drafts: readonly Draft[], doc: Text, hunks: readonly Hunk[]): Extension {
-  const left = lastLines(drafts, "LEFT").filter((line) => !deletedHunk(line, hunks)).map((line) => unchangedNewLine(line, hunks));
+export function unifiedMarkers(drafts: readonly Draft[], doc: Text, hunks: readonly Hunk[], exact = hunks): Extension {
+  const left = lastLines(drafts, "LEFT").filter((line) => !deletedHunk(line, hunks) && !deletedHunk(line, exact)).map((line) => unchangedNewLine(line, exact));
   return markLines([...lastLines(drafts, "RIGHT"), ...left], doc);
 }

@@ -48,7 +48,7 @@ async function mountApp(post: (args: PostArgs) => unknown = ({ comment }) => thr
       case "pull_trust":
         return { trusted: true, head_repo: "same" };
       case "review_threads":
-        return { threads: await existing, truncated: false };
+        return { head_sha: HEAD, threads: await existing, truncated: false };
       case "reanchor_drafts":
         return [DRAFT];
       case "post_comment":

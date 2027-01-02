@@ -1,18 +1,20 @@
 /**
  * Wraps the diff's long lines onto the next row instead of scrolling them
- * sideways (PLAN §5.4), keeping the split view's rows level and your place in
- * the file.
+ * sideways (PLAN §5.4), and keeps the split view's rows level and your place
+ * in the file.
  *
  * `@codemirror/merge` lines its sides up only where each unchanged stretch
- * starts. That is enough while every line is one row high, but once lines
- * wrap, one that is taller on one side pushes the rest of its hunk out of
- * line with the other. So the shorter line of each pair gets a spacer.
+ * starts. That is enough while every line is one row high, but one that wraps
+ * on one side, or has a card such as a review thread under it, pushes the
+ * lines after it out of line with the other. So the shorter line of each pair
+ * gets a spacer.
  */
 import { getChunks, mergeViewSiblings } from "@codemirror/merge";
 import { Compartment, type Extension, StateEffect, StateField, type Text } from "@codemirror/state";
-import { BlockType, Decoration, EditorView, GutterMarker, gutterWidgetClass, WidgetType } from "@codemirror/view";
+import { type BlockInfo, BlockType, Decoration, EditorView, GutterMarker, gutterWidgetClass, WidgetType } from "@codemirror/view";
 import { LINES } from "@/lib/hunkAt";
 import type { Hunk } from "@/lib/review";
+import { VueWidget } from "@/lib/vueWidget";
 
 /** Holds the wrapping while it's on, so turning it on and off doesn't remake the editor. */
 export const lineWrapping = new Compartment();
@@ -26,7 +28,7 @@ export type LinePair = { old: number; new: number; synced: boolean };
 /** The heights added under lines, by line. */
 type Spacers = ReadonlyMap<number, number>;
 
-/** The lines that are level when nothing wraps: unchanged ones, and each hunk's old and new lines in order. */
+/** The lines that are level when each is one row high: unchanged ones, and each hunk's old and new lines in order. */
 export function levelLines(old: Text, now: Text, hunks: readonly Hunk[]): LinePair[] {
   const pairs: LinePair[] = [];
   let next = { old: 1, new: 1 };
@@ -88,11 +90,14 @@ export function rowSpacers(
   return spacers;
 }
 
-/** The height of line `line`'s own text, without the threads, headers and spacers around it; `null` if it's hidden. */
-function textHeight(view: EditorView, line: number): number | null {
+/** The height of line `line` with the cards under it, such as threads, but not the spacers there or a header above it; `null` if it's hidden. */
+export function rowHeight(view: EditorView, line: number): number | null {
   const block = view.lineBlockAt(view.state.doc.line(line).from);
-  const parts = Array.isArray(block.type) ? block.type : [block];
-  return parts.find((part) => part.type === BlockType.Text)?.height ?? null;
+  const parts: readonly BlockInfo[] = Array.isArray(block.type) ? block.type : [block];
+  const text = parts.findIndex((part) => part.type === BlockType.Text);
+  if (text === -1) return null;
+  const cards = parts.slice(text + 1).filter((part) => part.widget instanceof VueWidget);
+  return cards.reduce((height, card) => height + card.height, parts[text].height);
 }
 
 class RowSpacer extends WidgetType {
@@ -117,6 +122,9 @@ class RowSpacer extends WidgetType {
 }
 
 const setSpacers = StateEffect.define<Spacers>();
+
+/** Takes every spacer away, for when all the heights change at once. The drawn lines get theirs again. */
+export const clearSpacers = setSpacers.of(new Map());
 
 const spacerField = StateField.define<Spacers>({
   create: () => new Map(),
@@ -156,7 +164,7 @@ function levelOnce(pairs: readonly LinePair[], a: EditorView, b: EditorView): bo
   const drawn = drawnPairs(pairs, a, b);
   if (drawn.first === -1) return false;
   const kept = { old: a.state.field(spacerField), new: b.state.field(spacerField) };
-  const spacers = rowSpacers(pairs, drawn, (line) => textHeight(a, line), (line) => textHeight(b, line), kept);
+  const spacers = rowSpacers(pairs, drawn, (line) => rowHeight(a, line), (line) => rowHeight(b, line), kept);
   const moved = [showSpacers(a, spacers.old), showSpacers(b, spacers.new)];
   return moved.includes(true);
 }
@@ -166,13 +174,13 @@ const MAX_PASSES = 5;
 
 /** Keeps the lines `pair` finds level on both sides of a split view, as they're measured and the window changes size. */
 function levelRows(pair: () => readonly LinePair[]): Extension {
-  // Found once they're needed, as most diffs are never wrapped.
+  // Found once they're needed.
   let pairs: readonly LinePair[] | undefined;
   let levelling = false;
   const level = EditorView.updateListener.of(({ view, heightChanged, viewportChanged }) => {
     if (!heightChanged && !viewportChanged) return;
     const sides = mergeViewSiblings(view);
-    // The sides start wrapping one after the other.
+    // The sides are made one after the other.
     if (!sides?.a?.state.field(spacerField, false) || !sides.b?.state.field(spacerField, false)) return;
     const { a, b } = sides;
     // This runs before CodeMirror's own listener, so both work from real heights. From one side's
@@ -207,9 +215,12 @@ const wrapTheme = EditorView.theme({
   ".cm-lineWrapping .cm-line, .cm-lineWrapping .cm-deletedChunk > .cm-deletedLine": { paddingRight: "28px" },
 });
 
-const splitTheme = EditorView.theme({
-  // Both sides' line numbers are as wide as the longer side's, so equal lines have equal room and wrap alike.
+/** Both sides' line numbers are as wide as the longer side's, so equal lines have equal room and wrap alike. */
+const equalGutters = EditorView.theme({
   ".cm-lineNumbers .cm-gutterElement": { minWidth: "calc(var(--line-digits) * 1ch + 8px)" },
+});
+
+const spacerTheme = EditorView.theme({
   // A spacer is part of the row above it.
   "&.cm-merge-a .cm-changedLine + .cm-rowSpacer": { background: "rgba(160, 128, 100, .08)" },
   "&.cm-merge-b .cm-changedLine + .cm-rowSpacer": { background: "rgba(100, 160, 128, .08)" },
@@ -221,13 +232,16 @@ const splitTheme = EditorView.theme({
 /** Wraps the unified view's long lines, deleted ones too. */
 export const wrapUnified: Extension = [EditorView.lineWrapping, wrapTheme];
 
-/** Wraps both sides of the split view of `old` against `now`, keeping the lines `hunks` match up level. */
-export function wrapSplit(old: Text, now: Text, hunks: readonly Hunk[]): Extension {
+/** Wraps both sides of the split view of `old` against `now`. */
+export function wrapSplit(old: Text, now: Text): Extension {
   const digits = String(Math.max(old.lines, now.lines)).length;
+  return [wrapUnified, equalGutters, EditorView.editorAttributes.of({ style: `--line-digits: ${digits}` })];
+}
+
+/** Keeps the lines `hunks` match up level on both sides of the split view of `old` against `now`. */
+export function levelSplit(old: Text, now: Text, hunks: readonly Hunk[]): Extension {
   return [
-    wrapUnified,
-    splitTheme,
-    EditorView.editorAttributes.of({ style: `--line-digits: ${digits}` }),
+    spacerTheme,
     gutterWidgetClass.of((view, widget, { from }) => (widget instanceof RowSpacer && isChanged(view, from) ? spacerGutter : null)),
     levelRows(() => levelLines(old, now, hunks)),
   ];

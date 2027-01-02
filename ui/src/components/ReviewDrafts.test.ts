@@ -52,7 +52,7 @@ async function mountApp(stored: Draft[] = []) {
       case "pull_trust":
         return { trusted: true, head_repo: "same" };
       case "review_threads":
-        return { threads: [], truncated: false };
+        return { head_sha: HEAD, threads: [], truncated: false };
       case "moved_blocks":
         return [];
       case "reanchor_drafts":

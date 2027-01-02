@@ -4,6 +4,9 @@
 /// The review threads on a PR, oldest first.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct PullThreads {
+    /// The PR's head when they were fetched, which the forge counts their
+    /// lines at. A worktree can be behind it.
+    pub head_sha: String,
     pub threads: Vec<ReviewThread>,
     /// There are more threads than Docent fetched.
     pub truncated: bool,

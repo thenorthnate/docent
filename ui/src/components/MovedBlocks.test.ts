@@ -38,7 +38,7 @@ const MOVES: MovedBlock[] = [
 type Answers = { moves?: () => unknown; diff?: (newBlob: string) => unknown; threads?: () => unknown };
 
 /** The app at a PR in split view, over a fake core that finds `MOVES`. */
-async function mountApp({ moves = () => MOVES, diff = (blob) => DIFFS[blob], threads = () => ({ threads: [], truncated: false }) }: Answers = {}) {
+async function mountApp({ moves = () => MOVES, diff = (blob) => DIFFS[blob], threads = () => ({ head_sha: HEAD, threads: [], truncated: false }) }: Answers = {}) {
   mockIPC((cmd, args) => {
     switch (cmd) {
       case "open_pr_worktree":
@@ -263,7 +263,7 @@ describe("moved blocks in split view", () => {
     });
 
     it("starts an end with a review thread on its lines expanded, so the thread isn't hidden", async () => {
-      const { select, side, viewer } = await mountApp({ threads: () => ({ threads: [thread("right", 5)], truncated: false }) });
+      const { select, side, viewer } = await mountApp({ threads: () => ({ head_sha: HEAD, threads: [thread("right", 5)], truncated: false }) });
 
       await select(0);
 
@@ -317,7 +317,7 @@ describe("moved blocks in split view", () => {
       await viewer().get(".cm-merge-a [data-testid=move-jump]").trigger("click");
       await flushPromises();
 
-      loaded({ threads: [], truncated: false });
+      loaded({ head_sha: HEAD, threads: [], truncated: false });
       await flushPromises();
 
       expect(landed(viewer)).toEqual([["b", "function within() {"]]);

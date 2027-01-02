@@ -233,7 +233,7 @@ describe("DiffViewer", () => {
     expect((again.viewer().get("input[value=split]").element as HTMLInputElement).checked).toBe(true);
   });
 
-  it("asks the core to ignore whitespace and keeps that across files and restarts", async () => {
+  it("asks the core to ignore whitespace, and for the exact hunks threads are placed by, and keeps that across files and restarts", async () => {
     const first = await mountApp(() => TEXT);
     await first.select(0);
 
@@ -245,8 +245,8 @@ describe("DiffViewer", () => {
     await again.select(0);
 
     const ignoring = { ignore_whitespace: true };
-    expect(first.asked.map((args) => args.options)).toEqual([SHOWN, ignoring, ignoring]);
-    expect(again.asked.map((args) => args.options)).toEqual([ignoring]);
+    expect(first.asked.map((args) => args.options)).toEqual([SHOWN, ignoring, SHOWN, ignoring, SHOWN]);
+    expect(again.asked.map((args) => args.options)).toEqual([ignoring, SHOWN]);
     expect((again.viewer().get("input[type=checkbox]").element as HTMLInputElement).checked).toBe(true);
   });
 

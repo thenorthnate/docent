@@ -1,12 +1,12 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { type DOMWrapper, enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { createPinia } from "pinia";
 import { createMemoryHistory } from "vue-router";
 import App from "@/App.vue";
 import { createAppRouter } from "@/router";
-import type { ChangedFile, FileDiff, PullThreads, ReviewThread } from "@/lib/review";
-import { DIFF_LAYOUT_KEY } from "@/stores/diffView";
+import type { ChangedFile, FileDiff, Hunk, PullThreads, ReviewThread } from "@/lib/review";
+import { DIFF_LAYOUT_KEY, IGNORE_WHITESPACE_KEY } from "@/stores/diffView";
 
 const BASE = "b".repeat(40);
 const HEAD = "a".repeat(40);
@@ -50,9 +50,16 @@ type ReplyArgs = { host: string; owner: string; repo: string; number: number; co
 
 /**
  * The app at the PR, over a fake core whose `review_threads` answers `threads`, or fails when it's a string.
- * `reply_to_thread` answers with `reply`, which by default posts as octocat.
+ * `reply_to_thread` answers with `reply`, which by default posts as octocat, and `file_diff` with `diff`. The forge
+ * has the PR at `forgeHead`. With `waitForThreads`, they load once `threadsArrive` is called.
  */
-async function mountApp(threads: ReviewThread[] | string, reply: (args: ReplyArgs) => unknown = ({ body }) => ({ author: "octocat", body, at: "2026-12-08T09:00:00Z" })) {
+async function mountApp(
+  threads: ReviewThread[] | string,
+  reply: (args: ReplyArgs) => unknown = ({ body }) => ({ author: "octocat", body, at: "2026-12-08T09:00:00Z" }),
+  { diff = () => DIFF, forgeHead = HEAD, waitForThreads = false }: { diff?: (ignoreWhitespace: boolean) => FileDiff; forgeHead?: string; waitForThreads?: boolean } = {},
+) {
+  let arrive = () => {};
+  const arrived = waitForThreads ? new Promise<void>((resolve) => (arrive = resolve)) : null;
   mockIPC((cmd, args) => {
     switch (cmd) {
       case "list_watched_repos":
@@ -64,16 +71,18 @@ async function mountApp(threads: ReviewThread[] | string, reply: (args: ReplyArg
       case "changed_files":
         return FILES.map((f) => ({ ...f }));
       case "file_diff":
-        return (args as { blobs: { new_blob: string } }).blobs.new_blob === FILES[2].new_blob ? { kind: "binary" } : DIFF;
+        return (args as { blobs: { new_blob: string } }).blobs.new_blob === FILES[2].new_blob ? { kind: "binary" } : diff((args as { options: { ignore_whitespace: boolean } }).options.ignore_whitespace);
       case "viewed_files":
       case "reanchor_drafts":
       case "list_drafts":
         return [];
       case "pull_trust":
         return { trusted: true, head_repo: "same" };
-      case "review_threads":
+      case "review_threads": {
         if (typeof threads === "string") throw { kind: "unreachable", message: threads };
-        return { threads, truncated: false } satisfies PullThreads;
+        const found = { head_sha: forgeHead, threads, truncated: false } satisfies PullThreads;
+        return arrived ? arrived.then(() => found) : found;
+      }
       case "reply_to_thread":
         return reply(args as ReplyArgs);
     }
@@ -88,7 +97,7 @@ async function mountApp(threads: ReviewThread[] | string, reply: (args: ReplyArg
     await wrapper.get("[data-testid=drawer]").findAll("button[title]")[index].trigger("click");
     await flushPromises();
   };
-  return { wrapper, select, viewer: () => wrapper.get("[data-testid=diff-viewer]"), panel: () => wrapper.get("[data-testid=review-panel]") };
+  return { wrapper, select, viewer: () => wrapper.get("[data-testid=diff-viewer]"), panel: () => wrapper.get("[data-testid=review-panel]"), threadsArrive: async () => (arrive(), flushPromises()) };
 }
 
 /** The text of the line or deleted chunk just before each thread in `root`. */
@@ -105,6 +114,7 @@ function placedAfter(root: Element): Record<string, string> {
 enableAutoUnmount(afterEach);
 afterEach(() => {
   clearMocks();
+  vi.restoreAllMocks();
   localStorage.clear();
 });
 
@@ -231,6 +241,130 @@ describe("review threads", () => {
 
     const failing = await mountApp("github.com could not be reached.");
     expect(failing.panel().get("[role=alert]").text()).toBe("github.com could not be reached.");
+  });
+});
+
+describe("a thread in a collapsed stretch", () => {
+  // Line 20 of 40 changed: lines 1 to 16 and 24 to 40 fold.
+  const lines = (changed: string) => Array.from({ length: 40 }, (_, i) => (i === 19 ? changed : `line ${i + 1}`)).join("\n");
+  const LONG: FileDiff = { kind: "text", old: lines("old"), new: lines("new"), hunks: [{ old_start: 20, old_lines: 1, new_start: 20, new_lines: 1 }] };
+  const folds = (root: Pick<DOMWrapper<Element>, "findAll">) => root.findAll(".cm-collapsedLines").map((bar) => bar.text());
+
+  it.each(["unified", "split"])("opens its fold in %s view, and leaves the others", async (layout) => {
+    localStorage.setItem(DIFF_LAYOUT_KEY, layout);
+    const { select, viewer } = await mountApp([thread({ body: "Far from the change.", line: 5 }), thread({ body: "On the change.", line: 20 })], undefined, { diff: () => LONG });
+
+    await select(0);
+
+    expect(placedAfter(viewer().element)).toEqual({ "Far from the change.": "line 5", "On the change.": "new" });
+    // Both sides of the split view, so they stay level.
+    expect(folds(viewer())).toEqual(Array(layout === "split" ? 2 : 1).fill("⋯ 17 unchanged lines"));
+  });
+
+  it("opens its fold when the threads arrive after the diff", async () => {
+    const { select, viewer, threadsArrive } = await mountApp([thread({ body: "Late.", side: "left", line: 30 })], undefined, { diff: () => LONG, waitForThreads: true });
+    await select(0);
+    expect(folds(viewer())).toHaveLength(2);
+
+    await threadsArrive();
+
+    expect(placedAfter(viewer().element)).toEqual({ "Late.": "line 30" });
+    expect(folds(viewer())).toEqual(["⋯ 16 unchanged lines"]);
+  });
+});
+
+describe("threads with whitespace ignored", () => {
+  const hunk = (old_start: number, old_lines: number, new_start: number, new_lines: number): Hunk => ({ old_start, old_lines, new_start, new_lines });
+  // `b` is only indented, and `e` changed.
+  const SIDES = { kind: "text" as const, old: "a\nb\nc\nd\ne\n", new: "a\n  b\nc\nd\nE\n" };
+  const diff = (ignored: boolean): FileDiff => ({ ...SIDES, hunks: ignored ? [hunk(5, 1, 5, 1)] : [hunk(2, 1, 2, 1), hunk(5, 1, 5, 1)] });
+  const THREADS = [
+    thread({ body: "On the old indent.", side: "left", line: 2 }),
+    thread({ body: "On the new indent.", line: 2 }),
+    thread({ body: "On an unchanged line.", side: "left", line: 3 }),
+    thread({ body: "On a deleted line.", side: "left", line: 5 }),
+  ];
+
+  it("lists one on an old line the unified view doesn't draw at the top of the file, with its line", async () => {
+    localStorage.setItem(IGNORE_WHITESPACE_KEY, "true");
+    const { select, viewer } = await mountApp(THREADS, undefined, { diff });
+
+    await select(0);
+
+    const top = viewer().get("[data-testid=file-threads]");
+    expect(top.findAll("[data-testid=review-thread]")).toHaveLength(1);
+    expect(top.text()).toContain("On the old indent.");
+    expect(top.text()).toContain("Old line 2");
+    expect(placedAfter(viewer().get(".cm-editor").element)).toEqual({ "On the new indent.": "  b", "On an unchanged line.": "c", "On a deleted line.": "e" });
+  });
+
+  it("puts it back under its line once whitespace is shown, or in the split view", async () => {
+    localStorage.setItem(IGNORE_WHITESPACE_KEY, "true");
+    const { select, viewer } = await mountApp(THREADS, undefined, { diff });
+    await select(0);
+
+    await viewer().get("input[value=split]").setValue();
+    await flushPromises();
+    expect(viewer().find("[data-testid=file-threads]").exists()).toBe(false);
+    expect(placedAfter(viewer().get(".cm-merge-a").element)).toMatchObject({ "On the old indent.": "b" });
+
+    await viewer().get("input[value=unified]").setValue();
+    await viewer().get("input[type=checkbox]").setValue(false);
+    await flushPromises();
+    expect(viewer().find("[data-testid=file-threads]").exists()).toBe(false);
+    expect(placedAfter(viewer().get(".cm-editor").element)).toMatchObject({ "On the old indent.": "b" });
+  });
+
+  it("places one on an unchanged old line by git's exact hunks, not where ignoring whitespace lines it up", async () => {
+    localStorage.setItem(IGNORE_WHITESPACE_KEY, "true");
+    // Exactly, `x` is the last line; ignoring whitespace, it's the indented one before it.
+    const moved = (ignored: boolean): FileDiff => ({ kind: "text", old: "a\nx", new: "a\n x\nx", hunks: ignored ? [hunk(2, 0, 3, 1)] : [hunk(1, 0, 2, 1)] });
+    const { select, viewer } = await mountApp([thread({ body: "On x.", side: "left", line: 2 })], undefined, { diff: moved });
+
+    await select(0);
+
+    const lines = viewer().findAll(".cm-line").map((line) => line.element);
+    expect(viewer().get(".cm-review-thread").element.previousElementSibling).toBe(lines[2]);
+  });
+});
+
+describe("threads placed for another head", () => {
+  const NEWER = "c".repeat(40);
+
+  it("says that the file's line threads may be misplaced, above the diff and on each", async () => {
+    const onFile = { subject: "file" as const, line: null, original_line: null, diff_hunk: "" };
+    const { select, viewer } = await mountApp([thread({ body: "On a line." }), thread({ body: "Past the end.", line: 40 }), thread({ body: "On the file.", ...onFile })], undefined, { forgeHead: NEWER });
+
+    await select(0);
+
+    const note = viewer().get("[data-testid=threads-behind]").text();
+    expect(note).toContain("ccccccc");
+    expect(note).toContain("aaaaaaa");
+    const marked = viewer().findAll("[data-testid=review-thread]").filter((card) => card.get("summary").text().includes("Line may be wrong"));
+    expect(marked.map((card) => card.get(".markdown").text()).sort()).toEqual(["On a line.", "Past the end."]);
+    // A file with no line threads has nothing to be misplaced.
+    await select(1);
+    expect(viewer().find("[data-testid=threads-behind]").exists()).toBe(false);
+  });
+
+  it("says nothing when the worktree is at the forge's head", async () => {
+    const { select, viewer } = await mountApp([thread({ body: "On a line." })]);
+    await select(0);
+    expect(viewer().find("[data-testid=threads-behind]").exists()).toBe(false);
+    expect(viewer().text()).not.toContain("Line may be wrong");
+  });
+});
+
+describe("a thread among lines wider than the diff", () => {
+  it("is as wide as the part of the diff on screen, after the line numbers", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(40);
+    const { select, viewer } = await mountApp([thread({ body: "Long." })]);
+
+    await select(0);
+
+    await vi.waitFor(() => expect(viewer().get<HTMLElement>(".cm-scroller").element.style.getPropertyValue("--screen-width")).toBe("560px"));
+    expect(viewer().get(".cm-review-thread").classes()).toContain("cm-on-screen");
   });
 });
 

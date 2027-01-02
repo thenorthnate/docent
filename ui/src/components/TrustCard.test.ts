@@ -35,7 +35,7 @@ async function mountApp(pullTrust: Answer, trustRepo: Answer = () => null) {
       case "pull_overview":
         return { title: "Fix", author: "mona", body: null, base_sha: BASE, ci: "passing", checks: [], timeline: [], timeline_truncated: false };
       case "review_threads":
-        return { threads: [], truncated: false };
+        return { head_sha: HEAD, threads: [], truncated: false };
       case "create_draft":
         return { ...(args as { draft: object }).draft, id: 1, stale: false, kind: null };
       case "pull_trust":
