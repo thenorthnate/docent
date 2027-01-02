@@ -512,3 +512,10 @@ Decided after using the app. The review lifecycle is easier to follow in Review,
 | Threads with whitespace ignored | Placed by git's whitespace-sensitive hunks, which GitHub counts by, so the diff reads both. In unified view an old line that only changed in whitespace isn't drawn, so its threads and pending comments go to the top of the file. Split view draws it, so they stay under it |
 | A worktree behind the forge's head | The threads stay where the forge's line numbers put them, with a note above the diff and a mark on each, as most are usually still right. The head comes in the same query as the threads, so the two always match |
 | Cards in split view | Threads, comments and Explain boxes count as part of their line's row, wrapped or not, so the other side gets a spacer as high. A moved block's header still pushes its own side down |
+
+### Added while building the Bugs lens (#225)
+
+| Topic | Decision |
+|---|---|
+| Reopening a PR with an agent in it | Allowed at the same head, without touching the worktree. Docent fetches first, and only then decides, so a failed fetch stops nothing |
+| A PR that moves while a prompt is being written | No agent starts: it would read other code than it was told about. This covers Explain and the summary too |

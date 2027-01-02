@@ -2,11 +2,12 @@
 
 use std::path::Path;
 
-use docent_git::{Git, WorktreesRoot};
-use docent_store::{Store, WatchedRepo};
+use docent_git::{BoundClone, Git, PrWorktreePath, WorktreesRoot};
+use docent_store::{RepoId, Store, WatchedRepo};
 
 use crate::bind::storable_path;
 use crate::command_error::CommandError;
+use crate::viewed::PullRef;
 
 /// What opening a PR found, sent to the UI tagged by `status`.
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
@@ -24,21 +25,39 @@ pub enum OpenedPr {
     Unbound { repo: WatchedRepo },
 }
 
-/// Opens PR `number` of `host:owner/name` in its worktree, at
-/// `<worktrees>/<repo id>/pr-<number>`. The bound clone is checked again
-/// first, since it may have changed since it was bound.
-pub async fn open(
+/// What [`fetch`] found.
+pub enum Found {
+    Unbound(WatchedRepo),
+    Fetched(Fetched),
+}
+
+/// A PR whose head is fetched, and the worktree it goes in.
+pub struct Fetched {
+    pub repo: RepoId,
+    number: u64,
+    clone: BoundClone,
+    dest: PrWorktreePath,
+    head_sha: String,
+    /// Whether the worktree is at that head already.
+    pub at_head: bool,
+}
+
+/// Fetches the head of `pr`, whose worktree goes at
+/// `<worktrees>/<repo id>/pr-<number>`, and leaves the worktree as it is.
+/// The bound clone is checked again first, since it may have changed since it
+/// was bound.
+pub async fn fetch(
     store: &Store,
     git: &Git,
     worktrees: &Path,
-    host: &str,
-    owner: &str,
-    name: &str,
-    number: u64,
-) -> Result<OpenedPr, CommandError> {
-    let repo = store.watched_repo_named(host, owner, name).await?;
+    pr: &PullRef,
+) -> Result<Found, CommandError> {
+    let number = pr.number;
+    let repo = store
+        .watched_repo_named(&pr.host, &pr.owner, &pr.repo)
+        .await?;
     let Some(local_path) = &repo.local_path else {
-        return Ok(OpenedPr::Unbound { repo });
+        return Ok(Found::Unbound(repo));
     };
     let clone = git
         .check_clone(Path::new(local_path), &repo.host, &repo.owner, &repo.name)
@@ -49,15 +68,66 @@ pub async fn open(
         .record_worktree(repo.id, number, storable_path(&clone)?, &clone.remote)
         .await?;
     let dest = WorktreesRoot::new(worktrees).pr(repo.id, number);
-    let opened = git
-        .open_pr_worktree(&clone.path, &clone.remote, &dest)
-        .await?;
-    let last_opened = store.touch_worktree(repo.id, number).await?;
+    let head_sha = git.fetch_pr_head(&clone.path, &clone.remote, &dest).await?;
+    let at = git.worktree_head(&clone.path, &dest).await?;
+    Ok(Found::Fetched(Fetched {
+        repo: repo.id,
+        number,
+        at_head: at.as_ref() == Some(&head_sha),
+        clone,
+        dest,
+        head_sha,
+    }))
+}
+
+/// Opens `fetched` at its head. With an agent in its worktree, which must be
+/// at that head already, the worktree isn't touched.
+pub async fn show(
+    store: &Store,
+    git: &Git,
+    fetched: &Fetched,
+    agent_in_it: bool,
+) -> Result<OpenedPr, CommandError> {
+    let Fetched {
+        repo,
+        number,
+        clone,
+        dest,
+        head_sha,
+        ..
+    } = fetched;
+    if !agent_in_it {
+        git.check_out_pr(&clone.path, dest, head_sha).await?;
+    }
+    let last_opened = store.touch_worktree(*repo, *number).await?;
     Ok(OpenedPr::Ready {
-        path: opened.path.display().to_string(),
-        head_sha: opened.head_sha,
+        path: dest.path().display().to_string(),
+        head_sha: head_sha.clone(),
         last_opened,
     })
+}
+
+/// Fetches and shows a PR with no agent in its worktree. For tests.
+#[cfg(test)]
+pub async fn open(
+    store: &Store,
+    git: &Git,
+    worktrees: &Path,
+    host: &str,
+    owner: &str,
+    name: &str,
+    number: u64,
+) -> Result<OpenedPr, CommandError> {
+    let pr = PullRef {
+        host: host.to_string(),
+        owner: owner.to_string(),
+        repo: name.to_string(),
+        number,
+    };
+    match fetch(store, git, worktrees, &pr).await? {
+        Found::Unbound(repo) => Ok(OpenedPr::Unbound { repo }),
+        Found::Fetched(fetched) => show(store, git, &fetched, false).await,
+    }
 }
 
 #[cfg(test)]

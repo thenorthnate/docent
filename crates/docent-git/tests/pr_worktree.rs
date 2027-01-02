@@ -1007,3 +1007,29 @@ async fn evicting_refuses_any_path_outside_the_worktrees_folder() {
 
     assert!(mine.join("README").exists());
 }
+
+/// So an open can tell whether the worktree would move, before it does.
+#[tokio::test]
+async fn fetching_a_new_head_leaves_the_worktree_where_it_is() {
+    let f = Fixture::new();
+    let first = f.commit("feature.txt", "first\n");
+    f.publish_pr(7, &first);
+    let (git, dest) = (git(), f.dest(7));
+    let at = async || git.worktree_head(&f.clone, &dest).await.expect("looks");
+    assert_eq!(at().await, None, "not open yet");
+    let fetch = async || git.fetch_pr_head(&f.clone, "origin", &dest).await;
+    assert_eq!(fetch().await.as_ref(), Ok(&first));
+    assert_eq!(at().await, None, "fetching opens nothing");
+    git.check_out_pr(&f.clone, &dest, &first).await.unwrap();
+    let second = f.commit("feature.txt", "second\n");
+    f.publish_pr(7, &second);
+
+    assert_eq!(fetch().await.as_ref(), Ok(&second));
+
+    assert_eq!(at().await.as_ref(), Some(&first));
+    let read = || std::fs::read_to_string(f.worktree(7).join("feature.txt")).unwrap();
+    assert_eq!(read(), "first\n");
+    git.check_out_pr(&f.clone, &dest, &second).await.unwrap();
+    assert_eq!(at().await.as_ref(), Some(&second));
+    assert_eq!(read(), "second\n");
+}

@@ -235,6 +235,7 @@ async fn prepare(
     let run = RunRequest {
         pr,
         profile,
+        head_sha: range.head_sha.clone(),
         title: format!("Explain {path}"),
         prompt,
     };
@@ -427,10 +428,7 @@ mod tests {
         let opening = async {
             soon(spoken).await.unwrap();
             pr.explains.stop(&pull_ref()).await;
-            let (opened, _) = pr
-                .worktrees
-                .open("github.com", "octocat", "Hello-World", 7)
-                .await;
+            let (opened, _) = pr.worktrees.open(&pull_ref(), &Turns::default()).await;
             opened.map(|_| ())
         };
 
