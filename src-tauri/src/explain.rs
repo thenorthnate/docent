@@ -429,7 +429,7 @@ mod tests {
             pr.explains.stop(&pull_ref()).await;
             let (opened, _) = pr
                 .worktrees
-                .open("github.com", "octocat", "Hello-World", 7)
+                .open("github.com", "octocat", "Hello-World", 7, &Turns::default())
                 .await;
             opened.map(|_| ())
         };

@@ -11,6 +11,7 @@ use docent_store::{Draft, RepoId, Store};
 use tauri::async_runtime::JoinHandle;
 use tokio::sync::RwLock;
 
+use crate::agent_answer::Turns;
 use crate::changed_files::{self, FileBlobs, PullRange};
 use crate::closed;
 use crate::command_error::CommandError;
@@ -19,7 +20,8 @@ use crate::evict::{self, evict};
 use crate::moves::MovesCache;
 use crate::reanchor;
 use crate::transcripts::Transcripts;
-use crate::worktree::{self, OpenedPr};
+use crate::viewed::PullRef;
+use crate::worktree::{self, Found, OpenedPr};
 
 /// Read while a PR's worktree is being opened, its files listed, diffed or
 /// searched for moves, or its comments saved or re-anchored; written while worktrees
@@ -49,30 +51,50 @@ impl Worktrees {
     /// Opens a PR in its worktree, then enforces the disk cap in the
     /// background, so the PR shows without waiting for it. Evicts after a
     /// failed open too: an eviction may have been left to this one.
+    ///
+    /// An agent can go on working while its PR is opened at the head it is
+    /// reading. At a new one, the PR's run in `lenses` is stopped first, and
+    /// any other agent in the worktree refuses the open.
     pub async fn open(
         &self,
         host: &str,
         owner: &str,
         name: &str,
         number: u64,
+        lenses: &Turns,
     ) -> (Result<OpenedPr, CommandError>, JoinHandle<()>) {
-        let opened = {
-            let _opening = self.in_use.read().await;
-            if let Err(err) = self.refuse_if_busy(host, owner, name, number).await {
-                return (Err(err), self.evict_soon());
-            }
-            worktree::open(
-                &self.store,
-                &self.git,
-                &self.root,
-                host,
-                owner,
-                name,
-                number,
-            )
-            .await
-        };
+        let opened = self.open_pr(host, owner, name, number, lenses).await;
         (opened, self.evict_soon())
+    }
+
+    async fn open_pr(
+        &self,
+        host: &str,
+        owner: &str,
+        name: &str,
+        number: u64,
+        lenses: &Turns,
+    ) -> Result<OpenedPr, CommandError> {
+        let Self {
+            store, git, root, ..
+        } = self;
+        let opening = self.in_use.read().await;
+        let fetched = match worktree::fetch(store, git, root, host, owner, name, number).await? {
+            Found::Unbound(repo) => return Ok(OpenedPr::Unbound { repo }),
+            Found::Fetched(fetched) => fetched,
+        };
+        if fetched.at_head {
+            // No agent comes or goes while `opening` is held.
+            let agent_in_it = self.busy_now().contains_key(&(fetched.repo, number));
+            return worktree::show(store, git, &fetched, agent_in_it).await;
+        }
+        // Let go of meanwhile: a run that is still getting ready waits for
+        // the worktrees before it can see that it was stopped.
+        drop(opening);
+        lenses.stop(&pull_ref(host, owner, name, number)).await;
+        let _opening = self.in_use.read().await;
+        self.refuse_if_agent_running(fetched.repo, number, "opening the PR at its new commits")?;
+        worktree::show(store, git, &fetched, false).await
     }
 
     /// Runs `read`, which reads a PR's open worktree, then enforces the disk
@@ -208,14 +230,17 @@ impl Worktrees {
     /// Removes a PR's worktree because the user asked, as eviction does: its
     /// pins, pending comments, Viewed ticks and Explain answers stay for when
     /// it is opened again. Waits for any open, listing or eviction to finish.
-    /// Refused while an agent is in it; one already gone is fine.
+    /// Stops the PR's run in `lenses`, and is refused while any other agent is
+    /// in the worktree. One already gone is fine.
     pub async fn remove(
         &self,
         host: &str,
         owner: &str,
         name: &str,
         number: u64,
+        lenses: &Turns,
     ) -> Result<(), CommandError> {
+        lenses.stop(&pull_ref(host, owner, name, number)).await;
         let _removing = self.in_use.write().await;
         // Not the watched repos: a PR stays in Open reviews after its repo is
         // unwatched, and can't be opened then.
@@ -251,7 +276,7 @@ impl Worktrees {
 
     /// Marks `number` of `host:owner/name`'s worktree as having an agent in
     /// it, until the returned `Held` is dropped. Until then it isn't evicted,
-    /// removed or opened again, which could move it to another commit. Waits
+    /// removed or moved to another commit. Waits
     /// for any open, listing or eviction in progress to finish first. Refused
     /// unless the PR's worktree is open, in Docent's worktrees folder itself.
     pub async fn hold(
@@ -288,21 +313,6 @@ impl Worktrees {
             key,
             path,
         })
-    }
-
-    /// Refuses to open a PR with an agent in its worktree.
-    async fn refuse_if_busy(
-        &self,
-        host: &str,
-        owner: &str,
-        name: &str,
-        number: u64,
-    ) -> Result<(), CommandError> {
-        let Ok(repo) = self.store.watched_repo_named(host, owner, name).await else {
-            // Opening says why.
-            return Ok(());
-        };
-        self.refuse_if_agent_running(repo.id, number, "opening the PR again")
     }
 
     /// Refuses with "… before `doing`." if an agent is in the PR's worktree.
@@ -353,6 +363,15 @@ impl Worktrees {
     }
 }
 
+fn pull_ref(host: &str, owner: &str, name: &str, number: u64) -> PullRef {
+    PullRef {
+        host: host.to_string(),
+        owner: owner.to_string(),
+        repo: name.to_string(),
+        number,
+    }
+}
+
 /// An agent's claim on a PR's worktree, given up when dropped.
 #[derive(Debug)]
 pub struct Held {
@@ -387,6 +406,7 @@ impl Drop for Held {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::pr_fixture::soon;
     use crate::transcripts::Known;
     use docent_git::WorktreesRoot;
     use docent_store::NewRepo;
@@ -463,6 +483,19 @@ mod tests {
             ]);
         }
 
+        /// Gives a PR a new head, with `a.txt` saying `text`.
+        fn push(&self, number: u64, text: &str) {
+            std::fs::write(self.dir.path().join("clone/a.txt"), text).expect("write");
+            self.sh_git(&["add", "a.txt"]);
+            self.sh_git(&["commit", "--quiet", "-m", text]);
+            self.sh_git(&["update-ref", &format!("refs/pull/{number}/head"), "HEAD"]);
+        }
+
+        /// What `a.txt` says in a PR's worktree.
+        fn text(&self, number: u64) -> String {
+            std::fs::read_to_string(self.folder(number).join("a.txt")).expect("read")
+        }
+
         fn marker(&self, name: &str) -> PathBuf {
             self.dir.path().join(name)
         }
@@ -495,8 +528,17 @@ mod tests {
     }
 
     async fn open(worktrees: Worktrees, number: u64) -> Result<OpenedPr, CommandError> {
+        open_over(worktrees, number, &Turns::default()).await
+    }
+
+    /// Opens a PR that `lenses` may be running on.
+    async fn open_over(
+        worktrees: Worktrees,
+        number: u64,
+        lenses: &Turns,
+    ) -> Result<OpenedPr, CommandError> {
         let (opened, evicting) = worktrees
-            .open("github.com", "octocat", "Hello-World", number)
+            .open("github.com", "octocat", "Hello-World", number, lenses)
             .await;
         evicting.await.expect("eviction finishes");
         opened
@@ -745,20 +787,47 @@ mod tests {
         assert!(!f.folder(1).exists());
     }
 
-    /// The denial: opening the PR again would move its worktree to another
-    /// commit under the agent.
+    /// The denial: opening the PR at its new head would move the worktree to
+    /// another commit under the agent.
     #[tokio::test]
-    async fn a_pr_with_an_agent_in_it_is_not_opened_again() {
+    async fn a_pr_with_an_agent_in_it_is_not_opened_at_a_new_head() {
         let f = Fixture::new().await;
+        f.push(1, "first");
         f.open(1).await.expect("opens");
         let held = hold(&f, 1).await.expect("holds");
+        f.push(1, "second");
 
         let err = f.open(1).await.expect_err("refused");
 
         assert_eq!(err.kind, "agent_running");
+        assert_eq!(f.text(1), "first");
         f.open(2).await.expect("other PRs open");
         drop(held);
         f.open(1).await.expect("opens once the agent is done");
+        assert_eq!(f.text(1), "second");
+    }
+
+    /// The agent is reading it, so not even a change that doesn't belong
+    /// there is undone under it.
+    #[tokio::test]
+    async fn a_pr_opens_again_at_the_same_head_without_touching_its_agents_worktree() {
+        let f = Fixture::new().await;
+        f.push(1, "first");
+        let first = f.open(1).await.expect("opens");
+        let held = hold(&f, 1).await.expect("holds");
+        std::fs::write(f.folder(1).join("a.txt"), "changed").unwrap();
+
+        let again = f.open(1).await.expect("opens again");
+
+        let head = |opened: &OpenedPr| match opened {
+            OpenedPr::Ready { head_sha, .. } => head_sha.clone(),
+            OpenedPr::Unbound { .. } => panic!("unbound"),
+        };
+        assert_eq!(head(&again), head(&first));
+        assert_eq!(f.text(1), "changed");
+        drop(held);
+        f.open(1).await.expect("opens");
+        assert_eq!(f.text(1), "first", "put back with no agent in it");
     }
 
     #[tokio::test]
@@ -766,12 +835,77 @@ mod tests {
         let f = Fixture::new().await;
         f.open(1).await.expect("opens");
         let (first, second) = (hold(&f, 1).await.unwrap(), hold(&f, 1).await.unwrap());
+        f.push(1, "moved on");
 
         drop(first);
 
         assert_eq!(f.open(1).await.unwrap_err().kind, "agent_running");
         drop(second);
         f.open(1).await.expect("opens");
+    }
+
+    /// A lens running on PR 1 until it is told to stop.
+    async fn lens_running(f: &Fixture, lenses: &Turns) -> JoinHandle<()> {
+        let turn = lenses.start(&pr_1());
+        let held = hold(f, 1).await.expect("holds");
+        let (started, running) = tokio::sync::oneshot::channel();
+        let lens = tauri::async_runtime::spawn(async move {
+            let _running = turn.running.lock().await;
+            started.send(()).unwrap();
+            turn.cancel.cancelled().await;
+            drop(held);
+        });
+        running.await.unwrap();
+        lens
+    }
+
+    fn pr_1() -> PullRef {
+        PullRef {
+            host: "github.com".into(),
+            owner: "octocat".into(),
+            repo: "Hello-World".into(),
+            number: 1,
+        }
+    }
+
+    #[tokio::test]
+    async fn opening_a_pr_stops_its_lens_only_if_the_head_is_new() {
+        let f = Fixture::new().await;
+        f.push(1, "first");
+        f.open(1).await.expect("opens");
+        let lenses = Turns::default();
+        let lens = lens_running(&f, &lenses).await;
+        let open = || open_over(f.worktrees.clone(), 1, &lenses);
+
+        open().await.expect("opens at the same head");
+        assert!(!lens.inner().is_finished(), "stopped by the same head");
+        f.ssh_runs("exit 1");
+        open().await.expect_err("the fetch fails");
+        assert!(!lens.inner().is_finished(), "stopped by a failed open");
+        let clone = f.dir.path().canonicalize().unwrap().join("clone");
+        f.ssh_runs(&format!("exec git upload-pack {}", clone.display()));
+        f.push(1, "second");
+
+        soon(open()).await.expect("opens at the new head");
+
+        lens.await.unwrap();
+        assert_eq!(f.text(1), "second");
+    }
+
+    #[tokio::test]
+    async fn removing_a_worktree_stops_the_lens_in_it() {
+        let f = Fixture::new().await;
+        f.open(1).await.expect("opens");
+        let lenses = Turns::default();
+        let lens = lens_running(&f, &lenses).await;
+
+        let removing = f
+            .worktrees
+            .remove("github.com", "octocat", "Hello-World", 1, &lenses);
+        soon(removing).await.expect("removes");
+
+        lens.await.unwrap();
+        assert!(!f.folder(1).exists());
     }
 
     /// An agent never runs in a folder Docent didn't open, or no longer has.
@@ -822,7 +956,13 @@ mod tests {
 
     async fn remove(f: &Fixture, number: u64) -> Result<(), CommandError> {
         f.worktrees
-            .remove("github.com", "octocat", "Hello-World", number)
+            .remove(
+                "github.com",
+                "octocat",
+                "Hello-World",
+                number,
+                &Turns::default(),
+            )
             .await
     }
 
@@ -929,7 +1069,7 @@ mod tests {
         let worktrees = f.worktrees.clone();
         let removing = tokio::spawn(async move {
             worktrees
-                .remove("github.com", "octocat", "Hello-World", 1)
+                .remove("github.com", "octocat", "Hello-World", 1, &Turns::default())
                 .await
         });
 
@@ -961,7 +1101,7 @@ mod tests {
         assert_eq!(f.open(1).await.unwrap_err().kind, "not_watched");
 
         f.worktrees
-            .remove("GitHub.com", "OctoCat", "hello-world", 1)
+            .remove("GitHub.com", "OctoCat", "hello-world", 1, &Turns::default())
             .await
             .expect("removes, whatever case the PR is named in");
 

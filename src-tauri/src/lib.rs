@@ -75,6 +75,8 @@ struct AppState {
     moves: moves::MovesCache,
     explains: agent_answer::Turns,
     summaries: agent_answer::Turns,
+    /// The Bugs lens's runs.
+    bugs: agent_answer::Turns,
     /// The agent runs whose transcripts are being written, or were read.
     known_runs: transcripts::Known,
     /// Stopped when the app quits.
@@ -241,8 +243,8 @@ async fn clone_repo(
 
 /// Opens PR `number` of `owner/repo` on `host` in its own worktree, under
 /// Docent's data folder. An unbound repo comes back as `unbound`, for the UI
-/// to offer Bind or Clone. Stops the PR's Explain and summary first: the
-/// worktree may move to another commit.
+/// to offer Bind or Clone. Stops the PR's Explain and summary first, and its
+/// Bugs run only if the worktree has to move to another commit.
 #[tauri::command]
 async fn open_pr_worktree(
     host: String,
@@ -263,7 +265,7 @@ async fn open_pr_worktree(
     let worktrees = worktrees(&app, &state, &store).await?;
     // The eviction carries on in the background.
     let (opened, _evicting) = worktrees
-        .open(&pr.host, &pr.owner, &pr.repo, pr.number)
+        .open(&pr.host, &pr.owner, &pr.repo, pr.number, &state.bugs)
         .await;
     opened
 }
@@ -275,8 +277,8 @@ async fn list_open_reviews(store: State<'_, Store>) -> Result<Vec<OpenReview>, C
     Ok(store.open_reviews().await?)
 }
 
-/// Removes a PR's worktree, which takes it out of Open reviews. Refused while
-/// an agent is running in it. The UI names the PR, never a path.
+/// Removes a PR's worktree, which takes it out of Open reviews. Stops its Bugs
+/// run, and is refused while another agent is running in it. The UI names the PR, never a path.
 #[tauri::command]
 async fn remove_pr_worktree(
     pr: viewed::PullRef,
@@ -286,7 +288,7 @@ async fn remove_pr_worktree(
 ) -> Result<(), CommandError> {
     let worktrees = worktrees(&app, &state, &store).await?;
     worktrees
-        .remove(&pr.host, &pr.owner, &pr.repo, pr.number)
+        .remove(&pr.host, &pr.owner, &pr.repo, pr.number, &state.bugs)
         .await
 }
 
