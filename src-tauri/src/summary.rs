@@ -154,6 +154,7 @@ pub async fn summarize(
     let run = RunRequest {
         pr,
         profile,
+        head_sha: range.head_sha.clone(),
         title: "PR summary".to_string(),
         prompt: summary_prompt(&lens, &subject),
     };

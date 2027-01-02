@@ -315,6 +315,21 @@ impl Worktrees {
         })
     }
 
+    /// The commit that `held`'s worktree is at, and stays at while it's held.
+    pub async fn head(&self, held: &Held) -> Result<Option<String>, CommandError> {
+        let (repo, number) = held.key;
+        let recorded = self.store.worktrees().await?;
+        let worktree = recorded
+            .iter()
+            .find(|w| w.repo_id == repo && w.number == number);
+        let Some(worktree) = worktree else {
+            return Ok(None);
+        };
+        let dest = WorktreesRoot::new(&self.root).pr(repo, number);
+        let clone = Path::new(&worktree.clone_path);
+        Ok(self.git.worktree_head(clone, &dest).await?)
+    }
+
     /// Refuses with "… before `doing`." if an agent is in the PR's worktree.
     fn refuse_if_agent_running(
         &self,

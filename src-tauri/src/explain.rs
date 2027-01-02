@@ -235,6 +235,7 @@ async fn prepare(
     let run = RunRequest {
         pr,
         profile,
+        head_sha: range.head_sha.clone(),
         title: format!("Explain {path}"),
         prompt,
     };

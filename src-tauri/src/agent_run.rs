@@ -17,6 +17,8 @@ use crate::worktrees::Worktrees;
 pub struct RunRequest {
     pub pr: PullRef,
     pub profile: ProfileId,
+    /// The commit that `prompt` is about.
+    pub head_sha: String,
     /// What the run is for, to name it by later.
     pub title: String,
     pub prompt: String,
@@ -24,7 +26,7 @@ pub struct RunRequest {
 
 /// Runs the requested agent on the PR, in its open worktree, streaming what
 /// happens to `events` and to a transcript. Refused unless the PR is trusted
-/// now. The worktree stays where it is until the run ends.
+/// now, and its worktree is at the commit the prompt is about. The worktree stays where it is until the run ends.
 pub async fn run_agent(
     forge: &impl Forge,
     worktrees: &Worktrees,
@@ -36,6 +38,7 @@ pub async fn run_agent(
     let RunRequest {
         pr,
         profile,
+        head_sha,
         title,
         prompt,
     } = request;
@@ -54,6 +57,13 @@ pub async fn run_agent(
     }
     if cancel.is_cancelled() {
         return Ok(RunEnd::Cancelled);
+    }
+    // Opened at a new head while the prompt was being written.
+    if worktrees.head(&held).await?.as_ref() != Some(head_sha) {
+        return Err(CommandError {
+            kind: "pr_moved",
+            message: "The PR has new commits. Open it again, then ask again.".to_string(),
+        });
     }
     let transcripts = &worktrees.transcripts;
     let mut transcript = transcripts
@@ -222,6 +232,7 @@ mod tests {
             RunRequest {
                 pr: pr(),
                 profile: self.profile,
+                head_sha: self.f.sh_git(&["rev-parse", "pr"]),
                 title: "Explain README.md".into(),
                 prompt: "Explain this.".into(),
             }
@@ -352,6 +363,26 @@ mod tests {
 
         assert!(ended.is_err());
         assert!(h.ran_in().is_empty());
+    }
+
+    /// The denial: the PR was opened at a new head while the prompt was being
+    /// written, so the agent would read other code than it was told about.
+    #[tokio::test]
+    async fn no_agent_starts_at_another_commit_than_its_prompt_is_about() {
+        let h = Hostile::new().await;
+        let request = h.request();
+        h.f.push(&[("README.md", "changed")]).await;
+        h.f.store.trust_repo(h.f.repo, "R_hello").await.unwrap();
+        let forge = FakeForge::with_origin(crate::pr_fixture::same_repo());
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let cancel = CancellationToken::new();
+
+        let running = run_agent(&forge, &h.worktrees, &h.agent, &request, tx, cancel);
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(5), running).await;
+
+        assert_eq!(ended.expect("refused").unwrap_err().kind, "pr_moved");
+        assert!(h.ran_in().is_empty());
+        assert!(h.markers().is_empty());
     }
 
     #[tokio::test]
@@ -536,6 +567,7 @@ mod tests {
         let request = RunRequest {
             pr: self::pr(),
             profile,
+            head_sha: pr.head.clone(),
             title: "Explain a.txt".into(),
             prompt: "Why?".into(),
         };
