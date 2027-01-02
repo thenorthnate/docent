@@ -52,7 +52,7 @@ pub async fn create_draft(
     let repo = store
         .watched_repo_named(&range.host, &range.owner, &range.repo)
         .await?;
-    let (clone, dest) = pr_worktree(store, git, worktrees, range).await?;
+    let (clone, dest) = pr_worktree(store, git, worktrees, &range.pr()).await?;
     let (base, head) = (&range.base_sha, &range.head_sha);
     let merge_base = git
         .merge_base(&clone.path, &clone.remote, &dest, base, head)

@@ -92,7 +92,7 @@ async fn held_back(
     has_profile: bool,
 ) -> Result<Option<HeldBack>, CommandError> {
     let store = &worktrees.store;
-    let trust = trust::pull_trust(forge, store, &range.pr()).await?;
+    let trust = trust::pull_trust(forge, worktrees, &range.pr()).await?;
     if !trust.is_trusted() {
         return Ok(Some(HeldBack::Untrusted));
     }
@@ -190,7 +190,7 @@ async fn merge_base(worktrees: &Worktrees, range: &PullRange) -> Result<String, 
         store, git, root, ..
     } = worktrees;
     let read = async {
-        let (clone, dest) = pr_worktree(store, git, root, range).await?;
+        let (clone, dest) = pr_worktree(store, git, root, &range.pr()).await?;
         let (base, head) = (&range.base_sha, &range.head_sha);
         let found = git.merge_base(&clone.path, &clone.remote, &dest, base, head);
         Ok(found.await?)
@@ -204,7 +204,7 @@ async fn files(worktrees: &Worktrees, range: &PullRange) -> Result<Vec<SummaryFi
         store, git, root, ..
     } = worktrees;
     let read = async {
-        let (clone, dest) = pr_worktree(store, git, root, range).await?;
+        let (clone, dest) = pr_worktree(store, git, root, &range.pr()).await?;
         let (base, head) = (&range.base_sha, &range.head_sha);
         let files = git
             .changed_files(&clone.path, &clone.remote, &dest, base, head)
@@ -245,7 +245,7 @@ async fn diff(
         }
         let _reading = in_use.read().await;
         // Looked up each time, as it may have been removed since the last.
-        let (clone, dest) = pr_worktree(store, git, root, range).await?;
+        let (clone, dest) = pr_worktree(store, git, root, &range.pr()).await?;
         let patch = git.file_patch(&clone.path, &dest, merge_base, &range.head_sha, file);
         diff.push_str(&patch.await?);
     }
@@ -326,6 +326,7 @@ mod tests {
         pr.forge = std::mem::take(&mut pr.forge).and_origin(PullOrigin {
             repo_id: "R_hello".into(),
             head_repo: HeadRepo::Fork,
+            branch: "pr".into(),
         });
 
         assert_eq!(
@@ -336,6 +337,20 @@ mod tests {
 
         assert_eq!(asked.unwrap_err().kind, "untrusted");
         assert!(!pr.agent_started());
+
+        // Trusted at this commit it starts, but not after the next push.
+        trust::trust_head(&pr.forge, &pr.worktrees, &pull_ref(), &pr.head)
+            .await
+            .unwrap();
+        assert_ne!(
+            pr.on_open().await,
+            held_back(json!({ "kind": "untrusted" }))
+        );
+        pr.head = pr.f.push(&[("a.txt", "one\n2\n3\n")]).await;
+        assert_eq!(
+            pr.on_open().await,
+            held_back(json!({ "kind": "untrusted" }))
+        );
     }
 
     #[tokio::test]

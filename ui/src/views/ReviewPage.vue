@@ -136,6 +136,11 @@ watch(
   { immediate: true },
 );
 
+// Opening the worktree can move it to another commit, and trust in a branch or fork PR is for one commit.
+watch(headSha, (sha) => {
+  if (sha) void trust.load();
+});
+
 /** Reads the PR again after your review went out, for the header and Timeline to show it. */
 async function refresh(opened: NonNullable<typeof pr.value>) {
   // You left and came back while it was sent, and what's being read may predate it.

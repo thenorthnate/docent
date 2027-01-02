@@ -321,7 +321,17 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | Forge can't be asked | The PR is untrusted, and the card says why, with **Retry**. No earlier answer is reused |
 | What trust is tied to | The forge's own ID for the repo, stored when trust is granted and compared each time. Another repo that takes the name of a renamed or deleted one isn't trusted; a plain rename keeps its trust |
 | Unwatching a repo | Keeps its trust, like its binding, so watching it again doesn't ask twice. It covers nothing while unwatched. Revoking is Settings' job (#140) |
-| The `trust` table | Only the columns repo trust needs. Branch and PR trust add theirs (#135) |
+| The `trust` table | Only the columns repo trust needs. Branch and PR trust added theirs (#135) |
+
+### Added while building branch and PR trust (#135)
+
+| Topic | Decision |
+|---|---|
+| Which commit is trusted | The one the dialog named, and only if the PR's worktree is at it when you answer. The core reads the worktree's `HEAD` each time; neither the forge nor the webview says what it is |
+| A checkout that stops partway | Git writes files before it moves `HEAD`, so the worktree would pass off the new commit's files as the trusted one. Docent marks the worktree while it moves; a marked one has no commit to trust, and is made afresh the next time the PR opens |
+| A PR with no open worktree | Only repo trust can cover it or be given: there is no commit to trust |
+| Branch or PR | The core chooses, from where the forge says the branch is. Trust in a branch covers every PR from it at that commit; trust in a fork PR covers that PR alone |
+| Trusting again after a push | Replaces the old commit, so going back to it asks again |
 
 ### Added while building agent profiles (#136)
 
@@ -362,7 +372,7 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 |---|---|
 | The `?` from the keyboard | One tab stop, moved between hunks with the up and down arrows. A button per hunk couldn't all be reached, as CodeMirror only draws what is near the screen |
 | How the `?` is drawn | One button laid over the diff. A CodeMirror widget can't go on the unified view's deleted lines |
-| `?` where repo trust wouldn't help (a fork PR, or trust that can't be checked) | No dialog: the Explain tab shows the trust card, which says why |
+| `?` where there is no trust to give (a fork PR whose worktree isn't open, or trust that can't be checked) | No dialog: the Explain box shows the trust card, which says why. A fork PR with an open worktree gets the dialog (#135) |
 | Choosing a profile from Explain | Saves it as the repo's own, not its account's, so other repos don't change |
 
 ### Added while building Explain (#144)

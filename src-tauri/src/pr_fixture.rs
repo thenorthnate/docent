@@ -64,6 +64,17 @@ impl Fixture {
         f
     }
 
+    pub fn worktrees(&self) -> Worktrees {
+        Worktrees {
+            in_use: InUse::default(),
+            busy: Busy::default(),
+            store: self.store.clone(),
+            git: self.git.clone(),
+            root: self.data.path().to_path_buf(),
+            transcripts: Transcripts::new(self.data.path().join("transcripts"), Known::default()),
+        }
+    }
+
     pub fn sh_git(&self, args: &[&str]) -> String {
         let output = std::process::Command::new("git")
             .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
@@ -196,14 +207,7 @@ impl Pr {
             .await
             .unwrap();
         f.store.trust_repo(f.repo, "R_hello").await.unwrap();
-        let worktrees = Worktrees {
-            in_use: InUse::default(),
-            busy: Busy::default(),
-            store: f.store.clone(),
-            git: f.git.clone(),
-            root: f.data.path().to_path_buf(),
-            transcripts: Transcripts::new(f.data.path().join("transcripts"), Known::default()),
-        };
+        let worktrees = f.worktrees();
         let forge = FakeForge::with_overview(overview(&f)).and_origin(same_repo());
         Self {
             f,
@@ -253,6 +257,7 @@ pub fn same_repo() -> PullOrigin {
     PullOrigin {
         repo_id: "R_hello".into(),
         head_repo: HeadRepo::Same,
+        branch: "pr".into(),
     }
 }
 

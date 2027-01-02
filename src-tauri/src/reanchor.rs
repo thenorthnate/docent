@@ -28,7 +28,7 @@ pub async fn reanchor_drafts(
     if drafts.is_empty() {
         return Ok(drafts);
     }
-    let (clone, dest) = pr_worktree(store, git, worktrees, range).await?;
+    let (clone, dest) = pr_worktree(store, git, worktrees, &range.pr()).await?;
     let (base, head) = (&range.base_sha, &range.head_sha);
     let merge_base = git
         .merge_base(&clone.path, &clone.remote, &dest, base, head)

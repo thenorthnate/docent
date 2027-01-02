@@ -22,6 +22,7 @@ pub use drafts::{Draft, DraftId, NewDraft};
 pub use profiles::{AgentProfile, EnvVar, NewAgentProfile, ProfileId};
 pub use reanchor::{Anchor, LineChange, Side, reanchor};
 pub use summaries::SummaryScope;
+pub use trust::HeadScope;
 
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};

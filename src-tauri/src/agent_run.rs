@@ -45,7 +45,7 @@ pub async fn run_agent(
         .await?;
     // Decided once the worktree is held, which may have waited, and before
     // anything starts: opening a session can run the repo's code.
-    let trust = trust::pull_trust(forge, &worktrees.store, pr).await?;
+    let trust = trust::pull_trust(forge, worktrees, pr).await?;
     if !trust.is_trusted() {
         return Err(CommandError {
             kind: "untrusted",
@@ -98,8 +98,7 @@ mod tests {
     use super::*;
     use crate::pr_fixture::Fixture;
     use crate::pr_fixture::{Pr, end_turn, says, soon};
-    use crate::transcripts::{Entry, Known, Run, Transcripts};
-    use crate::worktrees::{Busy, InUse};
+    use crate::transcripts::{Entry, Run};
     use docent_agents::{AcpBackend, RunningAgents};
     use docent_agents::{AgentInfo, LaunchError};
     use docent_forge::{FakeForge, HeadRepo, PullOrigin};
@@ -201,14 +200,7 @@ mod tests {
             };
             profiles::create(&f.store, profile).await.unwrap();
             let profile = f.store.agent_profiles().await.unwrap()[0].id;
-            let worktrees = Worktrees {
-                in_use: InUse::default(),
-                busy: Busy::default(),
-                store: f.store.clone(),
-                git: f.git.clone(),
-                root: f.data.path().to_path_buf(),
-                transcripts: Transcripts::new(f.data.path().join("transcripts"), Known::default()),
-            };
+            let worktrees = f.worktrees();
             Self {
                 f,
                 worktrees,
@@ -256,6 +248,7 @@ mod tests {
             let forge = FakeForge::with_origin(PullOrigin {
                 repo_id: "R_hello".into(),
                 head_repo,
+                branch: "pr".into(),
             });
             let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
             let cancel = CancellationToken::new();
@@ -332,6 +325,33 @@ mod tests {
         assert_eq!(h.markers(), ["claude-hook", "kiro-hook", "mcp"]);
     }
 
+    /// The denial: trust in a branch or fork PR is for the commit the worktree
+    /// was at, so an agent runs there and not on what was pushed since.
+    #[tokio::test]
+    async fn no_agent_starts_on_a_push_since_a_branch_or_pr_was_trusted() {
+        for head_repo in [HeadRepo::Same, HeadRepo::Fork] {
+            let h = Hostile::new().await;
+            let forge = FakeForge::with_origin(PullOrigin {
+                repo_id: "R_hello".into(),
+                head_repo,
+                branch: "pr".into(),
+            });
+            let trusted = h.f.sh_git(&["rev-parse", "pr"]);
+            trust::trust_head(&forge, &h.worktrees, &pr(), &trusted)
+                .await
+                .unwrap();
+            let (ended, _) = h.run(head_repo, false).await;
+            assert_eq!(ended.expect("runs"), RunEnd::Cancelled, "{head_repo:?}");
+            assert_eq!(h.ran_in().len(), 1);
+
+            h.f.push(&[("README.md", "pushed")]).await;
+            let (ended, _) = h.run(head_repo, false).await;
+
+            assert_eq!(ended.unwrap_err().kind, "untrusted", "{head_repo:?}");
+            assert_eq!(h.ran_in().len(), 1, "{head_repo:?}: an agent started");
+        }
+    }
+
     /// The forge can't say where the branch is, so the PR is untrusted.
     #[tokio::test]
     async fn no_agent_starts_when_the_forge_cannot_say() {
@@ -360,6 +380,7 @@ mod tests {
         let forge = FakeForge::with_origin(PullOrigin {
             repo_id: "R_hello".into(),
             head_repo: HeadRepo::Same,
+            branch: "pr".into(),
         });
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let cancel = CancellationToken::new();
@@ -394,6 +415,7 @@ mod tests {
         let forge = FakeForge::with_origin(PullOrigin {
             repo_id: "R_hello".into(),
             head_repo: HeadRepo::Same,
+            branch: "pr".into(),
         });
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let cancel = CancellationToken::new();

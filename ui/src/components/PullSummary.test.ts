@@ -12,7 +12,7 @@ import type { PullTrust } from "@/stores/trust";
 
 const PR = { host: "github.com", owner: "octocat", repo: "Hello-World", number: 1347 };
 const RANGE = { ...PR, base_sha: "b".repeat(40), head_sha: "a".repeat(40) };
-const TRUSTED: PullTrust = { trusted: true, head_repo: "same" };
+const TRUSTED: PullTrust = { trusted: true, head_repo: "same", branch: "fix-typo", head_sha: null, reset: false };
 const STARTS: SummaryOnOpen = { summary: null, held_back: null };
 
 type End = "finished" | "cancelled";
@@ -137,11 +137,11 @@ describe("PullSummary", () => {
 
   it("offers the trust dialog on an untrusted PR, and starts once it's trusted", async () => {
     let trusted = false;
-    const { count, summary, press } = await mountApp({ trust: () => ({ trusted, head_repo: "same" }) });
+    const { count, summary, press } = await mountApp({ trust: () => ({ ...TRUSTED, trusted }) });
     expect(count("summary_on_open")).toBe(0);
-    expect(summary().findAll("button").map((button) => button.text())).toEqual(["Trust repo…"]);
+    expect(summary().findAll("button").map((button) => button.text())).toEqual(["Trust…"]);
 
-    await press("Trust repo…");
+    await press("Trust…");
     trusted = true;
     const dialog = document.querySelector("[role=dialog]");
     const confirm = [...(dialog?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes("Trust repo"));

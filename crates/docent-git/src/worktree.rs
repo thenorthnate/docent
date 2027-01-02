@@ -51,16 +51,14 @@ impl Git {
 
         // Again, since the fetch can take minutes.
         dest.check_inside()?;
-        if self.is_worktree_of(clone, dest.path()).await? {
-            // The worktree is Docent's and read-only, so `--force` throws away
-            // anything written there rather than refusing to move.
-            self.run_hardened(
-                dest.path(),
-                &["checkout", "--quiet", "--detach", "--force", &sha],
-                TIMEOUT,
-            )
-            .await?;
-        } else {
+        let mut exists = self.is_worktree_of(clone, dest.path()).await?;
+        if exists && is_half_moved(dest.path()) {
+            // It may hold files of a commit that is neither its HEAD nor the
+            // one wanted now, and git would leave them there.
+            self.evict_pr_worktree(clone, dest).await?;
+            exists = false;
+        }
+        if !exists {
             // A folder git doesn't list (say, from a crash mid-create) would
             // make `worktree add` fail with "already exists".
             dest.clear_stray()?;
@@ -69,16 +67,54 @@ impl Git {
             self.run_hardened(
                 clone,
                 &[
-                    "worktree", "add", "--quiet", "--force", "--detach", dest_str, &sha,
+                    "worktree",
+                    "add",
+                    "--quiet",
+                    "--force",
+                    "--no-checkout",
+                    "--detach",
+                    dest_str,
+                    &sha,
                 ],
                 TIMEOUT,
             )
             .await?;
         }
+        // Git writes the files before it moves HEAD. If it stops partway, HEAD
+        // would pass off the new commit's files as the old one.
+        let moving = moving_mark(dest.path()).ok_or_else(|| missing(dest.path()))?;
+        let failed = |err: std::io::Error| GitError::Failed(format!("{}: {err}", moving.display()));
+        std::fs::write(&moving, "").map_err(failed)?;
+        // The worktree is Docent's and read-only, so `--force` throws away
+        // anything written there rather than refusing to move.
+        self.run_hardened(
+            dest.path(),
+            &["checkout", "--quiet", "--detach", "--force", &sha],
+            TIMEOUT,
+        )
+        .await?;
+        std::fs::remove_file(&moving).map_err(failed)?;
         Ok(PrWorktree {
             path: dest.path().to_path_buf(),
             head_sha: sha,
         })
+    }
+
+    /// The commit checked out in `dest`, an open worktree of `clone`. One whose
+    /// last checkout is under way or stopped partway counts as missing.
+    pub async fn pr_worktree_head(
+        &self,
+        clone: &Path,
+        dest: &PrWorktreePath,
+    ) -> Result<String, GitError> {
+        let worktree = self.checked_worktree(clone, dest).await?;
+        let args = ["rev-parse", "--verify", "HEAD^{commit}"];
+        let sha = self.run_hardened(worktree, &args, TIMEOUT).await?;
+        // After HEAD is read, so a checkout that starts meanwhile is seen.
+        if is_half_moved(worktree) {
+            return Err(missing(worktree));
+        }
+        Ok(sha.trim().to_string())
     }
 
     /// Removes the worktree at `dest` and its PR's
@@ -220,6 +256,25 @@ impl Git {
             .filter_map(|line| line.strip_prefix("worktree "))
             .any(|path| resolve(Path::new(path)).is_some_and(|p| p == dest)))
     }
+}
+
+fn missing(worktree: &Path) -> GitError {
+    GitError::WorktreeMissing(worktree.display().to_string())
+}
+
+/// The file that is there while `worktree` is moved to another commit. In the
+/// clone's own folder for the worktree, which git deletes along with it, so no
+/// PR's files can take its place. `None` if the worktree isn't linked to one.
+fn moving_mark(worktree: &Path) -> Option<PathBuf> {
+    let link = std::fs::read_to_string(worktree.join(".git")).ok()?;
+    let git_dir = link.strip_prefix("gitdir: ")?.trim_end_matches('\n');
+    // Git can be set to write it relative to the worktree.
+    Some(worktree.join(git_dir).join("docent-moving"))
+}
+
+/// Whether `worktree`'s files may not be those of its HEAD.
+fn is_half_moved(worktree: &Path) -> bool {
+    moving_mark(worktree).is_none_or(|mark| mark.try_exists().unwrap_or(true))
 }
 
 /// `args` with [`NO_REPO_COMMANDS`] in front.

@@ -151,6 +151,9 @@ pub struct PullOrigin {
     /// through a rename, and no other repo can take it.
     pub repo_id: String,
     pub head_repo: HeadRepo,
+    /// The PR's branch, in whichever repo that is: a fork can give its branch
+    /// any name.
+    pub branch: String,
 }
 
 /// Whether a PR is still open.
