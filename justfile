@@ -57,6 +57,6 @@ dev:
 demo-setup:
     pnpm --filter docent-ui demo-setup
 
-# Save screenshots of a demo from ui/demos/ to target/demos/<name>/
+# Save screenshots of a demo in ui/demos/, which git ignores, to target/demos/<name>/
 demo name:
     pnpm --filter docent-ui demo {{quote(name)}}

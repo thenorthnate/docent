@@ -26,3 +26,6 @@ dist-ssr
 # Cargo workspace build output
 /target/
 *.tsbuildinfo
+
+# Each PR's demo, which stays out of the repo (see CONTRIBUTING.md)
+/ui/demos/*/

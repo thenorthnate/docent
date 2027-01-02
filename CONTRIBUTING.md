@@ -61,10 +61,40 @@ The reviewer should be able to see what a PR does without running the app. The t
 
 Run `just demo-setup` once to install the headless browser (a download of about 100 MB, kept outside the repo). Demos need no macOS permissions and can run beside `just dev`.
 
-Each demo is a folder in `ui/demos/`; copy [`inbox-to-diff`](ui/demos/inbox-to-diff/script.ts) to start one:
+**Don't commit demos.** A demo only helps the maintainer review its PR, and isn't used after that. Each one is a folder in `ui/demos/`, which git ignores; only the runner beside those folders is in the repo. If the PR changes what the runner does, that change is committed as usual.
+
+A demo has two files:
 
 - `mocks.ts` answers each Tauri command the UI calls. **Make all of it up**: nothing from your own store, accounts or private repos.
 - `script.ts` drives the page with [Playwright](https://playwright.dev/docs/api/class-page) and calls `shot` with a caption at each state worth seeing. Set `video: true` for changes such as dragging that stills don't show.
+
+To start one, create these and build on them:
+
+```ts
+// ui/demos/<name>/mocks.ts
+import type { Mocks } from "../core";
+
+export const mocks: Mocks = {
+  remove_closed_worktrees: () => null,
+  list_watched_repos: () => [{ id: 1, host: "github.com", owner: "parcel-demo", name: "dispatch", default_branch: "main", local_path: "/demo/dispatch" }],
+  list_sections: ({ sections }: { sections: string[] }) => sections.map(() => ({ pulls: [], failures: [], incomplete: [] })),
+};
+```
+
+```ts
+// ui/demos/<name>/script.ts
+import type { Demo } from "../record.ts";
+
+const demo: Demo = {
+  title: "Empty inbox",
+  async run({ page, shot }) {
+    await page.getByText("No review requests in your watched repos.").waitFor();
+    await shot("The inbox with no PRs waiting");
+  },
+};
+
+export default demo;
+```
 
 `just demo <name>` saves the numbered screenshots to `target/demos/<name>/`, with an `index.html` that shows them with their captions, ready to publish. It fails if a step fails, the page throws, or the UI calls a command the demo doesn't mock.
 
@@ -116,7 +146,7 @@ Once the maintainer says a PR is merged, the agent that worked on it cleans up. 
 
 1. **Confirm the merge.** `gh pr view <number> --json state` must say `MERGED`, and `git status` must be clean.
 2. **Pull `main`:** `git switch main`, then `git pull --ff-only`.
-3. **Delete the local branch.** PRs are squash-merged, so git doesn't see the branch as merged and `git branch -d` refuses. First check that nothing on it was left out of the merge: the branch tip (`git rev-parse <branch>`) must be the PR's last commit (`gh pr view <number> --json headRefOid`). If they match, run `git branch -D <branch>`, then `git fetch --prune`. If they don't, keep the branch. Leave other branches and worktrees alone.
+3. **Delete the local branch.** PRs are squash-merged, so git doesn't see the branch as merged and `git branch -d` refuses. First check that nothing on it was left out of the merge: the branch tip (`git rev-parse <branch>`) must be the PR's last commit (`gh pr view <number> --json headRefOid`). If they match, run `git branch -D <branch>`, then `git fetch --prune`, and delete the PR's demo folder from `ui/demos/` if it's still there: git ignores it, so switching branches leaves it behind. If they don't, keep the branch. Leave other branches and worktrees alone.
 4. **Tick tracking issues.** Check that each issue the PR closes is closed (if one is still open, ask the maintainer), and tick it on its milestone's tracking issue. If the PR was only part of an issue, leave that issue open and unticked.
 
 ## Dependencies
