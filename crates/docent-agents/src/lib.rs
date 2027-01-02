@@ -4,6 +4,7 @@
 
 mod acp;
 mod backend;
+mod findings;
 mod kiro;
 mod lens;
 mod lockdown;
@@ -14,6 +15,9 @@ mod run;
 
 pub use acp::AcpBackend;
 pub use backend::{AgentBackend, AgentInfo, LaunchError};
+pub use findings::{
+    Finding, Findings, MAX_FINDINGS, MalformedReply, REPLY_FORMAT, Severity, parse_findings,
+};
 pub use lens::{Lens, LensError};
 pub use process::RunningAgents;
 pub use profiles::ProfileError;

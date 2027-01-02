@@ -1,5 +1,5 @@
 //! Lenses: what an agent is asked to do, as Markdown files with frontmatter
-//! (PLAN §4, §5.12). Explain and the PR summary are the only ones so far.
+//! (PLAN §4, §5.12). Explain, the PR summary and Bugs are the only ones so far.
 
 /// A lens file: `key: value` lines between two `---` lines, then the prompt.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,6 +70,11 @@ impl Lens {
     pub fn summary() -> Result<Self, LensError> {
         Self::parse(include_str!("../../../lenses/summary.md"))
     }
+
+    /// The built-in Bugs lens.
+    pub fn bugs() -> Result<Self, LensError> {
+        Self::parse(include_str!("../../../lenses/bugs.md"))
+    }
 }
 
 #[cfg(test)]
@@ -115,6 +120,7 @@ mod tests {
         let built_in = [
             (Lens::explain(), "explain", "Explain"),
             (Lens::summary(), "summary", "Summary"),
+            (Lens::bugs(), "bugs", "Bugs"),
         ];
         for (lens, id, name) in built_in {
             let lens = lens.expect(id);

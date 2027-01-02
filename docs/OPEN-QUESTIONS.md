@@ -492,7 +492,7 @@ Decided after using the app. The review lifecycle is easier to follow in Review,
 | Review lifecycle | In Open reviews, for PRs opened in Docent, asked about by number rather than searched for. A fresh review request still brings a PR back, even if the author did nothing else. The cost: a PR reviewed only on the forge no longer comes back when its author replies |
 | Manual "Waiting on author" | On the review page's header, with **Undo**. Moves on PRs never opened in Docent are dropped, since nothing could undo them |
 | Review requests in unwatched repos | No longer mentioned (#45, closed) |
-| Auto-running lenses on a pinned PR | Goes with Pinned (#44, closed): lenses auto-run only on PRs that request your review, and on demand elsewhere. Look at this again when M3 is planned |
+| Auto-running lenses on a pinned PR | Goes with Pinned (#44, closed): lenses auto-run only on PRs that request your review, and on demand elsewhere. **Changed** when M3 was planned (#223, below): your review needn't be requested |
 
 ### Added while building the activity drawer (#155)
 
@@ -513,9 +513,26 @@ Decided after using the app. The review lifecycle is easier to follow in Review,
 | A worktree behind the forge's head | The threads stay where the forge's line numbers put them, with a note above the diff and a mark on each, as most are usually still right. The head comes in the same query as the threads, so the two always match |
 | Cards in split view | Threads, comments and Explain boxes count as part of their line's row, wrapped or not, so the other side gets a spacer as high. A moved block's header still pushes its own side down |
 
+### Decided while planning M3 (#223)
+
+| Topic | Decision |
+|---|---|
+| Modernize & lint | **Changed.** An Architecture lens replaces it: the design of a change and how it fits the rest of the codebase |
+| Linters | Move to M4b. They need the per-repo command list and a worktree they can write to, which both come with verification |
+| Re-running on the interdiff only | Moves to M4, which builds the interdiff. Until then every run covers the whole diff |
+| When lenses auto-run (Q3) | **Changed.** When the PR's worktree is created, rather than at each new head. Opening a PR to review it is the signal, so whether your review was requested no longer matters |
+| Leaving the PR | A lens run carries on, unlike Explain: it can take minutes |
+
 ### Added while building the Bugs lens (#225)
 
 | Topic | Decision |
 |---|---|
+| Where the reply's schema is | In Docent's code, beside what reads it, not in each lens file: it is the same for every lens, and editing a lens can't break it |
+| Severities | High, medium and low. Any other is malformed. Categories are free text, as custom lenses may have their own |
+| A finding's side | `LEFT` or `RIGHT`, as for pending comments, so it can become one. A renamed file goes by its new path on both |
+| Where the JSON must be | In one block at the very end. Anywhere else, a block quoted from the PR could pass for the agent's own empty list |
+| A PR too big for the prompt | Whole files go in until the 256 KiB are used, and the rest are named. The summary cuts the diff mid-file, which is fine for an overview, but a lens would take half a patch for all of it |
+| More than 50 findings | The first 50 are kept, as the agent is told to put the most important first, and the rest are counted |
+| Checking lines | Against the files in git, by commit, never on disk: a made-up path can't lead out of the repo. A finding in a file the PR doesn't change is anchored if its lines are there |
 | Reopening a PR with an agent in it | Allowed at the same head, without touching the worktree. Docent fetches first, and only then decides, so a failed fetch stops nothing |
 | A PR that moves while a prompt is being written | No agent starts: it would read other code than it was told about. This covers Explain and the summary too |

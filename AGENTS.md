@@ -41,6 +41,7 @@ Docent treats PR content as **hostile** until the user trusts the repo, branch o
 - spawning agent, git and `gh` processes, and reading the login shell's `PATH`
 - checking an agent profile's command: a relative path would resolve inside a PR's worktree
 - building an agent's prompt: text from the PR goes in marked as untrusted content
+- reading a review lens's reply: the agent makes up its paths and lines, so they are looked up in git by commit, never on disk
 - each agent's lockdown: the session options, mode, added and refused arguments, and Docent's own Kiro agent file, that keep a repo from changing what the agent may do
 - cloning: the folder a clone goes in, whose name the forge supplies, and deleting that folder after a failed clone
 - verification: running commands and managing the verify worktree
