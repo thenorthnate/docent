@@ -79,7 +79,12 @@ async function mountApp(core: ReturnType<typeof fakeCore>, start = path(1347)) {
       case "review_threads":
         return { threads: [], truncated: false };
       case "list_watched_repos":
-        return [{ id: 1 }];
+        return [{ id: 1, host: "github.com", owner: "octocat", name: "api", default_branch: "main", local_path: null, profile_id: null }];
+      case "list_accounts":
+        return [{ host: "github.com", login: "octocat", error: null }];
+      case "list_account_profiles":
+      case "list_agent_profiles":
+        return [];
       case "list_sections":
         return (args as { sections: string[] }).sections.map(() => ({ pulls: [], failures: [], incomplete: [] }));
       case "review_lifecycle":
@@ -359,6 +364,23 @@ describe("Open reviews' Waiting on author group", () => {
     expect(groups()).toEqual({ main: ["#1347"], waiting: ["#88"], updated: ["#1347"] });
   });
 
+  it.each([
+    ["connecting a host", "/settings/accounts", "#account-host"],
+    ["watching a repo", "/settings/repositories", "#watch-repo"],
+  ])("asks again, however recent the answer, after %s", async (_case, settings, field) => {
+    const core = coreWith();
+    const { wrapper, go, groups } = await mountApp(core, "/review");
+    core.lifecycle = [at(88, "waiting")];
+    await go(settings);
+    await wrapper.get(field).setValue("octocat/api");
+    await wrapper.get(field).element.closest("form")!.dispatchEvent(new Event("submit"));
+    await flushPromises();
+
+    await go("/review");
+
+    expect(groups().waiting).toEqual(["#88"]);
+  });
+
   it("asks nothing when there are no open reviews", async () => {
     const core = fakeCore();
     const { count } = await mountApp(core, "/review");
@@ -428,6 +450,16 @@ describe("Open reviews' Waiting on author group", () => {
       await flushPromises();
       expect(groups().waiting).toEqual(["#88"]);
       expect(await openMenu(88)).toEqual(["Undo waiting on author", "Remove worktree"]);
+    });
+
+    // Its author may have pushed since the answer came, and you've read that commit.
+    it("moves the PR in view at the head it was opened at", async () => {
+      const core = coreWith(at(1347, "open", { head_sha: "d".repeat(40) }));
+      const { choose } = await mountApp(core);
+
+      await choose(1347, "Waiting on author");
+
+      expect(core.moves).toEqual([{ cmd: "wait_on_author", args: { pr: prRef(1347), head: HEAD } }]);
     });
 
     it("undoes the move from the same menu", async () => {

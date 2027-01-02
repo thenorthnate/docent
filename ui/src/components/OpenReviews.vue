@@ -53,8 +53,10 @@ const groups = computed(() => {
   const rows = (reviews.value ?? []).map((item) => {
     const known = lifecycle.lifecycleOf(item);
     const stage = known?.stage;
+    /** The head you've seen: for the PR in view, the one it was opened at, as its author may have pushed since the answer. */
+    const head = (review.range && caselessKey(review.range) === caselessKey(item) ? review.range : known)?.head_sha;
     /** The head to move it at, if it can be: not your own, which has no other author to wait on. */
-    const moveAt = known && !known.yours && (stage === "open" || stage === "updated") ? known.head_sha : null;
+    const moveAt = known && !known.yours && (stage === "open" || stage === "updated") ? head : null;
     return { item, stage, moveAt, waits: stage === "waiting" || stage === "moved" };
   });
   return [
