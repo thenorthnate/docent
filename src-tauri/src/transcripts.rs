@@ -1,6 +1,8 @@
 //! What each agent run on a PR was told, said and did (PLAN §5.6): a file
 //! per run, written as it happens, so a crash leaves what came before it.
 
+mod delete;
+
 use std::collections::HashMap;
 use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::{ErrorKind, Write};
@@ -121,6 +123,9 @@ impl Transcripts {
         agent: &str,
         prompt: &str,
     ) -> std::io::Result<Recorder> {
+        // Held until the run is known to be in progress. Without that, a
+        // delete could take its file, or it could be listed as interrupted.
+        let mut known = lock(&self.known);
         DirBuilder::new()
             .recursive(true)
             .mode(0o700)
@@ -136,6 +141,15 @@ impl Transcripts {
                 Err(err) => return Err(err),
             }
         };
+        let run = Run {
+            id,
+            title: title.to_string(),
+            agent: agent.to_string(),
+            state: RunState::Running,
+            refused: 0,
+        };
+        known.insert(path.clone(), run);
+        drop(known);
         let started = Entry::Started {
             title: title.to_string(),
             agent: agent.to_string(),
@@ -148,16 +162,6 @@ impl Transcripts {
             kept: 0,
             warned: false,
         };
-        let run = Run {
-            id,
-            title: title.to_string(),
-            agent: agent.to_string(),
-            state: RunState::Running,
-            refused: 0,
-        };
-        // Before there is anything to read, or it could be listed as
-        // interrupted.
-        lock(&self.known).insert(recorder.path.clone(), run);
         recorder.write(&started)?;
         Ok(recorder)
     }
