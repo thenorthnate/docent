@@ -4,7 +4,7 @@
 
 **Status:** Agreed design, not yet built. Formerly named GAIT. Decisions and remaining unknowns are logged in [`OPEN-QUESTIONS.md`](./OPEN-QUESTIONS.md), and the evidence behind them is in [`RESEARCH.md`](./RESEARCH.md).
 
-**First target:** one user at work: Apple silicon Mac, GitHub Enterprise Cloud with SSO, Kiro, and Jira through Kiro's MCP server. Public release comes after that works.
+**First target:** one user at work: Apple silicon Mac, GitHub Enterprise Cloud with SSO, Kiro, and Jira through Atlassian's `twg` CLI. Public release comes after that works.
 
 ---
 
@@ -26,7 +26,7 @@
 - Not a code editor or IDE. Docent never edits your working tree. (Suggested fixes become review comments or suggestions.) Agent-written tests live only in a Docent-owned verify worktree and are reset before each run.
 - No hosted backend or Docent server. Everything runs locally; Docent talks only to your forge, locally spawned agents, and GitHub Releases for updates.
 - No model API keys inside Docent. Billing and auth stay with each agent.
-- No Jira credentials inside Docent. Jira access goes through the agent's own MCP server.
+- No Jira credentials inside Docent. Docent runs Atlassian's `twg` CLI, which keeps its own login.
 
 ---
 
@@ -40,11 +40,11 @@
 | Agent integration | ACP client behind an `AgentBackend` interface, so the way Docent talks to agents can change |
 | Forges | GitHub first (`Forge` interface); GitLab in 0.2 |
 | Forge auth | Token from `gh auth token --hostname <host>`, held in memory. PAT in the keychain as fallback and device flow, both at M8 |
-| Issue tracking | `IssueTracker` interface, separate from `Forge`. Jira first, through the agent's MCP server |
+| Issue tracking | `IssueTracker` interface, separate from `Forge`. GitHub issues through the connected host's API, then Jira through the `twg` CLI. Docent fetches tickets itself; agents get only their text |
 | Local repos | Your existing clones, or a normal full clone made by Docent using your own git credentials; one git worktree per PR |
 | Inbox scope | Watched repos only |
 | Hostile content | PR content is hostile until you trust the repo, branch or PR |
-| Agent permissions | Best-effort read-only, with an explicit MCP tool allowlist per profile. Per profile: **Docent-managed** (default) or **Inherit harness settings** (user level only) |
+| Agent permissions | Best-effort read-only, with no MCP tools. Per profile: **Docent-managed** (default) or **Inherit harness settings** (user level only) |
 | Agent profiles | Per forge account with per-repo overrides; no global fallback |
 | Lenses | Global library plus per-repo lens sets; custom lenses; defaults can be deleted (tombstoned); toggles per repo, per PR and global pause |
 | Steering | Rules drawn from your submitted comments, **staged** for your approval, per repo or global |
@@ -74,10 +74,8 @@
 └─────────┼────────────────┼───────────────┼────────────────────────────┘
           │HTTPS           │local          │stdio JSON-RPC (ACP)
      GitHub            your clones     kiro-cli acp · claude-agent-acp ·
-                       + worktrees     codex-acp · copilot --acp · …
-                                            │ agent's own MCP servers
-                                            ▼
-                                          Jira
+     Jira (through     + worktrees     codex-acp · copilot --acp · …
+     the twg CLI)
 ```
 
 ### 3.1 Repository layout (Cargo workspace + pnpm)
@@ -87,7 +85,7 @@ docent/
 ├─ src-tauri/            # Tauri app shell: commands, events, window setup, plugins
 ├─ crates/
 │  ├─ docent-core/       # shared domain types (Repo, PullRequest, Finding, Lens…)
-│  ├─ docent-forge/      # Forge trait + github/ impl + test fake, poller
+│  ├─ docent-forge/      # Forge and IssueTracker traits, github/ impl, gh and twg modules, test fakes, poller
 │  ├─ docent-git/        # worktree mgmt, diff/interdiff, blame, file reads
 │  ├─ docent-agents/     # AgentBackend trait, ACP impl, profiles, lens runner, output parsing
 │  └─ docent-store/      # SQLite schema + migrations + queries
@@ -107,7 +105,7 @@ Splitting the Rust side into small crates keeps the forge, git and agent logic t
 
 - **`AgentBackend`**: start session (with one or more roots and a tool policy), stream a prompt, cancel. ACP is the only implementation for now. If Kiro can't run over ACP at work, only this module changes.
 - **`Forge`**: GitHub now, GitLab in 0.2. A test fake keeps it from being shaped only around GitHub.
-- **`IssueTracker`**: read and write tickets. The first implementation goes through an agent's MCP tools; direct Jira REST can be added later.
+- **`IssueTracker`**: read tickets, and later write them. GitHub issues come first, through the API and token the host's `Forge` already uses. Jira is second, by running `twg` and reading its JSON. `twg` changes often, so one module owns every call to it, and another CLI or Jira's REST API could replace it there.
 
 ### 3.3 Off-the-shelf building blocks
 
@@ -141,7 +139,7 @@ Apps launched from Finder don't inherit your shell's `PATH`, so Docent reads `PA
 - **Repo binding**: a watched repo mapped to a local clone. **Bind** points at an existing clone; **Clone** makes a normal full clone into a folder you pick, using your existing git credentials (for example `gh auth setup-git`). The URL is https; git's `insteadOf` config can redirect it, for example to ssh. The clone goes in a new folder named after the repo, deleted again if the clone fails. Docent never hands a forge token to git. Diffs always come from local git.
 - **Worktree**: a git worktree Docent creates under its own data dir, in detached HEAD at the PR's head SHA. Agents run with `cwd` set to it, so they see the full repo at the reviewed commit. Your working tree is untouched, though your clone's `.git` gains `refs/docent/*` refs and worktree metadata.
 - **Trust**: your local decision that a repo, branch or PR may be given to agents and linters (see 5.6).
-- **Agent profile**: how to launch an ACP agent (command, args, env), plus its MCP tool allowlist. Assigned per forge account, with optional per-repo overrides. If nothing matches, no agent runs and Docent asks you to choose. Managed in Settings → Agent profiles, which offers a ready-made profile for each supported agent on the login shell's `PATH` (`claude-agent-acp`, `kiro-cli`) and says how to install the others; Docent never installs an agent. Accounts and repos are given theirs in Settings → Accounts and Settings → Repositories. Deleting a profile clears it from whatever used it, after a warning that names them. A profile for any other agent can be saved, but can't run until that agent has a lockdown of its own. The command is a bare name or a full path, never a relative one, which a PR's worktree could supply. Environment values are stored unencrypted, and the form says so. **Test launch** starts a supported agent in a new empty folder, shows its name and version or what went wrong, and stops it.
+- **Agent profile**: how to launch an ACP agent (command, args, env). Assigned per forge account, with optional per-repo overrides. If nothing matches, no agent runs and Docent asks you to choose. Managed in Settings → Agent profiles, which offers a ready-made profile for each supported agent on the login shell's `PATH` (`claude-agent-acp`, `kiro-cli`) and says how to install the others; Docent never installs an agent. Accounts and repos are given theirs in Settings → Accounts and Settings → Repositories. Deleting a profile clears it from whatever used it, after a warning that names them. A profile for any other agent can be saved, but can't run until that agent has a lockdown of its own. The command is a bare name or a full path, never a relative one, which a PR's worktree could supply. Environment values are stored unencrypted, and the form says so. **Test launch** starts a supported agent in a new empty folder, shows its name and version or what went wrong, and stops it.
 - **Lens**: a reusable review job: a prompt template, an expected output schema, and when it runs. Lenses are markdown files with frontmatter (`key: value` lines between `---` lines). They come from the **global library** (defaults and your own) or are **repo-only** (see 5.12).
 - **Lens set**: which lenses are on for a repo, with per-PR overrides.
 - **Steering rule**: a short, general instruction attached to one lens (or to **General**, which applies to all review lenses), usually drawn from one of your review comments (see 5.13).
@@ -266,7 +264,7 @@ All lenses run through agent sessions with `cwd` set to the PR's worktree, so th
 
 | Lens | Trigger | Input Docent provides | Output |
 |---|---|---|---|
-| **Explain** | The `?` on a line | Your question and the line it's about, PR title/body, the hunk, blame and log, the PR that introduced the code, Jira keys, related-change hints | Markdown: the answer to your question, or with none, *what* it does, *why* it's there, **related changes** as clickable links, callers/impact |
+| **Explain** | The `?` on a line | Your question and the line it's about, PR title/body, the hunk, blame and log, the PR that introduced the code, the PR's tickets (GitHub issues and Jira), related-change hints | Markdown: the answer to your question, or with none, *what* it does, *why* it's there, **related changes** as clickable links, callers/impact |
 | **Bugs** | Auto-run rules below | Full diff + PR context | JSON findings: correctness, edge cases, security, concurrency, error handling |
 | **Style** | Auto-run rules | Diff + repo conventions (`CONTRIBUTING.md`, `AGENTS.md`, `CLAUDE.md`, `.editorconfig`) | JSON findings citing the in-repo example |
 | **Modernize & lint** | Auto-run rules | Diff + detected language/framework versions + linter output, when available | JSON findings: newer idioms, deprecated APIs, linter violations, each with a suggested replacement |
@@ -283,7 +281,12 @@ Each review lens also receives its steering rules and the General rules (see 5.1
 
 **"Why" context**: agents have no forge access, so Docent looks up the PR behind each blamed commit (with its linked issues) and includes it in the prompt, cached.
 
-**Jira context**: Docent extracts keys like `ABC-123` from commit messages, PR titles and branch names, shows them as links, and passes them to the agent, which looks them up through its Jira MCP server. If there's no key, or the profile has no Jira tools, Explain carries on without it.
+**Ticket context**: Docent finds the PR's tickets, shows them as links, fetches them and puts their text in the Explain prompt. The agent can't look up anything else, so linked tickets aren't followed. Tickets come from two places:
+
+- **GitHub issues**: the issues GitHub links to the PR, and those written as `#123` in its title or description. They are read through the API with the host's existing connection, not by running `gh`. Only issues in the PR's own repo are fetched.
+- **Jira**: keys like `ABC-123` in commit messages, the PR title and the branch name, read by running `twg` against the Jira site set in Settings. With no site set, keys are shown but not fetched. Docent never installs `twg` or signs in to it: if it's missing or logged out, Docent says what to do.
+
+Tickets are fetched only once the PR is trusted. Their number and length are capped, and their text goes in the prompt marked as untrusted content. With no tickets, or if fetching fails, Explain carries on without them.
 
 **Auto-run rules**: lenses run when you open a PR at a new head SHA, if all of these hold:
 - The repo, branch or PR is trusted.
@@ -328,7 +331,8 @@ Fork PRs always need **Trust this PR**, even in a trusted repo, and that resets 
 - **Kiro**: the v3 engine with `--workspace-trust untrusted`, proven against a hostile repo in the [Kiro spike](spikes/work-laptop-proof.md#round-2-kiro-lockdown): no repo steering, agents, hooks or MCP servers load. Without the flag Kiro trusts the workspace, and a repo can replace an agent by name, which a separate `KIRO_HOME` doesn't prevent. Docent never passes `--agent` or `--trust-*`, which switch Kiro to the v2 engine, where workspace trust doesn't apply. It refuses to run a Kiro profile whose arguments include `--agent`, `--trust-*` (or `-a`), `--agent-engine` or `--workspace-trust`, and passes `--agent-engine v3` itself. Docent runs its own restricted agent, `docent-restricted`, which has only `read`, `grep` and `glob`. Before each run Docent writes it to Kiro's global agent directory (`agents/` under the profile's `KIRO_HOME`, else `~/.kiro/agents/`), and it is chosen with `session/set_mode` before the first prompt. A relative `KIRO_HOME` is refused, because Kiro would find it in the worktree. A run fails with an error, before any prompt is sent, if that agent isn't offered, can't be selected, or has a `_meta.kiro.source` other than `"global"`, including none, or if any agent from the workspace is offered. Docent passes no MCP servers in `session/new`, because Kiro starts them whatever the agent allows. In an untrusted workspace Kiro asks before every shell command, even one its agent allows, with the command in `_meta.kiro.command`. Docent's agent has no shell, and its tools run without asking, so Docent refuses every request Kiro makes, MCP tools included. It reads without asking, so Docent can't refuse a read outside the worktree as it does for Claude Code. The user's own MCP servers may still start in the worktree, before Docent's agent is chosen (`OPEN-QUESTIONS.md`, #142).
 - **Claude Code**: options passed in `session/new` under `_meta.claudeCode.options`, proven together in the [lockdown spike](spikes/claude-lockdown.md): `settingSources: []` (or `["user"]` in Inherit mode, never `"project"` or `"local"`), `tools: ["Read", "Grep", "Glob"]`, `strictMcpConfig: true`, `settings: { disableAllHooks: true }`, `allowDangerouslySkipPermissions: false` and `persistSession: false` (otherwise Claude Code keeps its own transcript, which Clear all would miss). Then `session/set_mode` with `default` before the first prompt, because sessions start in `auto`, where Claude approves actions itself. The run fails if the mode is refused, or if Claude Code ever reports being in another one. A profile with the `--cli` argument, which skips the adapter and so the lockdown, doesn't run on a PR. Without the lockdown, `session/new` alone runs the repo's hooks, MCP servers and `apiKeyHelper`, so the trust gate comes before the adapter starts. The `tools` list is required: Claude Code runs read-only shell commands and fetches some documentation sites without asking, so denying permission requests doesn't stop them. `Read` also covers files outside the worktree; it asks first, and Docent denies.
 - **All agents**: an agent starts from an empty environment plus a short allowlist (`HOME`, locale and the like), the login shell's `PATH` and its profile's own variables, so forge tokens in Docent's environment never reach it. Each agent leads its own process group, which is killed when its work ends and when Docent quits. A child that moves to a group of its own is the agent's to stop. Docent denies any permission request outside the policy.
-- **MCP tools**: denied unless on the profile's allowlist, including any new tools a server adds later. Lens sessions get Jira **read** tools only (get, search), so injected content can't write to Jira. Under Kiro, a tool outside the agent's `allowedTools` becomes a permission request, which Docent denies. Jira's sign-in doesn't work yet for Kiro over ACP (`OPEN-QUESTIONS.md` 4b); until it does, Explain under Kiro carries on without tickets.
+- **MCP tools**: none. Docent passes agents no MCP servers and denies their MCP tools. A per-profile allowlist can be added if something needs one.
+- **Tickets**: Docent fetches them (5.5), so agents need no tracker access and injected content can't write to Jira or GitHub. `twg` may be allowed to write, as only an org admin can limit its permissions, so Docent's `twg` module has no write command until 5.10. It runs by its full path, outside the PR's worktree, with a scrubbed environment and no input, and a key must match the key format before it becomes an argument. `twg` keeps its login in `~/.config/twg/` by default, where an agent that can read outside the worktree, as Kiro can, might find it. Docent recommends `twg`'s own Keychain-backed storage, which Atlassian calls experimental.
 - A full OS sandbox around the agent process is decided at M8, before public release.
 - **Content Security Policy**: forge content (PR bodies, comments) and agent output are hostile, so they're rendered as Markdown with raw HTML escaped, never as raw HTML, and the CSP lets only the app's own bundled scripts run. It replaced the generator's `csp: null` in the Overview tab slice (#21); `OPEN-QUESTIONS.md` has the directives.
 - **Links in Markdown** open in your default browser, never in Docent's window. The core opens them, and only `http:` and `https:` URLs; the UI has no permission to open anything itself.
@@ -395,10 +399,10 @@ Built from the start so this doesn't need a rework: `AgentBackend` takes multipl
 
 ### 5.10 Jira (after M6b)
 
-- **Create issue** and **comment on ticket** from a finding, through the agent's Jira MCP server.
-- You edit and approve the exact text in Docent first. Docent then sends it in a new single-purpose session with an empty working folder, no repo content, and only the matching write tool plus search for duplicate checks.
+- **Create issue** and **comment on ticket** from a finding, by running `twg`. No agent takes part.
+- You edit and approve the exact text in Docent first, and Docent sends exactly that. Before creating an issue, it searches for likely duplicates and shows them.
 - Docent shows the resulting ticket key and link.
-- Profiles without Jira tools don't show the option.
+- Without `twg` or a Jira site, the option isn't shown.
 
 ### 5.11 GitLab (0.2)
 
@@ -488,10 +492,9 @@ review_state(pr_id, last_reviewed_sha, last_seen_event_at)
 viewed_files(repo_id, number, path, blob_id NULL, viewed_at)   -- local Viewed (5.4); viewed while blob_id matches the head; NULL = deleted
 waiting_on_author(repo_id, number, moved_at, head_sha)        -- manual "Waiting on author" (5.4); local only
 events(id, pr_id, kind, actor, created_at, seen BOOL)          -- commits, comments, reviews, CI
-agent_profiles(id, name, command, args_json, env_json, mcp_allowlist_json,
+agent_profiles(id, name, command, args_json, env_json,
                permission_mode, allow_writes BOOL, allow_shell BOOL, allow_web_search BOOL, allow_web_fetch BOOL)
-                                                                -- permission_mode: docent | inherit; the allowlist column comes with the MCP
-                                                                -- allowlist (#151), the permission columns in M4b
+                                                                -- permission_mode: docent | inherit; the permission columns come in M4b
 account_profiles(account_id, profile_id)                       -- no row = none; deleting a profile clears it here and in repos
 lenses(id, lens_key, source, repo_id NULL, path, tombstoned BOOL, edited_from_default_hash NULL)
                                                                 -- source: default | global | repo_local | repo_committed
@@ -539,7 +542,7 @@ Each milestone is a set of short-lived branches off `main`.
 | **M5** | Background tracking | Poller, tray, OS notifications, syncing the local Viewed checkboxes with GitHub |
 | **M6** | Explore | Any-ref worktrees, file browser, code navigation (Cmd+click to a definition), on-demand lenses, saved findings, self-review, Trace, bookmarks |
 | **M6b** | Projects | Multi-repo view and cross-repo Trace |
-| **Jira** | Ticket writes | Create issue and comment via the agent's MCP server |
+| **Jira** | Ticket writes | Create issue and comment through `twg` |
 | **M8** | Release 0.1 | GitHub issues from findings, device-flow auth, PAT-in-keychain fallback, clearer `gh` failures (tell "not logged in" apart from other errors), login shells beyond bash and zsh (fish), custom app icon, `release-please`, full OS build matrix (Windows needs its own worktree deletion and disk measurement: `docent-git` uses Unix directory handles and block counts), paid signing (macOS notarized, Windows signed, Linux AppImage/deb/rpm), auto-update, OS sandbox decision, docs site, contributor guide |
 | **0.2** | GitLab | Forge implementation |
 
@@ -577,7 +580,9 @@ Each milestone is a set of short-lived branches off `main`.
 | Agents ignore the read-only policy | Trust gate, restricted agent configs, stripped tokens, plain wording in the Trust dialog, OS sandbox decision at M8 |
 | Kiro loads hostile workspace config under ACP (**confirmed in M0.5**: repo agents, hooks, steering and `AGENTS.md` all take effect) | Never start an agent before trust; the v3 engine with `--workspace-trust untrusted`, which loaded none of it; fail if Docent's own agent isn't the one selected (5.6); repeat the hostile-repo check when Kiro is upgraded |
 | Claude Code runs a repo's hooks, MCP servers and `apiKeyHelper` when a session opens (**confirmed in the [lockdown spike](spikes/claude-lockdown.md)**) | Never start the adapter before trust; the full lockdown in 5.6 on every session; repeat the hostile-repo check (`crates/docent-agents/tests/hostile_claude.rs`) when the adapter is upgraded |
-| Prompt injection writes to Jira | Read-only tool allowlist in lens sessions, separate approved session for writes |
+| Prompt injection writes to Jira or GitHub issues | Agents have no tracker access: Docent fetches tickets, and sends only text you approved |
+| A PR names tickets its author can't see, to get their text into an answer or comment | Fetch only for trusted PRs; GitHub issues from the PR's own repo only; Jira from your configured site only; a cap on how many; you approve everything that is posted |
+| `twg` changes its commands or JSON, which Atlassian doesn't promise to keep stable | One module runs it and reads only the fields it needs; if that fails, Explain runs without the ticket and says so |
 | ACP agents differ in capabilities and output quality | Schema validation with retry, per-agent quirk flags in profiles, mock-agent tests |
 | Agent cost and latency on big PRs | Auto-run limits, interdiff re-runs, cache, cancel |
 | Viewer problems on Linux WebKitGTK surface late | One-off load test in M0 (passed under CI software rendering), full matrix at M8 |
