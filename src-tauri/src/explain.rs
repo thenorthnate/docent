@@ -428,10 +428,7 @@ mod tests {
         let opening = async {
             soon(spoken).await.unwrap();
             pr.explains.stop(&pull_ref()).await;
-            let (opened, _) = pr
-                .worktrees
-                .open("github.com", "octocat", "Hello-World", 7, &Turns::default())
-                .await;
+            let (opened, _) = pr.worktrees.open(&pull_ref(), &Turns::default()).await;
             opened.map(|_| ())
         };
 

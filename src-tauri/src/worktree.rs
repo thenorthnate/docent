@@ -7,6 +7,7 @@ use docent_store::{RepoId, Store, WatchedRepo};
 
 use crate::bind::storable_path;
 use crate::command_error::CommandError;
+use crate::viewed::PullRef;
 
 /// What opening a PR found, sent to the UI tagged by `status`.
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
@@ -41,20 +42,20 @@ pub struct Fetched {
     pub at_head: bool,
 }
 
-/// Fetches the head of PR `number` of `host:owner/name`, whose worktree goes
-/// at `<worktrees>/<repo id>/pr-<number>`, and leaves the worktree as it is.
+/// Fetches the head of `pr`, whose worktree goes at
+/// `<worktrees>/<repo id>/pr-<number>`, and leaves the worktree as it is.
 /// The bound clone is checked again first, since it may have changed since it
 /// was bound.
 pub async fn fetch(
     store: &Store,
     git: &Git,
     worktrees: &Path,
-    host: &str,
-    owner: &str,
-    name: &str,
-    number: u64,
+    pr: &PullRef,
 ) -> Result<Found, CommandError> {
-    let repo = store.watched_repo_named(host, owner, name).await?;
+    let number = pr.number;
+    let repo = store
+        .watched_repo_named(&pr.host, &pr.owner, &pr.repo)
+        .await?;
     let Some(local_path) = &repo.local_path else {
         return Ok(Found::Unbound(repo));
     };
@@ -117,7 +118,13 @@ pub async fn open(
     name: &str,
     number: u64,
 ) -> Result<OpenedPr, CommandError> {
-    match fetch(store, git, worktrees, host, owner, name, number).await? {
+    let pr = PullRef {
+        host: host.to_string(),
+        owner: owner.to_string(),
+        repo: name.to_string(),
+        number,
+    };
+    match fetch(store, git, worktrees, &pr).await? {
         Found::Unbound(repo) => Ok(OpenedPr::Unbound { repo }),
         Found::Fetched(fetched) => show(store, git, &fetched, false).await,
     }

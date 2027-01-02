@@ -75,7 +75,7 @@ struct AppState {
     moves: moves::MovesCache,
     explains: agent_answer::Turns,
     summaries: agent_answer::Turns,
-    /// The Bugs lens's runs.
+    /// The Bugs lens's runs. Nothing starts one yet (#225).
     bugs: agent_answer::Turns,
     /// The agent runs whose transcripts are being written, or were read.
     known_runs: transcripts::Known,
@@ -264,9 +264,7 @@ async fn open_pr_worktree(
     tokio::join!(state.explains.stop(&pr), state.summaries.stop(&pr));
     let worktrees = worktrees(&app, &state, &store).await?;
     // The eviction carries on in the background.
-    let (opened, _evicting) = worktrees
-        .open(&pr.host, &pr.owner, &pr.repo, pr.number, &state.bugs)
-        .await;
+    let (opened, _evicting) = worktrees.open(&pr, &state.bugs).await;
     opened
 }
 
@@ -287,9 +285,7 @@ async fn remove_pr_worktree(
     store: State<'_, Store>,
 ) -> Result<(), CommandError> {
     let worktrees = worktrees(&app, &state, &store).await?;
-    worktrees
-        .remove(&pr.host, &pr.owner, &pr.repo, pr.number, &state.bugs)
-        .await
+    worktrees.remove(&pr, &state.bugs).await
 }
 
 /// The bytes a PR's worktree takes up. Reads the whole worktree, so the UI

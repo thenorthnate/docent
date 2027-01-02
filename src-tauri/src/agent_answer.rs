@@ -1,5 +1,5 @@
 //! Asking a PR's agent one thing and streaming what it says (PLAN §5.5), for
-//! Explain and the PR summary. Each runs one at a time per PR.
+//! Explain, the PR summary and review lenses. Each runs one at a time per PR.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -21,8 +21,8 @@ const BATCH_EVERY: Duration = Duration::from_millis(50);
 /// The longest answer shown. A good one is a few thousand bytes.
 pub const MAX_ANSWER_BYTES: usize = 256 * 1024;
 
-/// Each PR's latest run of one kind, running or not. Explain and the summary
-/// have their own, so neither waits for the other or cancels it.
+/// Each PR's latest run of one kind, running or not. Explain, the summary and
+/// each lens have their own, so none waits for another or cancels it.
 #[derive(Default)]
 pub struct Turns(Mutex<HashMap<(String, u64), Turn>>);
 
@@ -49,6 +49,12 @@ impl Turns {
         if let Some(turn) = self.latest(pr) {
             turn.cancel.cancel();
         }
+    }
+
+    /// Whether the PR has a run that hasn't ended.
+    pub fn is_running(&self, pr: &PullRef) -> bool {
+        let latest = self.latest(pr);
+        latest.is_some_and(|turn| turn.running.try_lock().is_err())
     }
 
     /// Cancels the PR's run and waits until it has stopped.

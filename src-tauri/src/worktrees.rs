@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use docent_forge::Forge;
 use docent_git::{ChangedFile, DiffOptions, FileDiff, Git, GitError, PrMovedBlock, WorktreesRoot};
-use docent_store::{Draft, RepoId, Store};
+use docent_store::{Draft, RecordedWorktree, RepoId, Store};
 use tauri::async_runtime::JoinHandle;
 use tokio::sync::RwLock;
 
@@ -31,8 +31,8 @@ use crate::worktree::{self, Found, OpenedPr};
 pub type InUse = Arc<RwLock<()>>;
 
 /// The PR worktrees with an agent running in them, and how many agents each.
-/// Changed only under the `InUse` write lock, so that whatever holds it, or
-/// a read of it, sees the set stay as it was.
+/// Added to only under the `InUse` write lock, so that no agent starts while
+/// anything holds it, or a read of it. One can finish at any time.
 pub type Busy = Arc<Mutex<HashMap<(RepoId, u64), usize>>>;
 
 /// Docent's worktrees folder, and what working in it needs.
@@ -57,44 +57,41 @@ impl Worktrees {
     /// any other agent in the worktree refuses the open.
     pub async fn open(
         &self,
-        host: &str,
-        owner: &str,
-        name: &str,
-        number: u64,
+        pr: &PullRef,
         lenses: &Turns,
     ) -> (Result<OpenedPr, CommandError>, JoinHandle<()>) {
-        let opened = self.open_pr(host, owner, name, number, lenses).await;
+        let opened = self.open_pr(pr, lenses).await;
         (opened, self.evict_soon())
     }
 
-    async fn open_pr(
-        &self,
-        host: &str,
-        owner: &str,
-        name: &str,
-        number: u64,
-        lenses: &Turns,
-    ) -> Result<OpenedPr, CommandError> {
+    async fn open_pr(&self, pr: &PullRef, lenses: &Turns) -> Result<OpenedPr, CommandError> {
         let Self {
             store, git, root, ..
         } = self;
-        let opening = self.in_use.read().await;
-        let fetched = match worktree::fetch(store, git, root, host, owner, name, number).await? {
-            Found::Unbound(repo) => return Ok(OpenedPr::Unbound { repo }),
-            Found::Fetched(fetched) => fetched,
-        };
-        if fetched.at_head {
-            // No agent comes or goes while `opening` is held.
-            let agent_in_it = self.busy_now().contains_key(&(fetched.repo, number));
-            return worktree::show(store, git, &fetched, agent_in_it).await;
+        let mut stopped = false;
+        loop {
+            let opening = self.in_use.read().await;
+            let fetched = match worktree::fetch(store, git, root, pr).await? {
+                Found::Unbound(repo) => return Ok(OpenedPr::Unbound { repo }),
+                Found::Fetched(fetched) => fetched,
+            };
+            if fetched.at_head {
+                // No agent starts while `opening` is held.
+                let agent_in_it = self.agents_in(fetched.repo, pr.number) > 0;
+                return worktree::show(store, git, &fetched, agent_in_it).await;
+            }
+            if stopped || !lenses.is_running(pr) {
+                let doing = "opening the PR at its new commits";
+                self.refuse_if_agent_running(fetched.repo, pr.number, doing)?;
+                return worktree::show(store, git, &fetched, false).await;
+            }
+            // Let go of meanwhile: a run that is still getting ready waits for
+            // the worktrees before it can see that it was stopped. Anything
+            // may happen to this one until then, so start over after.
+            drop(opening);
+            lenses.stop(pr).await;
+            stopped = true;
         }
-        // Let go of meanwhile: a run that is still getting ready waits for
-        // the worktrees before it can see that it was stopped.
-        drop(opening);
-        lenses.stop(&pull_ref(host, owner, name, number)).await;
-        let _opening = self.in_use.read().await;
-        self.refuse_if_agent_running(fetched.repo, number, "opening the PR at its new commits")?;
-        worktree::show(store, git, &fetched, false).await
     }
 
     /// Runs `read`, which reads a PR's open worktree, then enforces the disk
@@ -232,31 +229,36 @@ impl Worktrees {
     /// it is opened again. Waits for any open, listing or eviction to finish.
     /// Stops the PR's run in `lenses`, and is refused while any other agent is
     /// in the worktree. One already gone is fine.
-    pub async fn remove(
-        &self,
-        host: &str,
-        owner: &str,
-        name: &str,
-        number: u64,
-        lenses: &Turns,
-    ) -> Result<(), CommandError> {
-        lenses.stop(&pull_ref(host, owner, name, number)).await;
+    pub async fn remove(&self, pr: &PullRef, lenses: &Turns) -> Result<(), CommandError> {
+        // Don't stop a lens for a removal that another agent refuses anyway.
+        if let Some(worktree) = self.recorded(pr).await?
+            && self.agents_in(worktree.repo_id, pr.number) > 1
+        {
+            let doing = "removing its worktree";
+            self.refuse_if_agent_running(worktree.repo_id, pr.number, doing)?;
+        }
+        lenses.stop(pr).await;
         let _removing = self.in_use.write().await;
-        // Not the watched repos: a PR stays in Open reviews after its repo is
-        // unwatched, and can't be opened then.
-        let recorded = self.store.recorded_pulls().await?;
-        let Some(pull) = recorded.iter().find(|pull| {
-            pull.worktree.number == number
-                && pull.host.eq_ignore_ascii_case(host)
-                && pull.owner.eq_ignore_ascii_case(owner)
-                && pull.name.eq_ignore_ascii_case(name)
-        }) else {
+        let Some(worktree) = self.recorded(pr).await? else {
             return Ok(());
         };
-        let worktree = &pull.worktree;
-        self.refuse_if_agent_running(worktree.repo_id, number, "removing its worktree")?;
+        self.refuse_if_agent_running(worktree.repo_id, pr.number, "removing its worktree")?;
         let root = WorktreesRoot::new(&self.root);
-        evict::remove(&self.store, &self.git, &root, worktree).await
+        evict::remove(&self.store, &self.git, &root, &worktree).await
+    }
+
+    /// The record of `pr`'s worktree. Not looked up in the watched repos: a PR
+    /// stays in Open reviews after its repo is unwatched, and can't be opened
+    /// then.
+    async fn recorded(&self, pr: &PullRef) -> Result<Option<RecordedWorktree>, CommandError> {
+        let recorded = self.store.recorded_pulls().await?;
+        let found = recorded.into_iter().find(|pull| {
+            pull.worktree.number == pr.number
+                && pull.host.eq_ignore_ascii_case(&pr.host)
+                && pull.owner.eq_ignore_ascii_case(&pr.owner)
+                && pull.name.eq_ignore_ascii_case(&pr.repo)
+        });
+        Ok(found.map(|pull| pull.worktree))
     }
 
     /// The bytes a PR's worktree takes up. Takes no lock, as walking a big
@@ -276,8 +278,7 @@ impl Worktrees {
 
     /// Marks `number` of `host:owner/name`'s worktree as having an agent in
     /// it, until the returned `Held` is dropped. Until then it isn't evicted,
-    /// removed or moved to another commit. Waits
-    /// for any open, listing or eviction in progress to finish first. Refused
+    /// removed or moved to another commit. Waits for any open, listing or eviction in progress to finish first. Refused
     /// unless the PR's worktree is open, in Docent's worktrees folder itself.
     pub async fn hold(
         &self,
@@ -337,7 +338,7 @@ impl Worktrees {
         number: u64,
         doing: &str,
     ) -> Result<(), CommandError> {
-        if self.busy_now().contains_key(&(repo, number)) {
+        if self.agents_in(repo, number) > 0 {
             return Err(CommandError {
                 kind: "agent_running",
                 message: format!(
@@ -347,6 +348,11 @@ impl Worktrees {
             });
         }
         Ok(())
+    }
+
+    /// How many agents are in the PR's worktree.
+    fn agents_in(&self, repo: RepoId, number: u64) -> usize {
+        self.lock_busy().get(&(repo, number)).copied().unwrap_or(0)
     }
 
     fn busy_now(&self) -> HashMap<(RepoId, u64), usize> {
@@ -375,15 +381,6 @@ impl Worktrees {
         if let Err(err) = evict(&self.store, &self.git, &self.root, is_busy).await {
             eprintln!("Could not enforce the worktree disk cap: {}", err.message);
         }
-    }
-}
-
-fn pull_ref(host: &str, owner: &str, name: &str, number: u64) -> PullRef {
-    PullRef {
-        host: host.to_string(),
-        owner: owner.to_string(),
-        repo: name.to_string(),
-        number,
     }
 }
 
@@ -552,9 +549,7 @@ mod tests {
         number: u64,
         lenses: &Turns,
     ) -> Result<OpenedPr, CommandError> {
-        let (opened, evicting) = worktrees
-            .open("github.com", "octocat", "Hello-World", number, lenses)
-            .await;
+        let (opened, evicting) = worktrees.open(&pr(number), lenses).await;
         evicting.await.expect("eviction finishes");
         opened
     }
@@ -861,7 +856,7 @@ mod tests {
 
     /// A lens running on PR 1 until it is told to stop.
     async fn lens_running(f: &Fixture, lenses: &Turns) -> JoinHandle<()> {
-        let turn = lenses.start(&pr_1());
+        let turn = lenses.start(&pr(1));
         let held = hold(f, 1).await.expect("holds");
         let (started, running) = tokio::sync::oneshot::channel();
         let lens = tauri::async_runtime::spawn(async move {
@@ -874,12 +869,12 @@ mod tests {
         lens
     }
 
-    fn pr_1() -> PullRef {
+    fn pr(number: u64) -> PullRef {
         PullRef {
             host: "github.com".into(),
             owner: "octocat".into(),
             repo: "Hello-World".into(),
-            number: 1,
+            number,
         }
     }
 
@@ -907,6 +902,55 @@ mod tests {
         assert_eq!(f.text(1), "second");
     }
 
+    /// The worktree can go while the lens is stopping. The PR opens all the
+    /// same, and is known to be open.
+    #[tokio::test]
+    async fn a_worktree_evicted_while_its_lens_stops_opens_again() {
+        let f = Fixture::new().await;
+        f.push(1, "first");
+        f.open(1).await.expect("opens");
+        f.open(2).await.expect("opens");
+        let lenses = Turns::default();
+        let turn = lenses.start(&pr(1));
+        let evicting = f.worktrees.clone();
+        let (started, running) = tokio::sync::oneshot::channel();
+        let lens = tokio::spawn(async move {
+            let _running = turn.running.lock().await;
+            started.send(()).unwrap();
+            turn.cancel.cancelled().await;
+            evicting.store.set_worktree_cap(0).await.unwrap();
+            evicting.evict_if_idle().await;
+        });
+        running.await.unwrap();
+        f.push(1, "second");
+
+        let opened = soon(f.worktrees.open(&pr(1), &lenses)).await.0;
+
+        opened.expect("opens");
+        lens.await.unwrap();
+        assert_eq!(f.text(1), "second");
+        assert!(open_reviews(&f).await.contains(&1));
+        hold(&f, 1).await.expect("an agent can run in it");
+    }
+
+    /// The removal is refused all the same, so the lens needn't be lost.
+    #[tokio::test]
+    async fn a_lens_goes_on_when_another_agent_refuses_the_removal() {
+        let f = Fixture::new().await;
+        f.open(1).await.expect("opens");
+        let lenses = Turns::default();
+        let lens = lens_running(&f, &lenses).await;
+        let _explain = hold(&f, 1).await.expect("holds");
+
+        let removed = soon(f.worktrees.remove(&pr(1), &lenses)).await;
+        let refused = removed.expect_err("refused");
+
+        assert_eq!(refused.kind, "agent_running");
+        assert!(!lens.inner().is_finished());
+        lenses.cancel(&pr(1));
+        lens.await.unwrap();
+    }
+
     #[tokio::test]
     async fn removing_a_worktree_stops_the_lens_in_it() {
         let f = Fixture::new().await;
@@ -914,10 +958,8 @@ mod tests {
         let lenses = Turns::default();
         let lens = lens_running(&f, &lenses).await;
 
-        let removing = f
-            .worktrees
-            .remove("github.com", "octocat", "Hello-World", 1, &lenses);
-        soon(removing).await.expect("removes");
+        let removed = soon(f.worktrees.remove(&pr(1), &lenses)).await;
+        removed.expect("removes");
 
         lens.await.unwrap();
         assert!(!f.folder(1).exists());
@@ -970,15 +1012,7 @@ mod tests {
     }
 
     async fn remove(f: &Fixture, number: u64) -> Result<(), CommandError> {
-        f.worktrees
-            .remove(
-                "github.com",
-                "octocat",
-                "Hello-World",
-                number,
-                &Turns::default(),
-            )
-            .await
+        f.worktrees.remove(&pr(number), &Turns::default()).await
     }
 
     /// The numbers of the PRs in the Review drawer's Open reviews.
@@ -1082,11 +1116,8 @@ mod tests {
         f.open(1).await.expect("opens");
         let reading = f.worktrees.in_use.read().await;
         let worktrees = f.worktrees.clone();
-        let removing = tokio::spawn(async move {
-            worktrees
-                .remove("github.com", "octocat", "Hello-World", 1, &Turns::default())
-                .await
-        });
+        let removing =
+            tokio::spawn(async move { worktrees.remove(&pr(1), &Turns::default()).await });
 
         tokio::time::sleep(Duration::from_millis(500)).await;
 
@@ -1114,9 +1145,15 @@ mod tests {
         f.open(1).await.expect("opens");
         f.worktrees.store.unwatch_repo(f.repo).await.unwrap();
         assert_eq!(f.open(1).await.unwrap_err().kind, "not_watched");
+        let shouted = PullRef {
+            host: "GitHub.com".into(),
+            owner: "OctoCat".into(),
+            repo: "hello-world".into(),
+            number: 1,
+        };
 
         f.worktrees
-            .remove("GitHub.com", "OctoCat", "hello-world", 1, &Turns::default())
+            .remove(&shouted, &Turns::default())
             .await
             .expect("removes, whatever case the PR is named in");
 

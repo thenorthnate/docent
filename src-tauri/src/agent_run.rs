@@ -401,10 +401,7 @@ mod tests {
             rx.recv().await.expect("the agent started");
             h.f.commit(&[("README.md", "changed")]);
             h.f.sh_git(&["update-ref", "refs/pull/7/head", "pr"]);
-            let (opened, _) = h
-                .worktrees
-                .open("github.com", "octocat", "Hello-World", 7, &Turns::default())
-                .await;
+            let (opened, _) = h.worktrees.open(&pr(), &Turns::default()).await;
             cancel.cancel();
             opened
         };
@@ -413,10 +410,7 @@ mod tests {
 
         ended.expect("runs");
         assert_eq!(opened.unwrap_err().kind, "agent_running");
-        let (reopened, _) = h
-            .worktrees
-            .open("github.com", "octocat", "Hello-World", 7, &Turns::default())
-            .await;
+        let (reopened, _) = h.worktrees.open(&pr(), &Turns::default()).await;
         reopened.expect("opens once the run is over");
     }
 
