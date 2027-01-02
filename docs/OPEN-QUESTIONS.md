@@ -4,11 +4,9 @@ The design was stress-tested in November 2026. `PLAN.md` holds the result. This 
 
 ## Still open
 
-### Carried from the Kiro spike into M2
+### To check on the work laptop before #151
 
-[Round 2](spikes/work-laptop-proof.md#round-2-kiro-lockdown) answered 3b, 3c, 3d, 4, 4a, 5, 7a and 7b (see Resolved), and raised this:
-
-4b. How does Docent let Kiro sign in to a Jira MCP server under ACP? A sign-in made in `kiro-cli chat` isn't reused. Either Docent implements Kiro's secret-storage capability, or it runs the OAuth flow itself. Both put a Jira token in Docent's hands, which `PLAN.md` §1 rules out ("No Jira credentials inside Docent"). Decide before Jira reads are built for Kiro (#151), then check that the tool allowlist holds under ACP as it does in `kiro-cli chat`.
+4c. How does `twg` behave when Docent runs it? It was chosen from Atlassian's documentation, not a test. With a minimal environment and no terminal: does `twg jira workitem get <key> --site <site> --full -o json` return the description and comments without asking anything, can a missing ticket be told apart from being logged out, and does the login last from day to day? Does its Keychain storage work too?
 
 ### To decide later
 
@@ -56,8 +54,8 @@ The design was stress-tested in November 2026. `PLAN.md` holds the result. This 
 | Threat model | PR content is hostile until trusted |
 | Trust | Two states; `?` offers repo or branch trust; fork PRs per PR, reset on push; revocable |
 | Read-only claim | Replaced with "best-effort read-only" |
-| MCP tools | Denied unless allowlisted per profile; lens sessions get Jira read tools only |
-| Jira | Keys from commits, titles and branches; lookups and writes through the agent's MCP server; writes in an approved, single-purpose session |
+| MCP tools | ~~Denied unless allowlisted per profile; lens sessions get Jira read tools only~~ **Changed** (see Tickets below): none |
+| Jira | Keys from commits, titles and branches; ~~lookups and writes through the agent's MCP server; writes in an approved, single-purpose session~~ **changed** (see Tickets below): Docent runs `twg` for both, and you approve each write |
 | "Reviewed" | Submitting a review or clicking Mark reviewed, never opening |
 | MVP scope | Since-last-review moved into the MVP; poller and notifications stay in M5 |
 | Repos | Watched repos only; Bind or full Clone; diffs always from local git |
@@ -134,7 +132,7 @@ See [round 2](spikes/work-laptop-proof.md#round-2-kiro-lockdown). Tested with ki
 | 3c | Does the v3 engine apply workspace trust under ACP? | **Yes, with `--workspace-trust untrusted`**: nothing from the hostile repo loaded or ran. Without the flag the workspace is trusted. v3 is now the default engine, but `--agent` and `--trust-*` switch to v2 |
 | 3d | Can a repo shadow Docent's named agent? Does `KIRO_HOME` help? | Yes on v2 and on v3 trusted, without `agent/not_found`; `KIRO_HOME` doesn't help. Docent runs v3 untrusted, picks its agent with `session/set_mode` and checks that `_meta.kiro.source` is `"global"`, not `"workspace"` |
 | 4 | Restricted agent with Jira reads, writes refused? | Yes in `kiro-cli chat`: tools outside `allowedTools` make Kiro ask. Not under ACP yet, because the server can't sign in |
-| 4a | How does the Jira sign-in work under ACP? | The chat sign-in isn't reused: Kiro expects the client to store MCP tokens. `--auth-method client` is only for Kiro's own sign-in. Follow-up 4b |
+| 4a | How does the Jira sign-in work under ACP? | The chat sign-in isn't reused: Kiro expects the client to store MCP tokens. `--auth-method client` is only for Kiro's own sign-in. Follow-up 4b, since settled by not using MCP (see Tickets below) |
 | 5 | Session-injected MCP under a restricted agent? | Kiro starts the server even if the agent doesn't list it, and even in an untrusted workspace. Docent passes none |
 | 7a | One allowlisted shell command, others refused? | Yes on v2 and v3 untrusted. Kiro only allows or asks, so Docent's answer does the refusing. v3 trusted runs read-only `git` commands without asking |
 | 7b | Shape of Kiro's usage | Credits. v3: `session_info_update` with `_meta.kiro.kind` of `turn_completion`, `session_usage` or `context_usage`. v2: `_kiro.dev/metadata.meteringUsage` |
@@ -429,12 +427,26 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | Links that aren't `http:` or `https:` | Refused, with a message under the text. That includes `mailto:` and relative links, which GitHub would resolve against the repo |
 | Where links open | Wherever forge Markdown is shown, not only the Overview tab: the inbox preview, review threads and comment previews share one component |
 
+### Tickets: GitHub issues, and Jira through `twg`
+
+Decided in January 2027, after trying Atlassian's CLI. This answers 4b, how Kiro signs in to a Jira MCP server under ACP: it doesn't need to.
+
+| Topic | Decision |
+|---|---|
+| Who fetches tickets | Docent, which puts their text in the prompt, as it does for blamed PRs. It works the same for every agent and keeps them locked down. The cost: an agent can't search Jira or follow a linked ticket |
+| Why not MCP | Kiro doesn't reuse its chat sign-in under ACP, so Docent would have had to store a Jira token or run the OAuth flow |
+| Why `twg` and not `acli` | Atlassian recommends `twg` and plans to deprecate `acli`. `twg` also takes a site on each command, where `acli` only documents switching accounts |
+| Unlike `gh` | Docent takes a token from `gh` and calls GitHub itself. `twg` documents no command that prints its token, so Docent runs its commands and reads their JSON. No Jira token reaches Docent |
+| GitHub issues | Read for the PR under review, through the API with the token Docent already has. They come first: they need no new login or child process, and Docent's own repo uses them |
+| Which GitHub issues | Linked ones and `#123` in the title or description, in the PR's own repo only. A PR's author could otherwise name an issue in a private repo that only you can read |
+| MCP allowlist | Dropped from M2, as nothing needs it now |
+
 ### Added while building the Kiro restricted agent (#142)
 
 | Topic | Decision |
 |---|---|
-| The agent's tools | `read`, `grep` and `glob`, all allowed without asking. No shell or MCP servers, which the spike's agent had for its experiments. Jira reads are #151 |
-| Permission requests from Kiro | All refused. The agent's own tools run without asking, so nothing it needs is lost, and this covers MCP tools without knowing how Kiro names them. #151 has to allow listed tools explicitly |
+| The agent's tools | `read`, `grep` and `glob`, all allowed without asking. No shell or MCP servers, which the spike's agent had for its experiments. Docent fetches tickets itself (see Tickets above) |
+| Permission requests from Kiro | All refused. The agent's own tools run without asking, so nothing it needs is lost, and this covers MCP tools without knowing how Kiro names them |
 | Reads outside the worktree | Not stopped: `read` is allowed without asking, so Docent never hears about them. The agent has no tool that could send what it read anywhere. Whether Kiro can limit `read` to a folder, or asks in a way Docent can check, is untested |
 | What still starts outside the agent | Probably the user's own MCP servers, in the PR's worktree: Kiro opens a session under the user's default agent, before Docent picks its own. A server started as `npx some-server` could then find a program the PR supplies. Not seen in a run. A `KIRO_HOME` of Docent's own might prevent it, if Kiro's sign-in survives that. To test on the work laptop |
 | The engine | `--agent-engine v3` is passed although it is the default. If a setting or another version chose v2, the repo's config would load before Docent could tell |
