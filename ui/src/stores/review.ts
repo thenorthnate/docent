@@ -7,6 +7,7 @@ import type { LineCommentRefusal } from "@/lib/commentable";
 import type { ChangedFile, Draft, DraftAnchor, FileDiff, LineAt, MovedBlock, MoveEnd, MoveSide, PullThreads, ReplyResult, ReviewEvent, ReviewThread, ThreadComment } from "@/lib/review";
 import { type PullRef, pullKey } from "@/lib/pull";
 import { useInboxStore } from "@/stores/inbox";
+import { useLifecycleStore } from "@/stores/lifecycle";
 import { type ViewedFile, type ViewedState, viewedState } from "@/lib/viewed";
 
 /** The PR being reviewed, and the commits its diff compares. */
@@ -265,6 +266,12 @@ export const useReviewStore = defineStore("review", () => {
     };
   }
 
+  /** Says a PR may stand elsewhere now, so the inbox and Open reviews ask again when next opened. */
+  function markStale() {
+    useInboxStore().markStale();
+    useLifecycleStore().markStale();
+  }
+
   /**
    * Posts `body` as a reply to `thread` right away. The reply is added to the
    * thread object itself rather than by replacing `threads`, which would
@@ -283,7 +290,7 @@ export const useReviewStore = defineStore("review", () => {
     } finally {
       // GitHub may count the reply as a review, so the PR now waits on its
       // author. As in `submitReview`, a failed one may have gone out.
-      useInboxStore().markStale();
+      markStale();
     }
   }
 
@@ -482,7 +489,7 @@ export const useReviewStore = defineStore("review", () => {
         return await invoke<ReviewThread>("post_comment", { pr: prOf(at), headSha: at.head_sha, comment: input });
       } finally {
         // As in `submitReview`: the PR now waits on its author, and a failed one may have gone out.
-        useInboxStore().markStale();
+        markStale();
       }
     });
     if (!thread || range.value !== at) return;
@@ -551,8 +558,8 @@ export const useReviewStore = defineStore("review", () => {
       // The PR now waits on its author. Even after a failure: the review may
       // have gone out, if only the forge's answer was lost.
       useInboxStore().markStale();
+      void useLifecycleStore().refresh();
     }
-    useInboxStore().markReviewed(at);
     submitted.value = { ...at };
     if (range.value !== at) return true;
     await Promise.all([loadDrafts(latest, at), loadThreads(latest, at)]);

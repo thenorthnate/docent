@@ -10,6 +10,9 @@ export function pullKey(pr: PullRef): string {
   return `${pr.host}/${pr.owner}/${pr.repo}#${pr.number}`;
 }
 
+/** `pr`'s key without case: forge names ignore it, and a URL or a worktree's record may differ from the forge's answer. */
+export const caselessKey = (pr: PullRef) => pullKey(pr).toLowerCase();
+
 /** How a row names its CI status. */
 export const CI_LABELS: Record<CiStatus, string> = {
   passing: "Checks passing",

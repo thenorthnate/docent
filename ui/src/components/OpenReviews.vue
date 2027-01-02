@@ -1,21 +1,20 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
-import { ChevronDown, ChevronRight, Ellipsis, LoaderCircle, Trash2 } from "@lucide/vue";
+import { ChevronDown, ChevronRight, Ellipsis, Hourglass, LoaderCircle, Trash2, Undo2 } from "@lucide/vue";
 import { DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuRoot, DropdownMenuTrigger } from "reka-ui";
 import { invoke } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/button";
 import { messageOf } from "@/lib/ipc";
-import { pullKey } from "@/lib/pull";
+import { caselessKey, pullKey } from "@/lib/pull";
 import type { OpenReview } from "@/lib/review";
-import { SECTION_LABELS } from "@/lib/sections";
-import { useInboxStore } from "@/stores/inbox";
+import { useLifecycleStore } from "@/stores/lifecycle";
 import { useReviewStore } from "@/stores/review";
 import { useShellStore } from "@/stores/shell";
 
 const route = useRoute();
 const router = useRouter();
-const inbox = useInboxStore();
+const lifecycle = useLifecycleStore();
 const review = useReviewStore();
 const shell = useShellStore();
 
@@ -33,35 +32,34 @@ async function load() {
     if (id !== latest) return;
     reviews.value = found;
     error.value = null;
+    void lifecycle.loadIfStale(found);
   } catch (err) {
     if (id === latest) error.value = messageOf(err);
   }
 }
 
-/** The groups below go by the inbox's sections. */
-const loadInbox = () => inbox.loadIfStale({ keepWorktrees: true });
-
-onMounted(() => {
-  void load();
-  void loadInbox();
-});
+onMounted(load);
 // Once a review is ready, its worktree is the most recently opened and the forge has named it.
 watch(
   () => review.range,
   (range) => {
-    if (!range) return;
-    void load();
-    void loadInbox();
+    if (range) void load();
   },
 );
 watch(() => review.worktreesRemoved, load);
 
 /** The main list, then the PRs waiting on their author. Each keeps the core's order; one with no PRs is left out. */
 const groups = computed(() => {
-  const rows = (reviews.value ?? []).map((item) => ({ item, lifecycle: inbox.lifecycleOf(item) }));
+  const rows = (reviews.value ?? []).map((item) => {
+    const known = lifecycle.lifecycleOf(item);
+    const stage = known?.stage;
+    /** The head to move it at, if it can be: not your own, which has no other author to wait on. */
+    const moveAt = known && !known.yours && (stage === "open" || stage === "updated") ? known.head_sha : null;
+    return { item, stage, moveAt, waits: stage === "waiting" || stage === "moved" };
+  });
   return [
-    { testid: "open-reviews-list", waiting: false, rows: rows.filter(({ lifecycle }) => lifecycle !== "waiting") },
-    { testid: "open-reviews-waiting", waiting: true, rows: rows.filter(({ lifecycle }) => lifecycle === "waiting") },
+    { testid: "open-reviews-list", waiting: false, rows: rows.filter(({ waits }) => !waits) },
+    { testid: "open-reviews-waiting", waiting: true, rows: rows.filter(({ waits }) => waits) },
   ].filter((group) => group.rows.length);
 });
 
@@ -69,13 +67,16 @@ const groups = computed(() => {
 const currentKey = computed(() => {
   if (route.name !== "review-pr") return null;
   const { host, owner, repo, number } = route.params as Record<string, string>;
-  return pullKey({ host, owner, repo, number: Number(number) }).toLowerCase();
+  return caselessKey({ host, owner, repo, number: Number(number) });
 });
 
-watch(currentKey, review.forgetRefusals);
+watch(currentKey, () => {
+  review.forgetRefusals();
+  lifecycle.moveErrors.clear();
+});
 
 function isCurrent(item: OpenReview) {
-  return pullKey(item).toLowerCase() === currentKey.value;
+  return caselessKey(item) === currentKey.value;
 }
 
 /**
@@ -90,6 +91,11 @@ async function remove(item: OpenReview) {
   const removed = await review.removeWorktree(item);
   stopWatching();
   if (removed && !moved && isCurrent(item)) await router.replace({ name: "review" });
+}
+
+/** Why `item`'s worktree couldn't be removed, or the PR moved. */
+function refusals(item: OpenReview) {
+  return [review.removals.get(pullKey(item)), lifecycle.moveErrors.get(pullKey(item))].filter((why) => why != null);
 }
 
 function isRemoving(item: OpenReview) {
@@ -170,7 +176,7 @@ function reviewRoute(item: OpenReview) {
           id="open-reviews-waiting-heading"
           class="px-2 pt-1 text-xs font-medium"
         >
-          {{ SECTION_LABELS.waiting_on_author }}
+          Waiting on author
           <span class="tabular-nums">{{ group.rows.length }}</span>
         </h4>
         <ul
@@ -178,7 +184,7 @@ function reviewRoute(item: OpenReview) {
           :aria-labelledby="group.waiting ? 'open-reviews-waiting-heading' : 'open-reviews-heading'"
         >
           <li
-            v-for="{ item, lifecycle } in group.rows"
+            v-for="{ item, stage, moveAt } in group.rows"
             :key="pullKey(item)"
             class="group/row relative"
           >
@@ -210,7 +216,7 @@ function reviewRoute(item: OpenReview) {
                   class="block truncate"
                 >{{ item.title }}</span>
                 <span
-                  v-if="lifecycle === 'updated'"
+                  v-if="stage === 'updated'"
                   data-testid="review-updated"
                   class="text-xs font-medium text-primary"
                 >Updated since your review</span>
@@ -241,6 +247,34 @@ function reviewRoute(item: OpenReview) {
                   class="z-50 w-64 rounded-md border bg-popover p-1 text-sm text-popover-foreground shadow-md"
                 >
                   <DropdownMenuItem
+                    v-if="moveAt"
+                    class="flex cursor-pointer items-start gap-2 rounded-sm px-2 py-1.5 outline-none data-highlighted:bg-accent"
+                    @select="lifecycle.waitOnAuthor(item, moveAt)"
+                  >
+                    <Hourglass
+                      class="mt-0.5 size-4 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      Waiting on author
+                      <span class="block text-xs text-muted-foreground">Sets it aside until the author acts. Only this machine remembers.</span>
+                    </span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    v-if="stage === 'moved'"
+                    class="flex cursor-pointer items-start gap-2 rounded-sm px-2 py-1.5 outline-none data-highlighted:bg-accent"
+                    @select="lifecycle.undoWaitOnAuthor(item)"
+                  >
+                    <Undo2
+                      class="mt-0.5 size-4 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      Undo waiting on author
+                      <span class="block text-xs text-muted-foreground">Puts it back with your other open reviews.</span>
+                    </span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
                     class="flex cursor-pointer items-start gap-2 rounded-sm px-2 py-1.5 outline-none data-highlighted:bg-accent"
                     @select="remove(item)"
                   >
@@ -257,11 +291,12 @@ function reviewRoute(item: OpenReview) {
               </DropdownMenuPortal>
             </DropdownMenuRoot>
             <p
-              v-if="review.removals.get(pullKey(item))"
+              v-for="why in refusals(item)"
+              :key="why"
               role="alert"
               class="px-2 pb-1 text-xs break-words text-destructive"
             >
-              {{ review.removals.get(pullKey(item)) }}
+              {{ why }}
             </p>
           </li>
         </ul>
