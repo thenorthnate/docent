@@ -41,8 +41,8 @@ use command_error::CommandError;
 use data_folder::{DataAndStorage, DataFolder, SystemDirs};
 use docent_agents::{AcpBackend, AgentBackend, AgentInfo, RunEnd, RunningAgents, profiles};
 use docent_forge::{
-    AccountSummary, Accounts, GhCli, PullOverview, PullThreads, ReviewThread, Section,
-    SectionPulls, ThreadComment,
+    AccountSummary, Accounts, GhCli, PullLifecycle, PullOverview, PullThreads, ReviewThread,
+    Section, SectionPulls, ThreadComment,
 };
 use docent_git::{ChangedFile, DiffOptions, FileDiff, Git, PrMovedBlock};
 use docent_store::{
@@ -390,6 +390,16 @@ async fn wait_on_author(
 #[tauri::command]
 async fn back_to_inbox(pr: viewed::PullRef, store: State<'_, Store>) -> Result<(), CommandError> {
     waiting::back_to_inbox(&store, &pr).await
+}
+
+/// Where the review of each PR in Open reviews stands. A PR whose host
+/// couldn't be asked is left out.
+#[tauri::command]
+async fn review_lifecycle(
+    state: State<'_, AppState>,
+    store: State<'_, Store>,
+) -> Result<Vec<PullLifecycle>, CommandError> {
+    waiting::review_lifecycle(state.accounts(&store).await, &store).await
 }
 
 /// A PR's pending review comments, oldest first.
@@ -958,6 +968,7 @@ pub fn run() {
             pull_overview,
             reanchor_drafts,
             pull_trust,
+            review_lifecycle,
             review_threads,
             reply_to_thread,
             remove_closed_worktrees,
