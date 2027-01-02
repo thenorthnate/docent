@@ -416,6 +416,7 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 |---|---|
 | How a PR shows a UI change | Screenshots from a headless browser. Recording the screen needs a macOS permission and someone at the Mac, and `gh` can't attach a video to a PR |
 | Where the screenshots go | A private Claude artifact, readable on a phone. Not the repo, which is public and would grow with every PR |
+| Where the demo's code goes | Nowhere: git ignores it, and only the runner is in the repo. A demo is for reviewing one PR, and isn't used after that. Demos were committed at first |
 | Demo data | Made up, in each demo's `mocks.ts`. A command without a mock fails the demo, even if the UI handles the error |
 | What demos can't show | The Rust core, real IPC and WKWebView: demos run in Chromium. PRs that depend on those still run `just dev` |
 | Installing the browser | `just demo-setup`, once. Not in `just setup`, which CI runs without needing a browser |
