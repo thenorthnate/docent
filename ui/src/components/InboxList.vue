@@ -14,7 +14,7 @@ const selectedPull = defineModel<string | null>("selectedPull", { default: null 
 const emit = defineEmits<{ open: [pull: PullSummary] }>();
 
 const inbox = useInboxStore();
-const { selectedSection, selected, hasWatchedRepos, loading, moveError } = storeToRefs(inbox);
+const { selectedSection, selected, hasWatchedRepos, loading } = storeToRefs(inbox);
 const pulls = computed(() => selectedSection.value.pulls);
 const failures = computed(() => selectedSection.value.failures);
 const incomplete = computed(() => selectedSection.value.incomplete);
@@ -134,7 +134,7 @@ onMounted(() => inbox.loadIfStale());
             {{ pr.title }}
           </p>
           <div
-            v-if="pr.details || pr.updated_since_review || pr.moved_by_hand"
+            v-if="pr.details || pr.updated_since_review"
             class="flex flex-wrap items-center gap-1.5 text-xs"
           >
             <span
@@ -157,30 +157,6 @@ onMounted(() => inbox.loadIfStale());
               </TooltipTrigger>
               <TooltipContent>{{ sizeBreakdown(pr.details) }}</TooltipContent>
             </Tooltip>
-            <!-- A move needs the head commit, which comes with the details. -->
-            <Button
-              v-if="selected === 'review_requested' && pr.details"
-              data-testid="row-wait"
-              variant="ghost"
-              size="xs"
-              class="ml-auto"
-              title="Set it aside until the author acts. Only this machine remembers."
-              @click.stop="inbox.waitOnAuthor(pr, pr.details.head_sha)"
-              @dblclick.stop
-            >
-              Waiting on author
-            </Button>
-            <Button
-              v-if="selected === 'waiting_on_author' && pr.moved_by_hand"
-              data-testid="row-back"
-              variant="ghost"
-              size="xs"
-              class="ml-auto"
-              @click.stop="inbox.backToInbox(pr)"
-              @dblclick.stop
-            >
-              Back to inbox
-            </Button>
           </div>
         </li>
       </ul>
@@ -201,13 +177,10 @@ onMounted(() => inbox.loadIfStale());
       </p>
     </template>
     <div
-      v-if="error || failures.length || moveError"
+      v-if="error || failures.length"
       role="alert"
       class="space-y-1 text-sm text-destructive"
     >
-      <p v-if="moveError">
-        {{ moveError }}
-      </p>
       <p v-if="error">
         {{ error }}
       </p>

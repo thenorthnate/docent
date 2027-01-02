@@ -386,10 +386,13 @@ async fn wait_on_author(
     waiting::wait_on_author(&store, &pr, &head).await
 }
 
-/// **Back to inbox**: undoes a PR's move to Waiting on author by hand.
+/// Undoes a PR's move to Waiting on author by hand.
 #[tauri::command]
-async fn back_to_inbox(pr: viewed::PullRef, store: State<'_, Store>) -> Result<(), CommandError> {
-    waiting::back_to_inbox(&store, &pr).await
+async fn undo_wait_on_author(
+    pr: viewed::PullRef,
+    store: State<'_, Store>,
+) -> Result<(), CommandError> {
+    waiting::undo_wait_on_author(&store, &pr).await
 }
 
 /// Where the review of each PR in Open reviews stands. A PR whose host
@@ -915,8 +918,7 @@ pub fn run() {
             app.manage(store);
             // Reconnect remembered hosts now, off the main thread, so the
             // window opens without waiting on `gh` or the network. Then
-            // remove the worktrees and manual moves of PRs that closed since
-            // the last launch.
+            // remove the worktrees of PRs that closed since the last launch.
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let state = handle.state::<AppState>();
@@ -925,9 +927,6 @@ pub fn run() {
                 match worktrees(&handle, &state, &store).await {
                     Ok(worktrees) => worktrees.remove_done(accounts).await,
                     Err(err) => eprintln!("Could not check for closed PRs: {}", err.message),
-                }
-                if let Err(err) = waiting::prune(accounts, &store).await {
-                    eprintln!("Could not drop closed PRs' manual moves: {}", err.message);
                 }
             });
             Ok(())
@@ -938,7 +937,6 @@ pub fn run() {
             agent_transcript,
             app_version,
             auto_summary,
-            back_to_inbox,
             bind_repo,
             cancel_explain,
             cancel_summary,
@@ -985,6 +983,7 @@ pub fn run() {
             post_comment,
             test_agent_profile,
             trust_repo,
+            undo_wait_on_author,
             unwatch_repo,
             update_agent_profile,
             viewed_files,

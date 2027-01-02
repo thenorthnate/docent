@@ -243,8 +243,8 @@ GitHub's `review-requested:@me` drops a PR once you review it, and team requests
 | Team PRs nobody asked you for | ~~A quiet **Could review** group: every open, non-draft PR in a watched repo you didn't author and haven't reviewed. Reviewing one moves it to Waiting on author~~ **Superseded** by the inbox redesign (see below): they're in New, with every other open PR |
 | Precedence | ~~Review requested, then Waiting on author, then Could review. Each PR in exactly one; other sections may repeat it~~ **Superseded** by the inbox redesign (see below) |
 | Merged or closed | Leaves every group |
-| Manual "Waiting on author" | Local only, never written to GitHub. Comes back on author commits, author comments, or a fresh review request after the move. ~~**Back to inbox** undoes it~~ **Changed** by the inbox redesign (see below): the button and its **Undo** are on the review page |
-| Manual move record (#40) | Keyed by repo and number, like `viewed_files`, not a `pull_requests` row, which doesn't exist yet. Pruned at startup once the PR is closed or merged |
+| Manual "Waiting on author" | Local only, never written to GitHub. Comes back on author commits, author comments, or a fresh review request after the move. ~~**Back to inbox** undoes it~~ **Changed** by the inbox redesign (see below): both are in the entry's `⋯` menu in Open reviews |
+| Manual move record (#40) | Keyed by repo and number, like `viewed_files`, not a `pull_requests` row, which doesn't exist yet. ~~Pruned at startup once the PR is closed or merged~~ **Changed** in #216: it goes with the PR's other local records when it closes |
 | Manual move time (#40) | Docent's own clock, compared with GitHub's timestamps. A skewed clock can shift what counts as "after the move" by that much; accepted rather than asking GitHub for the time |
 | "Your team" for a fresh request (#40) | A team that has a member with your login, found with `members(query: <login>)`. Without `read:org` the team can't be seen, so only requests to you count |
 | "Updated since your review" marker | In M1, without counts. The counted badge stays in M4 |
@@ -470,10 +470,10 @@ M1.5 ([#79](https://github.com/thenorthnate/docent/issues/79)) brings work forwa
 | Topic | Decision |
 |---|---|
 | Your latest review | Asked for by your login, apart from the timeline, whose 100 events a busy PR can push it out of. A thread reply, which GitHub files as a review of its own, is skipped, so replying after you approve still shows the approval |
-| Waiting on author in Open reviews | **Changes** with #216 (see the inbox redesign below). Until then: read from the inbox's two lifecycle sections, not worked out again. A PR in neither stays in the main list, so nothing is hidden while they load or fail. The inbox keeps its own section, since Open reviews only has PRs with a worktree |
-| GitHub's search lag | Until #216, which asks about each PR rather than searching: a PR you just submitted a review on counts as waiting until a load that started 2 minutes later, unless a load after it says the author acted. Kept in memory, and only in Open reviews: the inbox shows what GitHub's search says |
+| Waiting on author in Open reviews | ~~Read from the inbox's two lifecycle sections~~ **Changed** in #216: asked about by repo and number (see the inbox redesign below). A PR whose state isn't known stays in the main list, so nothing is hidden while it loads or its host fails |
+| GitHub's search lag | ~~A PR you just submitted a review on counts as waiting until a load that started 2 minutes later~~ **Dropped** in #216: asking about a PR doesn't go through the search index, so Open reviews asks again after a submit and believes the answer, as the header does for your latest review |
 | Refreshing after a submit | Only the overview. The diff keeps the base it was opened on: a base branch that moved would reload the files and lose your place |
-| Loading the inbox from Review | Until #216, after which Review doesn't load it: reuses a recent load, and doesn't remove closed PRs' worktrees, as the inbox page's loads do: the PR being read may be one of them. The inbox page does it on its next visit |
+| Loading the inbox from Review | ~~Reuses a recent load, and doesn't remove closed PRs' worktrees~~ **Dropped** in #216: Review doesn't load the inbox |
 | A PR moved by hand, then reviewed | Submitting from Docent deletes the move. Left behind, it would mark the PR as updated by its author while the search lags |
 
 ### Added while redesigning the inbox
@@ -490,7 +490,9 @@ Decided after using the app. The review lifecycle is easier to follow in Review,
 | Filters | Title, repo, author, review requested from me and hide drafts, run locally and remembered. Counts read "4 of 31" while any is set, so a forgotten filter can't quietly hide PRs. Saved views are dropped; CI, size and assignee can come later |
 | Where the list is kept | In memory, with the 60-second reuse. Not on disk: a stale list at startup isn't worth it |
 | Review lifecycle | In Open reviews, for PRs opened in Docent, asked about by number rather than searched for. A fresh review request still brings a PR back, even if the author did nothing else. The cost: a PR reviewed only on the forge no longer comes back when its author replies |
-| Manual "Waiting on author" | On the review page's header, with **Undo**. Moves on PRs never opened in Docent are dropped, since nothing could undo them |
+| Manual "Waiting on author" | In each entry's `⋯` menu in Open reviews, with **Undo waiting on author** (#216). Not on the review page's header, as first planned: the menu is already where you act on an entry, it works for a PR that isn't in view, and the header stays clear. Moves on PRs never opened in Docent are dropped, since nothing could undo them |
+| Asking where reviews stand | By repo and number, in one query per 40 PRs, which GitHub counts as about 412,000 of its 500,000 nodes. Whether your team is requested comes from `reviewRequests` and each team's members, as for a fresh request after a move (#40), so it has the same limit: without `read:org` only requests to you count |
+| A PR whose state isn't known | Stays in the main list and offers no move, as a move records the head commit the forge gave. The reason is only logged: opening the PR shows what's wrong with its host |
 | Review requests in unwatched repos | No longer mentioned (#45, closed) |
 | Auto-running lenses on a pinned PR | Goes with Pinned (#44, closed): lenses auto-run only on PRs that request your review, and on demand elsewhere. Look at this again when M3 is planned |
 

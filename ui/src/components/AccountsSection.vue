@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { messageOf } from "@/lib/ipc";
 import { useProfileChoices } from "@/lib/profileChoices";
 import { useInboxStore } from "@/stores/inbox";
+import { useLifecycleStore } from "@/stores/lifecycle";
 
 /**
  * A host the user connected, as the Rust core reports it. It never includes
@@ -24,6 +25,7 @@ const connecting = ref(false);
 /** The last error to show, or null when there is none. */
 const error = ref<string | null>(null);
 const inbox = useInboxStore();
+const lifecycle = useLifecycleStore();
 const { profiles, load: loadProfiles, accountProfile } = useProfileChoices();
 /** True while a choice of profile is being saved. */
 const assigning = ref(false);
@@ -46,9 +48,10 @@ async function connect(target: string = host.value) {
     error.value = messageOf(err);
   } finally {
     // Even a failed connect can change the list: a reconnect's new error, or
-    // a host that connected but couldn't be saved. The inbox asks every
-    // connected host, so its last load may be out of date too.
+    // a host that connected but couldn't be saved. The inbox and Open
+    // reviews ask every connected host, so their last loads may be out of date too.
     inbox.markStale();
+    lifecycle.markStale();
     await refresh();
     connecting.value = false;
   }

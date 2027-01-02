@@ -504,14 +504,15 @@ impl Store {
         Ok(pulls)
     }
 
-    /// Drops a PR's record, its Viewed ticks, its Explain answers and its
-    /// summary, once its worktree and pins are removed.
+    /// Drops a PR's record, its Viewed ticks, its move to Waiting on author,
+    /// its Explain answers and its summary, once its worktree and pins are removed.
     pub async fn forget_worktree(&self, repo: RepoId, number: u64) -> Result<(), StoreError> {
         let number = pr_number(number)?;
         let mut tx = self.pool.begin().await?;
         for query in [
             "DELETE FROM worktrees WHERE repo_id = ?1 AND number = ?2",
             "DELETE FROM viewed_files WHERE repo_id = ?1 AND number = ?2",
+            "DELETE FROM waiting_on_author WHERE repo_id = ?1 AND number = ?2",
             "DELETE FROM explain_answers WHERE repo_id = ?1 AND number = ?2",
             "DELETE FROM pull_summaries WHERE repo_id = ?1 AND number = ?2",
         ] {
@@ -604,8 +605,8 @@ impl Store {
         Ok(())
     }
 
-    /// Drops the manual move of PR `number`, for **Back to inbox** or once
-    /// the PR is closed. A PR that wasn't moved is left alone.
+    /// Drops the manual move of PR `number`, to undo it or once you review
+    /// the PR. A PR that wasn't moved is left alone.
     pub async fn remove_waiting(&self, repo: RepoId, number: u64) -> Result<(), StoreError> {
         sqlx::query("DELETE FROM waiting_on_author WHERE repo_id = ?1 AND number = ?2")
             .bind(repo)

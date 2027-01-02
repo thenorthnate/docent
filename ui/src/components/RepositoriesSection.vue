@@ -8,6 +8,7 @@ import { messageOf } from "@/lib/ipc";
 import { useProfileChoices } from "@/lib/profileChoices";
 import { useClonesStore } from "@/stores/clones";
 import { useInboxStore } from "@/stores/inbox";
+import { useLifecycleStore } from "@/stores/lifecycle";
 
 /** A host, as the Rust core reports it. `error` is set when it failed to reconnect. */
 type Account = { host: string; login: string; error: { kind: string; message: string } | null };
@@ -36,6 +37,7 @@ const repo = ref("");
 const watching = ref(false);
 const error = ref<string | null>(null);
 const inbox = useInboxStore();
+const lifecycle = useLifecycleStore();
 const clones = useClonesStore();
 const { profiles, load: loadProfiles, accountProfile } = useProfileChoices();
 /** True while a choice of profile is being saved. */
@@ -76,6 +78,8 @@ async function watch() {
     repo.value = "";
     // The inbox list follows the watched repos; it reloads on its own time.
     void inbox.load();
+    // Open reviews only asks about PRs in watched repos.
+    lifecycle.markStale();
     await refresh();
   } catch (err) {
     error.value = messageOf(err);
@@ -106,6 +110,8 @@ async function unwatch(id: number) {
   try {
     await invoke("unwatch_repo", { id });
     void inbox.load();
+    // Open reviews only asks about PRs in watched repos.
+    lifecycle.markStale();
     await refresh();
   } catch (err) {
     error.value = messageOf(err);

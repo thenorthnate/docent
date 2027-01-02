@@ -13,7 +13,7 @@ beforeEach(() => {
   mockIPC((cmd) => {
     if (cmd === "app_version") return "1.2.3";
     if (cmd === "list_accounts") return [];
-    if (cmd === "list_watched_repos") return [];
+    if (cmd === "list_watched_repos" || cmd === "list_open_reviews") return [];
     if (cmd === "list_account_profiles" || cmd === "list_agent_profiles") return [];
     return undefined;
   });
