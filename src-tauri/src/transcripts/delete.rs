@@ -3,6 +3,7 @@
 //! Docent's transcripts folder and follows no link below it, so it can't be
 //! led to the user's own files.
 
+use std::fs::{File, TryLockError};
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::path::Path;
@@ -12,7 +13,7 @@ use docent_store::{RepoId, Store};
 use rustix::fs::{AtFlags, Dir, Mode, OFlags, openat, unlinkat};
 use rustix::io::Errno;
 
-use super::{RunState, Transcripts, lock};
+use super::{Run, RunState, Transcripts, lock};
 use crate::command_error::CommandError;
 
 /// The transcripts to delete.
@@ -87,7 +88,9 @@ impl Transcripts {
         failed: &mut Vec<io::Error>,
     ) -> io::Result<()> {
         let path = self.root.join(name);
-        let folder = open_dir_at(root, name, &path)?;
+        let Some(folder) = open_dir_at(root, name, &path)? else {
+            return Ok(());
+        };
         let number = |name: &str| name.strip_prefix("pr-")?.parse().ok();
         for (name, number) in names(&folder, &path, number, |number: &u64| {
             format!("pr-{number}")
@@ -112,7 +115,9 @@ impl Transcripts {
         failed: &mut Vec<io::Error>,
     ) -> io::Result<()> {
         let path = self.folder(repo, number);
-        let folder = open_dir_at(parent, name, &path)?;
+        let Some(folder) = open_dir_at(parent, name, &path)? else {
+            return Ok(());
+        };
         let id = |name: &str| name.strip_suffix(".jsonl")?.parse().ok();
         for (name, id) in names(&folder, &path, id, |id: &u64| format!("{id}.jsonl"))? {
             if matches!(which, Which::StartedBy(by) if id > by) {
@@ -121,10 +126,8 @@ impl Transcripts {
             let file = self.file(repo, number, id);
             // Held over the delete, so that a run can't start in between.
             let mut known = lock(&self.known);
-            if known
-                .get(&file)
-                .is_some_and(|run| run.state == RunState::Running)
-            {
+            let running = |run: &Run| run.state == RunState::Running;
+            if known.get(&file).is_some_and(running) || is_locked(&folder, &name) {
                 continue;
             }
             match unlinkat(&folder, &*name, AtFlags::empty()) {
@@ -182,10 +185,23 @@ async fn deleting(
         })
 }
 
-/// Opens folder `name` in `parent`, failing if it is a link.
-fn open_dir_at(parent: impl AsFd, name: &str, path: &Path) -> io::Result<OwnedFd> {
+/// Opens folder `name` in `parent`, failing if it is a link. `None` if
+/// another delete got there first.
+fn open_dir_at(parent: impl AsFd, name: &str, path: &Path) -> io::Result<Option<OwnedFd>> {
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    openat(parent, name, flags, Mode::empty()).map_err(|err| at(path, err))
+    match openat(parent, name, flags, Mode::empty()) {
+        Err(Errno::NOENT) => Ok(None),
+        folder => folder.map(Some).map_err(|err| at(path, err)),
+    }
+}
+
+/// Whether another Docent is writing transcript `name` in `folder`: its
+/// [`super::Recorder`] holds a lock on it.
+fn is_locked(folder: &OwnedFd, name: &str) -> bool {
+    // Not waiting, in case it is something other than a file.
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    openat(folder, name, flags, Mode::empty())
+        .is_ok_and(|file| matches!(File::from(file).try_lock(), Err(TryLockError::WouldBlock)))
 }
 
 /// The names in `folder` that Docent would have written, with what each
@@ -371,6 +387,43 @@ mod tests {
         assert_eq!(f.transcripts.read(3, 7, id).unwrap().len(), 2);
         f.transcripts.clear().unwrap();
         assert!(f.transcripts.list(3, 7).unwrap().is_empty());
+    }
+
+    /// The denial: two Docents share the folder, as `just dev` and the
+    /// installed app do, and only one knows that the run is in progress.
+    #[test]
+    fn a_run_in_progress_in_another_docent_keeps_its_transcript() {
+        let f = Fixture::new();
+        let run = f
+            .transcripts
+            .start(3, 7, "Explain a.rs", "Mock", "Why?")
+            .unwrap();
+        let other = Transcripts::new(f.dir.path().join("transcripts"), Known::default());
+
+        other.clear().unwrap();
+
+        assert_eq!(f.transcripts.list(3, 7).unwrap().len(), 1);
+        run.end(RunState::Finished, None);
+        other.clear().unwrap();
+        assert!(other.list(3, 7).unwrap().is_empty());
+    }
+
+    /// An eviction can delete a PR's folder while Clear all is on its way.
+    #[test]
+    fn deletes_that_overlap_all_succeed() {
+        let f = Fixture::new();
+        for _ in 0..50 {
+            for number in 0..50 {
+                f.old(3, number, 1);
+            }
+            std::thread::scope(|scope| {
+                let clears = [(); 4].map(|()| scope.spawn(|| f.transcripts.clear()));
+                for clear in clears {
+                    clear.join().unwrap().unwrap();
+                }
+            });
+            assert!(f.transcripts.list(3, 7).unwrap().is_empty());
+        }
     }
 
     /// The denial: the repo's folder leads to the user's files.

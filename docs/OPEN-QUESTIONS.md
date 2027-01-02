@@ -512,3 +512,4 @@ Decided after using the app. The review lifecycle is easier to follow in Review,
 | Age | From when the run started, which its file name gives. Nothing expires if the clock reads earlier than the number of days after 1970, or the saved number can't be read |
 | Eviction | Counts as removing the worktree, so it deletes the PR's transcripts too |
 | A transcript that can't be deleted | Doesn't stop the rest or the worktree's removal. It is logged, or shown after Clear all, and tried again at expiry |
+| Two Docents at once | They share the folder, as `just dev` and the installed app do. A run holds a lock on its transcript, so neither deletes one the other is still writing |

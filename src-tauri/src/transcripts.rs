@@ -143,6 +143,9 @@ impl Transcripts {
                 Err(err) => return Err(err),
             }
         };
+        // Tells another Docent that the run is in progress, until the file is
+        // closed. Where files can't be locked, the run goes on without.
+        let _ = file.try_lock();
         let run = Run {
             id,
             title: title.to_string(),
