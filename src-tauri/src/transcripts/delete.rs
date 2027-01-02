@@ -3,16 +3,17 @@
 //! Docent's transcripts folder and follows no link below it, so it can't be
 //! led to the user's own files.
 
-use std::io::{Error, Result};
+use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use docent_store::RepoId;
+use docent_store::{RepoId, Store};
 use rustix::fs::{AtFlags, Dir, Mode, OFlags, openat, unlinkat};
 use rustix::io::Errno;
 
 use super::{RunState, Transcripts, lock};
+use crate::command_error::CommandError;
 
 /// The transcripts to delete.
 #[derive(Clone, Copy)]
@@ -27,18 +28,18 @@ enum Which {
 /// be deleted doesn't stop the rest; the first such error is returned.
 impl Transcripts {
     /// Deletes every transcript.
-    pub fn clear(&self) -> Result<()> {
+    pub fn clear(&self) -> io::Result<()> {
         self.delete(Which::All)
     }
 
     /// Deletes the transcripts of PR `number`.
-    pub fn delete_pr(&self, repo: RepoId, number: u64) -> Result<()> {
+    pub fn delete_pr(&self, repo: RepoId, number: u64) -> io::Result<()> {
         self.delete(Which::Pr(repo, number))
     }
 
     /// Deletes the transcripts of runs that started `days` or more before
     /// `now`.
-    pub fn delete_expired(&self, days: u32, now: SystemTime) -> Result<()> {
+    pub fn delete_expired(&self, days: u32, now: SystemTime) -> io::Result<()> {
         let kept_for = Duration::from_secs(u64::from(days) * 24 * 60 * 60);
         let started_by = now
             .duration_since(UNIX_EPOCH)
@@ -52,7 +53,7 @@ impl Transcripts {
         }
     }
 
-    fn delete(&self, which: Which) -> Result<()> {
+    fn delete(&self, which: Which) -> io::Result<()> {
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
         // As with worktrees, only this folder itself may be reached through
         // a link.
@@ -83,8 +84,8 @@ impl Transcripts {
         name: &str,
         repo: RepoId,
         which: Which,
-        failed: &mut Vec<Error>,
-    ) -> Result<()> {
+        failed: &mut Vec<io::Error>,
+    ) -> io::Result<()> {
         let path = self.root.join(name);
         let folder = open_dir_at(root, name, &path)?;
         let number = |name: &str| name.strip_prefix("pr-")?.parse().ok();
@@ -108,8 +109,8 @@ impl Transcripts {
         repo: RepoId,
         number: u64,
         which: Which,
-        failed: &mut Vec<Error>,
-    ) -> Result<()> {
+        failed: &mut Vec<io::Error>,
+    ) -> io::Result<()> {
         let path = self.folder(repo, number);
         let folder = open_dir_at(parent, name, &path)?;
         let id = |name: &str| name.strip_suffix(".jsonl")?.parse().ok();
@@ -135,7 +136,7 @@ impl Transcripts {
     }
 
     /// Removes folder `name` in `parent` unless something is left in it.
-    fn remove_if_empty(&self, parent: &OwnedFd, name: &str, path: &Path) -> Result<()> {
+    fn remove_if_empty(&self, parent: &OwnedFd, name: &str, path: &Path) -> io::Result<()> {
         // A run that is starting makes its folder and file under this lock.
         let _starting = lock(&self.known);
         match unlinkat(parent, name, AtFlags::REMOVEDIR) {
@@ -145,8 +146,44 @@ impl Transcripts {
     }
 }
 
+/// Deletes the transcripts older than the user keeps them for.
+pub async fn expire(store: &Store, transcripts: &Transcripts) -> Result<(), CommandError> {
+    let days = store.transcript_days().await?;
+    let transcripts = transcripts.clone();
+    deleting(move || transcripts.delete_expired(days, SystemTime::now())).await
+}
+
+/// Deletes every transcript, except those of runs in progress.
+pub async fn clear_all(transcripts: &Transcripts) -> Result<(), CommandError> {
+    let transcripts = transcripts.clone();
+    deleting(move || transcripts.clear()).await
+}
+
+/// Deletes the transcripts of PR `number`, whose worktree is gone. What can't
+/// be deleted is logged, and left to expire.
+pub async fn delete_with_worktree(transcripts: &Transcripts, repo: RepoId, number: u64) {
+    let transcripts = transcripts.clone();
+    if let Err(err) = deleting(move || transcripts.delete_pr(repo, number)).await {
+        eprintln!("PR {number} of repo {repo}: {}", err.message);
+    }
+}
+
+/// Runs `delete` off the async threads.
+async fn deleting(
+    delete: impl FnOnce() -> io::Result<()> + Send + 'static,
+) -> Result<(), CommandError> {
+    let deleted = tauri::async_runtime::spawn_blocking(delete).await;
+    let deleted = deleted.map_err(|err| err.to_string());
+    deleted
+        .and_then(|deleted| deleted.map_err(|err| err.to_string()))
+        .map_err(|err| CommandError {
+            kind: "transcripts_not_deleted",
+            message: format!("Docent couldn't delete every transcript: {err}"),
+        })
+}
+
 /// Opens folder `name` in `parent`, failing if it is a link.
-fn open_dir_at(parent: impl AsFd, name: &str, path: &Path) -> Result<OwnedFd> {
+fn open_dir_at(parent: impl AsFd, name: &str, path: &Path) -> io::Result<OwnedFd> {
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     openat(parent, name, flags, Mode::empty()).map_err(|err| at(path, err))
 }
@@ -158,7 +195,7 @@ fn names<T>(
     path: &Path,
     parse: impl Fn(&str) -> Option<T>,
     write: impl Fn(&T) -> String,
-) -> Result<Vec<(String, T)>> {
+) -> io::Result<Vec<(String, T)>> {
     let mut found = Vec::new();
     for entry in Dir::read_from(folder).map_err(|err| at(path, err))? {
         let entry = entry.map_err(|err| at(path, err))?;
@@ -173,9 +210,9 @@ fn names<T>(
 }
 
 /// `err`, saying what it happened to.
-fn at(path: &Path, err: Errno) -> Error {
-    let err = Error::from(err);
-    Error::new(err.kind(), format!("{}: {err}", path.display()))
+fn at(path: &Path, err: Errno) -> io::Error {
+    let err = io::Error::from(err);
+    io::Error::new(err.kind(), format!("{}: {err}", path.display()))
 }
 
 #[cfg(test)]
@@ -433,5 +470,51 @@ mod tests {
 
         assert!(err.to_string().contains("pr-7/1.jsonl"), "{err}");
         assert!(others.iter().all(|file| !file.exists()));
+    }
+
+    /// At startup, with the user's number of days.
+    #[tokio::test]
+    async fn startup_deletes_what_is_older_than_the_days_chosen() {
+        let f = Fixture::new();
+        let store = Store::open_in_memory().await.unwrap();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        let now = u64::try_from(now.as_millis()).unwrap();
+        let days_old = |days: u64| f.old(3, 7, now - days * DAY);
+        let (older, old, new) = (days_old(31), days_old(8), days_old(6));
+
+        expire(&store, &f.transcripts).await.unwrap();
+        assert!(!older.exists() && old.exists() && new.exists());
+
+        store.set_transcript_days(7).await.unwrap();
+        assert!(old.exists(), "only at the next start");
+        expire(&store, &f.transcripts).await.unwrap();
+        assert!(!old.exists() && new.exists());
+    }
+
+    /// The denial: without knowing how long to keep them, all are kept.
+    #[tokio::test]
+    async fn startup_deletes_nothing_if_the_days_cannot_be_read() {
+        let f = Fixture::new();
+        let store = Store::open_in_memory().await.unwrap();
+        let file = f.old(3, 7, 1);
+        store.clone().close().await;
+
+        expire(&store, &f.transcripts).await.unwrap_err();
+
+        assert!(file.exists());
+    }
+
+    #[tokio::test]
+    async fn clearing_says_what_could_not_be_deleted() {
+        let f = Fixture::new();
+        f.old(3, 7, 1);
+        clear_all(&f.transcripts).await.unwrap();
+        assert!(f.transcripts.list(3, 7).unwrap().is_empty());
+        std::fs::create_dir_all(f.transcripts.file(3, 7, 1)).unwrap();
+
+        let err = clear_all(&f.transcripts).await.unwrap_err();
+
+        assert_eq!(err.kind, "transcripts_not_deleted");
+        assert!(err.message.contains("pr-7/1.jsonl"), "{}", err.message);
     }
 }

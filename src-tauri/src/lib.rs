@@ -694,6 +694,25 @@ async fn set_auto_summary(on: bool, store: State<'_, Store>) -> Result<(), Comma
     Ok(store.set_auto_summary(on).await?)
 }
 
+/// How many days agent transcripts are kept.
+#[tauri::command]
+async fn transcript_days(store: State<'_, Store>) -> Result<u32, CommandError> {
+    Ok(store.transcript_days().await?)
+}
+
+/// Changes how many days agent transcripts are kept, from the next start.
+#[tauri::command]
+async fn set_transcript_days(days: u32, store: State<'_, Store>) -> Result<(), CommandError> {
+    Ok(store.set_transcript_days(days).await?)
+}
+
+/// Deletes every agent transcript, except those of runs in progress. The UI
+/// asks the user first, and sends no path.
+#[tauri::command]
+async fn clear_transcripts(app: AppHandle, state: State<'_, AppState>) -> Result<(), CommandError> {
+    transcripts::clear_all(&transcripts_folder(&app, &state)?).await
+}
+
 /// Deletes an agent profile, and clears it from whatever uses it. The UI
 /// warns the user first.
 #[tauri::command]
@@ -708,18 +727,20 @@ async fn worktrees(
     state: &AppState,
     store: &Store,
 ) -> Result<Worktrees, CommandError> {
-    let data = app.path().app_data_dir().map_err(|err| CommandError {
-        kind: "invalid_path",
-        message: format!("Docent couldn't find its data folder: {err}"),
-    })?;
     Ok(Worktrees {
         in_use: state.worktrees_in_use.clone(),
         busy: state.worktrees_busy.clone(),
         store: store.clone(),
         git: state.git().await,
-        root: data.join("worktrees"),
-        transcripts: Transcripts::new(data.join("transcripts"), state.known_runs.clone()),
+        root: data_folder(app)?.path().join("worktrees"),
+        transcripts: transcripts_folder(app, state)?,
     })
+}
+
+/// The folder in Docent's data folder that holds every agent transcript.
+fn transcripts_folder(app: &AppHandle, state: &AppState) -> Result<Transcripts, CommandError> {
+    let root = data_folder(app)?.path().join("transcripts");
+    Ok(Transcripts::new(root, state.known_runs.clone()))
 }
 
 /// Docent's data folder, from Tauri's path resolver.
@@ -903,6 +924,17 @@ pub fn run() {
             let path = DataFolder::new(app.path().app_data_dir()?).store_file();
             let store = tauri::async_runtime::block_on(Store::open(&path))?;
             app.manage(store);
+            // On its own, as reconnecting below can wait on the network.
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let expired = match transcripts_folder(&handle, &handle.state::<AppState>()) {
+                    Ok(folder) => transcripts::expire(&handle.state::<Store>(), &folder).await,
+                    Err(err) => Err(err),
+                };
+                if let Err(err) = expired {
+                    eprintln!("Could not delete expired transcripts: {}", err.message);
+                }
+            });
             // Reconnect remembered hosts now, off the main thread, so the
             // window opens without waiting on `gh` or the network. Then
             // remove the worktrees and manual moves of PRs that closed since
@@ -933,6 +965,7 @@ pub fn run() {
             cancel_explain,
             cancel_summary,
             changed_files,
+            clear_transcripts,
             clone_repo,
             connect_host,
             create_agent_profile,
@@ -967,12 +1000,14 @@ pub fn run() {
             set_auto_summary,
             set_file_viewed,
             set_repo_profile,
+            set_transcript_days,
             pull_profile,
             submit_review,
             summarize_pull,
             summary_on_open,
             post_comment,
             test_agent_profile,
+            transcript_days,
             trust_repo,
             unwatch_repo,
             update_agent_profile,

@@ -18,6 +18,8 @@ use serde::{Deserialize, Serialize};
 use crate::command_error::CommandError;
 use crate::viewed::PullRef;
 
+pub use delete::{clear_all, delete_with_worktree, expire};
+
 /// How much of a run's text and tool calls is kept. The longest answer shown
 /// is well under it, even in small pieces. Permission requests and the ending are kept whatever came
 /// before, so an agent can't hide a refusal behind noise.
