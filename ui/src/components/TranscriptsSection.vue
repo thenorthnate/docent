@@ -49,6 +49,12 @@ async function save() {
   }, "Saved. Older transcripts are deleted the next time Docent starts.");
 }
 
+function ask() {
+  asking.value = true;
+  done.value = null;
+  error.value = null;
+}
+
 async function clear() {
   await apply(() => invoke("clear_transcripts"), "Transcripts deleted.");
   asking.value = false;
@@ -76,7 +82,7 @@ onMounted(() =>
     <p class="text-muted-foreground">
       What each agent was told, said and did on a PR, as Agent activity shows it. A PR's transcripts are deleted
       sooner if its worktree is removed, which also happens when the PR closes or Docent needs the disk space.
-      Explain answers are kept.
+      Deleting a transcript never deletes the Explain answer it led to.
     </p>
     <form
       class="flex flex-wrap items-center gap-2"
@@ -108,7 +114,7 @@ onMounted(() =>
       variant="outline"
       size="sm"
       :disabled="busy || asking"
-      @click="asking = true"
+      @click="ask"
     >
       Clear all
     </Button>

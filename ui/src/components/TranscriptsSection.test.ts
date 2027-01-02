@@ -91,10 +91,13 @@ describe("TranscriptsSection", () => {
   });
 
   it("asks before clearing, and keeps every transcript if you say no", async () => {
-    const { wrapper, sent, press } = await mountSection();
+    const { wrapper, sent, press, save } = await mountSection();
+    await save("7");
+    sent.length = 0;
 
     await press("Clear all");
     expect(wrapper.get("[data-testid=clear-warning]").text()).toContain("can't be undone");
+    expect(wrapper.find("[role=status]").exists()).toBe(false);
     expect(sent).toEqual([]);
     await press("Keep them");
 
