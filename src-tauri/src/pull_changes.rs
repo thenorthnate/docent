@@ -30,6 +30,17 @@ pub enum LeftOut {
     Binary,
     /// It has too many changed lines.
     TooLarge,
+    /// The diff was full.
+    NoRoom,
+    /// Its name isn't UTF-8, so git can't be asked for its patch.
+    UnreadableName,
+}
+
+/// A file whose changes an agent wasn't given.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct LeftOutFile {
+    pub path: String,
+    pub why: LeftOut,
 }
 
 impl PullFile {

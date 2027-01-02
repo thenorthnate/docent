@@ -11,6 +11,8 @@ mod evict;
 mod explain;
 mod explain_prompt;
 mod inbox;
+mod lens_prompt;
+mod lens_run;
 mod links;
 mod moves;
 #[cfg(all(test, unix))]
